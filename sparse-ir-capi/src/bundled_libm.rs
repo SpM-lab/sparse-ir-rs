@@ -3,10 +3,16 @@
 //!
 //! Without it, `f64::exp`, `f64::sin`, ... and the same methods inside
 //! `num-complex` and the linear-algebra crates become calls to the system
-//! libm, whose last bits differ between versions: glibc 2.35 and 2.39 round
-//! `expm1` and `cosh` differently, and the same `libsparse_ir_capi.so` returns
-//! different Matsubara transforms on the two. The definitions below give the
-//! library its own copy. On ELF targets `build.rs` links the library with
+//! libm, whose last bits differ between versions, so that the same
+//! `libsparse_ir_capi.so` returns different Matsubara transforms on glibc 2.35
+//! and on 2.39. On the default `TworkType::Auto` path the only entry point
+//! that actually differs is `sincos`, on 128 of the 80,280 arguments the
+//! transform uses and all by 1 ulp; that call is generated from
+//! `sparse-ir-basis/src/polyfourier.rs`,
+//! `Complex64::new(arg.cos(), arg.sin())`. On the explicit `Float64` path
+//! `sinh` differs as well, by 1 or 2 ulp, and that is what amplifies into the
+//! larger deviations there. The definitions below give the library its own
+//! copy. On ELF targets `build.rs` links the library with
 //! `-Bsymbolic`, so that its calls bind to these definitions even when the
 //! system libm is loaded first, as it is in every Python or Julia process.
 //!
