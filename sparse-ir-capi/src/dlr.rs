@@ -368,13 +368,37 @@ pub extern "C" fn spir_dlr_get_npoles(
 ///
 /// # Arguments
 /// * `dlr` - Pointer to a DLR basis object
-/// * `poles` - Pre-allocated array to store pole locations
+/// * `poles` - Pre-allocated array to store pole locations. It must hold at
+///   least as many elements as `spir_dlr_get_npoles` reports for the same
+///   `dlr`; this function takes no capacity and writes exactly that many
+///   elements.
+///
+/// Call `spir_dlr_get_npoles` first and allocate the count it returns. Do not
+/// size `poles` by `spir_basis_get_size`: the two are equal for a DLR today
+/// (both are the number of poles), but the count query is the contract. The
+/// poles are written in the order the DLR keeps them, which is the order the
+/// caller passed to `spir_dlr_new_with_poles` (sorted ascending for a DLR
+/// chosen by `spir_dlr_new_independent` or `spir_dlr_new`), not necessarily
+/// sorted.
+///
+/// This function cannot detect an undersized buffer: it writes the whole
+/// count without a capacity check and then returns
+/// `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is silently
+/// overrun. There is no capacity-taking variant of this getter; query the
+/// count first.
 ///
 /// # Returns
-/// Status code
+/// * `SPIR_COMPUTATION_SUCCESS` (0) on success
+/// * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null, or if `dlr` is
+///   not a DLR basis; nothing is written
+/// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
 ///
 /// # Safety
-/// Caller must ensure `dlr` is valid and `poles` has sufficient size
+/// Caller must ensure `dlr` is a valid DLR basis pointer and `poles` holds at
+/// least `spir_dlr_get_npoles(dlr)` elements
+///
+/// # See also
+/// * `spir_dlr_get_npoles` - the count to allocate
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_dlr_get_poles(dlr: *const spir_basis, poles: *mut f64) -> StatusCode {
     if dlr.is_null() || poles.is_null() {

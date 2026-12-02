@@ -613,7 +613,24 @@ pub extern "C" fn spir_basis_get_n_default_taus(
 ///
 /// # Arguments
 /// * `b` - Basis object
-/// * `points` - Pre-allocated array to store tau points
+/// * `points` - Pre-allocated array to store tau points. It must hold at
+///   least as many elements as `spir_basis_get_n_default_taus` reports for
+///   the same `b`; this function takes no capacity and writes exactly that
+///   many elements.
+///
+/// Call `spir_basis_get_n_default_taus` first and allocate the count it
+/// returns. That count is authoritative: it is the number of points this
+/// function writes, and it is not guaranteed to equal `spir_basis_get_size(b)`.
+/// When the count is smaller than the basis size the core prints a warning
+/// (only with `SPARSEIR_DEBUG` enabled) and this function still writes the
+/// count `spir_basis_get_n_default_taus` reported.
+///
+/// This function cannot detect an undersized buffer: it copies the whole
+/// count into `points` without a capacity check and then returns
+/// `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is
+/// silently overrun. `spir_basis_get_default_taus_ext` takes an explicit
+/// capacity `n_points`, rejects a negative one before writing, and reports
+/// the number of points it wrote.
 ///
 /// For a DLR the default points are its τ interpolation nodes, one per pole
 /// (the DLR had none up to 0.10).
@@ -626,6 +643,10 @@ pub extern "C" fn spir_basis_get_n_default_taus(
 ///   extrema to stand in for the roots of the missing one (e.g. an SVE from
 ///   `spir_sve_result_truncate` with `max_size = 2`). Nothing is written.
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+///
+/// # See also
+/// * `spir_basis_get_n_default_taus` - the count to allocate
+/// * `spir_basis_get_default_taus_ext` - the capacity-checked variant
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_get_default_taus(
     b: *const spir_basis,
