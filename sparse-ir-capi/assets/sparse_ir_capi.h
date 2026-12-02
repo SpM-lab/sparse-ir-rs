@@ -2203,8 +2203,9 @@ StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * # Notes
  *
@@ -2257,8 +2258,9 @@ StatusCode spir_sampling_eval_dd(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -2296,8 +2298,9 @@ StatusCode spir_sampling_eval_dz(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -2349,8 +2352,9 @@ StatusCode spir_sampling_eval_zz(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * # Notes
  *
@@ -2403,8 +2407,9 @@ StatusCode spir_sampling_fit_dd(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -2470,8 +2475,9 @@ StatusCode spir_sampling_fit_zz(const struct spir_sampling *s,
  *
  * All shape arguments are validated before `input` or `out` is accessed.
  *
- * `input` and `out` must not overlap: the transform reads `input` while it
- * writes `out`, so an in-place call gives an undefined result.
+ * `input` must not overlap `out` (in particular, they must not be the same
+ * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+ * nothing to `out`.
  *
  * # See also
  *

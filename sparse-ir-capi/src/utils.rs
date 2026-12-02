@@ -298,6 +298,69 @@ pub(crate) fn transform_dims<Tout>(
     })
 }
 
+/// Reject an input and an output array that overlap
+///
+/// A zero-copy transform reads `input` through a shared slice and writes `out`
+/// through a mutable slice of the same call, so the two ranges must be
+/// disjoint: overlapping ranges, and in particular `input == out`, would make
+/// the two slices alias, which Rust does not allow (#366). Call this before
+/// either slice, view or copy is formed over the buffers.
+///
+/// The ranges are the byte intervals of `input_len` elements of `Tin` from
+/// `input` and of `out_len` elements of `Tout` from `out`. Comparing the
+/// addresses and the byte lengths is exact for pointers into one buffer and
+/// does not need the element types to match. An empty range overlaps nothing.
+///
+/// # Errors
+/// [`Error::InvalidParameter`] (reported as `SPIR_INVALID_ARGUMENT`) if the two
+/// byte ranges intersect, with both ranges in the message.
+pub(crate) fn ensure_disjoint<Tin, Tout>(
+    input: *const Tin,
+    input_len: usize,
+    out: *const Tout,
+    out_len: usize,
+) -> sparse_ir::Result<()> {
+    let in_bytes = input_len.saturating_mul(std::mem::size_of::<Tin>());
+    let out_bytes = out_len.saturating_mul(std::mem::size_of::<Tout>());
+    if in_bytes == 0 || out_bytes == 0 {
+        return Ok(());
+    }
+    // `saturating_add` keeps a range that would wrap the address space (not a
+    // valid allocation anyway) an interval that still ends at the top address.
+    let in_start = input as usize;
+    let in_end = in_start.saturating_add(in_bytes);
+    let out_start = out as usize;
+    let out_end = out_start.saturating_add(out_bytes);
+    if in_start >= out_end || out_start >= in_end {
+        return Ok(());
+    }
+    Err(sparse_ir::Error::InvalidParameter {
+        name: "out",
+        value: format!("{out_start:#x}..{out_end:#x}"),
+        reason: format!(
+            "must not overlap input ({in_start:#x}..{in_end:#x}): the transform reads input \
+             while it writes out"
+        ),
+    })
+}
+
+/// [`ensure_disjoint`] for the two buffers of a transform along one axis
+///
+/// `dims` holds the validated column-major shapes of the two arrays, so the
+/// element counts are the amounts of memory that the entry point reads and
+/// writes.
+///
+/// # Errors
+/// The error of [`ensure_disjoint`].
+pub(crate) fn ensure_disjoint_buffers<Tin, Tout>(
+    dims: &TransformDims,
+    input: *const Tin,
+    out: *const Tout,
+) -> sparse_ir::Result<()> {
+    let len = |d: &[usize]| d.iter().product::<usize>();
+    ensure_disjoint(input, len(&dims.input), out, len(&dims.output))
+}
+
 /// Column-major strides of an array of `dims`
 ///
 /// The extents must pass [`checked_len`], so every stride fits `isize`.
@@ -678,6 +741,37 @@ mod tests {
             Ok(MemoryOrder::ColumnMajor)
         );
         assert_eq!(MemoryOrder::from_c_int(99), Err(()));
+    }
+
+    #[test]
+    fn test_ensure_disjoint() {
+        let buf = vec![1.0f64; 8];
+        let base = buf.as_ptr();
+
+        // Distinct buffers, and ranges that only touch at one end
+        let other = vec![2.0f64; 8];
+        assert!(ensure_disjoint(base, 8, other.as_ptr(), 8).is_ok());
+        assert!(ensure_disjoint(base, 4, unsafe { base.add(4) }, 4).is_ok());
+        assert!(ensure_disjoint(unsafe { base.add(4) }, 4, base, 4).is_ok());
+
+        // Exact aliasing, and every partial overlap of the two ranges
+        for (in_len, offset, out_len) in [(8, 0, 8), (8, 0, 4), (4, 0, 8), (4, 2, 4), (2, 1, 4)] {
+            let err = ensure_disjoint(base, in_len, unsafe { base.add(offset) }, out_len)
+                .expect_err(&format!(
+                    "overlap of {in_len} from 0 and {out_len} from {offset}"
+                ));
+            assert_eq!(err.kind(), sparse_ir::ErrorKind::InvalidArgument);
+            assert_eq!(crate::status::status_from(&err), SPIR_INVALID_ARGUMENT);
+        }
+
+        // Buffers of different element types: the byte ranges decide
+        let complex = vec![num_complex::Complex64::new(0.0, 0.0); 2];
+        assert!(ensure_disjoint(base, 8, complex.as_ptr(), 1).is_ok());
+        assert!(ensure_disjoint(base, 1, base as *const num_complex::Complex64, 8).is_err());
+
+        // An empty range overlaps nothing
+        assert!(ensure_disjoint(base, 0, base, 8).is_ok());
+        assert!(ensure_disjoint(base, 8, base, 0).is_ok());
     }
 
     #[test]

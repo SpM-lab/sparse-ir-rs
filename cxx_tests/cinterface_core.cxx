@@ -1062,6 +1062,53 @@ TEST_CASE("Status: a regularizer undefined at omega_max / 2", "[status]")
     spir_kernel_release(k1);
 }
 
+TEST_CASE("Status: an input and an output that overlap", "[status]")
+{
+    int status = SPIR_COMPUTATION_SUCCESS;
+    spir_basis* basis = fermionic_basis(1, &status);
+    REQUIRE(status == SPIR_COMPUTATION_SUCCESS);
+
+    int basis_size = -1;
+    REQUIRE(spir_basis_get_size(basis, &basis_size) == SPIR_COMPUTATION_SUCCESS);
+    REQUIRE(basis_size > 0);
+
+    int n_taus = -1;
+    REQUIRE(spir_basis_get_n_default_taus(basis, &n_taus) ==
+            SPIR_COMPUTATION_SUCCESS);
+    REQUIRE(n_taus >= basis_size);
+    std::vector<double> taus(n_taus);
+    REQUIRE(spir_basis_get_default_taus(basis, taus.data()) ==
+            SPIR_COMPUTATION_SUCCESS);
+    spir_sampling* tau = spir_tau_sampling_new(basis, n_taus, taus.data(), &status);
+    REQUIRE(status == SPIR_COMPUTATION_SUCCESS);
+
+    // The very same buffer for both arrays of a zero-copy transform: it is
+    // an invalid argument, and the buffer keeps its contents.
+    // A rank-2 array, so that the input is longer than one element and the
+    // output below can start inside it.
+    const int input_dims[2] = {basis_size, 2};
+    const double sentinel = -12345.5;
+    const size_t out_len = static_cast<size_t>(2) * n_taus;
+    std::vector<double> aliased(out_len, sentinel);
+    const std::vector<double> aliased_before = aliased;
+    REQUIRE(spir_sampling_eval_dd(tau, nullptr, SPIR_ORDER_ROW_MAJOR, 2, input_dims,
+                                  0, aliased.data(), aliased.data()) ==
+            SPIR_INVALID_ARGUMENT);
+    REQUIRE(aliased == aliased_before);
+
+    // The output one element after the input: the two ranges intersect.
+    std::vector<double> overlapping(
+        static_cast<size_t>(2) * basis_size + out_len + 1, sentinel);
+    const std::vector<double> overlapping_before = overlapping;
+    REQUIRE(spir_sampling_eval_dd(tau, nullptr, SPIR_ORDER_ROW_MAJOR, 2, input_dims,
+                                  0, overlapping.data(), overlapping.data() + 1) ==
+            SPIR_INVALID_ARGUMENT);
+    REQUIRE(overlapping == overlapping_before);
+
+    spir_sampling_release(tau);
+    spir_basis_release(basis);
+}
+
 TEST_CASE("Status: the default sampling points of a DLR are its nodes", "[status]")
 {
     int status = SPIR_COMPUTATION_SUCCESS;
