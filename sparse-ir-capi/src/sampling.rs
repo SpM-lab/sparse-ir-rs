@@ -897,6 +897,46 @@ pub extern "C" fn spir_sampling_get_taus(s: *const spir_sampling, points: *mut f
 }
 
 /// Gets the Matsubara frequency sampling points
+///
+/// Writes the reduced Matsubara frequencies n (iν = iπn/β) of the sampling
+/// object `s` to `points`, in the order the sampling object keeps them (they
+/// are not sorted; index i refers to the point of row i along the
+/// sampling-point axis of the evaluate and fit functions).
+///
+/// # Arguments
+///
+/// * `s` - Pointer to the sampling object.
+/// * `points` - Pre-allocated array to store the reduced Matsubara
+///   frequencies. It must hold at least as many elements as
+///   [`spir_sampling_get_npoints`] reports for the same `s`; this function
+///   takes no capacity and writes exactly that many elements.
+///
+/// Call [`spir_sampling_get_npoints`] first and allocate the count it
+/// returns. Do not size `points` by the basis size: `spir_matsu_sampling_new`
+/// accepts an arbitrary number of sampling points (a sampling can use fewer
+/// or more points than the basis has functions), and
+/// `spir_matsu_sampling_new_with_matrix` likewise accepts any `num_points`.
+///
+/// This function cannot detect an undersized buffer: it writes the whole
+/// count without a capacity check and then returns
+/// `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is silently
+/// overrun. There is no capacity-taking variant of this getter; query the
+/// count first.
+///
+/// # Returns
+///
+/// An integer status code:
+/// - `0` ([`SPIR_COMPUTATION_SUCCESS`]) on success
+/// - `SPIR_INVALID_ARGUMENT` (-6) if `s` or `points` is null; nothing is
+///   written
+/// - `SPIR_NOT_SUPPORTED` (-5) if `s` is a τ sampling object: this getter
+///   only serves the Matsubara sampling types, and nothing is written
+/// - `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
+///
+/// # See also
+///
+/// - [`spir_sampling_get_npoints`]
+/// - [`spir_sampling_get_taus`]
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sampling_get_matsus(
     s: *const spir_sampling,

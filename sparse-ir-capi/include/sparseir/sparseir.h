@@ -347,7 +347,24 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  *
  * # Arguments
  * * `b` - Basis object
- * * `points` - Pre-allocated array to store tau points
+ * * `points` - Pre-allocated array to store tau points. It must hold at
+ *   least as many elements as `spir_basis_get_n_default_taus` reports for
+ *   the same `b`; this function takes no capacity and writes exactly that
+ *   many elements.
+ *
+ * Call `spir_basis_get_n_default_taus` first and allocate the count it
+ * returns. That count is authoritative: it is the number of points this
+ * function writes, and it is not guaranteed to equal `spir_basis_get_size(b)`.
+ * When the count is smaller than the basis size the core prints a warning
+ * (only with `SPARSEIR_DEBUG` enabled) and this function still writes the
+ * count `spir_basis_get_n_default_taus` reported.
+ *
+ * This function cannot detect an undersized buffer: it copies the whole
+ * count into `points` without a capacity check and then returns
+ * `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is
+ * silently overrun. `spir_basis_get_default_taus_ext` takes an explicit
+ * capacity `n_points`, rejects a negative one before writing, and reports
+ * the number of points it wrote.
  *
  * For a DLR the default points are its τ interpolation nodes, one per pole
  * (the DLR had none up to 0.10).
@@ -360,6 +377,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  *   extrema to stand in for the roots of the missing one (e.g. an SVE from
  *   `spir_sve_result_truncate` with `max_size = 2`). Nothing is written.
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # See also
+ * * `spir_basis_get_n_default_taus` - the count to allocate
+ * * `spir_basis_get_default_taus_ext` - the capacity-checked variant
  */
  StatusCode spir_basis_get_default_taus(const struct spir_basis *b, double *points);
 
@@ -812,13 +833,37 @@ struct spir_basis *spir_dlr_new_with_poles(const struct spir_basis *b,
  *
  * # Arguments
  * * `dlr` - Pointer to a DLR basis object
- * * `poles` - Pre-allocated array to store pole locations
+ * * `poles` - Pre-allocated array to store pole locations. It must hold at
+ *   least as many elements as `spir_dlr_get_npoles` reports for the same
+ *   `dlr`; this function takes no capacity and writes exactly that many
+ *   elements.
+ *
+ * Call `spir_dlr_get_npoles` first and allocate the count it returns. Do not
+ * size `poles` by `spir_basis_get_size`: the two are equal for a DLR today
+ * (both are the number of poles), but the count query is the contract. The
+ * poles are written in the order the DLR keeps them, which is the order the
+ * caller passed to `spir_dlr_new_with_poles` (sorted ascending for a DLR
+ * chosen by `spir_dlr_new_independent` or `spir_dlr_new`), not necessarily
+ * sorted.
+ *
+ * This function cannot detect an undersized buffer: it writes the whole
+ * count without a capacity check and then returns
+ * `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is silently
+ * overrun. There is no capacity-taking variant of this getter; query the
+ * count first.
  *
  * # Returns
- * Status code
+ * * `SPIR_COMPUTATION_SUCCESS` (0) on success
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null, or if `dlr` is
+ *   not a DLR basis; nothing is written
+ * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
  *
  * # Safety
- * Caller must ensure `dlr` is valid and `poles` has sufficient size
+ * Caller must ensure `dlr` is a valid DLR basis pointer and `poles` holds at
+ * least `spir_dlr_get_npoles(dlr)` elements
+ *
+ * # See also
+ * * `spir_dlr_get_npoles` - the count to allocate
  */
  StatusCode spir_dlr_get_poles(const struct spir_basis *dlr, double *poles);
 
@@ -2039,6 +2084,46 @@ StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
 
 /**
  * Gets the Matsubara frequency sampling points
+ *
+ * Writes the reduced Matsubara frequencies n (iν = iπn/β) of the sampling
+ * object `s` to `points`, in the order the sampling object keeps them (they
+ * are not sorted; index i refers to the point of row i along the
+ * sampling-point axis of the evaluate and fit functions).
+ *
+ * # Arguments
+ *
+ * * `s` - Pointer to the sampling object.
+ * * `points` - Pre-allocated array to store the reduced Matsubara
+ *   frequencies. It must hold at least as many elements as
+ *   [`spir_sampling_get_npoints`] reports for the same `s`; this function
+ *   takes no capacity and writes exactly that many elements.
+ *
+ * Call [`spir_sampling_get_npoints`] first and allocate the count it
+ * returns. Do not size `points` by the basis size: `spir_matsu_sampling_new`
+ * accepts an arbitrary number of sampling points (a sampling can use fewer
+ * or more points than the basis has functions), and
+ * `spir_matsu_sampling_new_with_matrix` likewise accepts any `num_points`.
+ *
+ * This function cannot detect an undersized buffer: it writes the whole
+ * count without a capacity check and then returns
+ * `SPIR_COMPUTATION_SUCCESS`, so a buffer holding fewer elements is silently
+ * overrun. There is no capacity-taking variant of this getter; query the
+ * count first.
+ *
+ * # Returns
+ *
+ * An integer status code:
+ * - `0` ([`SPIR_COMPUTATION_SUCCESS`]) on success
+ * - `SPIR_INVALID_ARGUMENT` (-6) if `s` or `points` is null; nothing is
+ *   written
+ * - `SPIR_NOT_SUPPORTED` (-5) if `s` is a τ sampling object: this getter
+ *   only serves the Matsubara sampling types, and nothing is written
+ * - `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
+ *
+ * # See also
+ *
+ * - [`spir_sampling_get_npoints`]
+ * - [`spir_sampling_get_taus`]
  */
  StatusCode spir_sampling_get_matsus(const struct spir_sampling *s, int64_t *points);
 
