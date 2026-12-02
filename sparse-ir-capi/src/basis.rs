@@ -825,7 +825,14 @@ pub unsafe extern "C" fn spir_basis_get_u(
 /// * `status` - Pointer to store the status code
 ///
 /// # Returns
-/// Pointer to the basis functions object (`spir_funcs`), or NULL if creation fails
+/// Pointer to the basis functions object (`spir_funcs`), or NULL on failure.
+///
+/// * `SPIR_COMPUTATION_SUCCESS` (0) on success; the returned functions are the
+///   continuous basis functions v(ω)
+/// * `SPIR_INVALID_ARGUMENT` (-6) if `b` is NULL
+/// * `SPIR_NOT_SUPPORTED` (-5) if `b` is a DLR basis, which has no continuous
+///   real-frequency functions; NULL is returned
+/// * `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
 ///
 /// # Safety
 /// The caller must ensure that `b` is a valid pointer, and must call
@@ -861,13 +868,11 @@ pub unsafe extern "C" fn spir_basis_get_v(
             BasisType::RegularizedBoseBosonic(basis) => spir_funcs::from_v(basis.v().clone(), beta),
             // DLR: no continuous functions (v)
             BasisType::DLRFermionic(_) | BasisType::DLRBosonic(_) => {
-                return Result::<*mut spir_funcs, String>::Err(
-                    "DLR does not support continuous functions".to_string(),
-                );
+                return Result::<*mut spir_funcs, StatusCode>::Err(SPIR_NOT_SUPPORTED);
             }
         };
 
-        Result::<*mut spir_funcs, String>::Ok(Box::into_raw(Box::new(funcs)))
+        Result::<*mut spir_funcs, StatusCode>::Ok(Box::into_raw(Box::new(funcs)))
     }));
 
     match result {
@@ -877,10 +882,10 @@ pub unsafe extern "C" fn spir_basis_get_v(
             }
             ptr
         }
-        Ok(Err(msg)) => {
-            debug_eprintln!("Error in spir_basis_get_v: {}", msg);
+        Ok(Err(code)) => {
+            debug_eprintln!("Error in spir_basis_get_v: status {}", code);
             unsafe {
-                *status = SPIR_INTERNAL_ERROR;
+                *status = code;
             }
             std::ptr::null_mut()
         }

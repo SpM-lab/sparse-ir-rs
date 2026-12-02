@@ -903,3 +903,39 @@ fn dlr_default_matsus_ext_match_the_unrestricted_getters() {
     }
     spir_kernel_release(kernel);
 }
+
+/// A DLR has no continuous real-frequency functions, so `spir_basis_get_v`
+/// must report SPIR_NOT_SUPPORTED (-5) and return NULL instead of the
+/// SPIR_INTERNAL_ERROR (-7) it reported before #363. The IR basis built from
+/// the same kernel still has v.
+#[test]
+fn dlr_get_v_is_not_supported() {
+    let mut kernel_status = SPIR_INTERNAL_ERROR;
+    let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut kernel_status);
+    assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
+
+    for statistics in STATISTICS {
+        let ir = new_basis(statistics, kernel, -1);
+        let mut dlr_status = SPIR_INTERNAL_ERROR;
+        let dlr = spir_dlr_new(ir, &mut dlr_status);
+        assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut ir_status = SPIR_INTERNAL_ERROR;
+        let v_ir = unsafe { spir_basis_get_v(ir, &mut ir_status) };
+        assert_eq!(
+            ir_status, SPIR_COMPUTATION_SUCCESS,
+            "IR, statistics {statistics}"
+        );
+        assert!(!v_ir.is_null(), "IR, statistics {statistics}");
+        spir_funcs_release(v_ir);
+
+        let mut v_status = SPIR_INTERNAL_ERROR;
+        let v_dlr = unsafe { spir_basis_get_v(dlr, &mut v_status) };
+        assert_eq!(v_status, SPIR_NOT_SUPPORTED, "DLR, statistics {statistics}");
+        assert!(v_dlr.is_null(), "DLR, statistics {statistics}");
+
+        spir_basis_release(dlr);
+        spir_basis_release(ir);
+    }
+    spir_kernel_release(kernel);
+}
