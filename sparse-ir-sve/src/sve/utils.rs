@@ -312,20 +312,49 @@ pub(crate) fn svd_to_polynomials<T: CustomNumeric>(
 /// distance from the unconstrained fit.  It is a property of the fit, not a
 /// post-processing of its values:
 /// inside each segment the polynomial still reproduces the kernel to the
-/// working accuracy.  The singular values are untouched.
+/// working accuracy.  Only the modes the working precision resolves are
+/// corrected: the first `rank` singular functions, where
+/// `rank = # { l : s[l] / s[0] >= max(epsilon, FLOAT64_MIN_EPSILON) }`.
+/// This is the rank [`SVEResult::truncate(None)`](crate::sve::SVEResult::truncate)
+/// keeps when the SVE runs at its safe `f64` epsilon.  Higher modes keep the
+/// unconstrained per-segment fit bit-for-bit; they are below the accuracy the
+/// `f64` SVE can promise and correcting them would move sampling points
+/// selected from the full SVE.  The singular values are untouched.
 ///
 /// The constraints couple neighboring segments only, so their normal matrix
 /// is tridiagonal and the correction costs `O(n_segments · n_coeffs)` per
 /// polynomial.  Call it only for the `f64` working precision; the
 /// double-double fit is left unchanged (see [`is_f64_precision`]).
-pub(crate) fn enforce_c0_continuity(polys: &mut [PiecewiseLegendrePoly]) {
+pub(crate) fn enforce_c0_continuity<T: CustomNumeric>(
+    polys: &mut [PiecewiseLegendrePoly],
+    s: &[T],
+    epsilon: f64,
+) {
+    if polys.is_empty() || s.is_empty() {
+        return;
+    }
+    let s0 = s[0].to_f64();
+    if !(s0 > 0.0) {
+        return;
+    }
+    let floor = epsilon.max(crate::sve::types::FLOAT64_MIN_EPSILON);
+    let threshold = floor * s0;
+    let retained = s
+        .iter()
+        .take_while(|&&value| value.to_f64() >= threshold)
+        .count();
+    debug_assert_eq!(polys.len(), s.len());
+    if retained == 0 {
+        return;
+    }
+
     // A knot whose one-sided limits differ by more than this fraction of the
     // function's magnitude is a discontinuity of the kernel, not rounding.
     // The f64 fit of a continuous kernel jumps by ~1e-8 of its magnitude;
     // a kernel such as a step function jumps by O(1).
     const GENUINE_JUMP: f64 = 1e-7;
 
-    for poly in polys {
+    for poly in polys.iter_mut().take(retained) {
         let n = poly.polyorder();
         let nseg = poly.data().shape().1;
         if nseg < 2 || n == 0 {

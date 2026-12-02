@@ -332,11 +332,12 @@ where
         let mut v_full = extend_to_full_domain(v, symmetry)?;
         // The full-domain knots include 0, where the odd extension of a fit
         // with u(0) != 0 would jump.  The f64 fit is made C0-continuous at
-        // the interior knots with a numerical jump; the double-double fit is
-        // left unchanged.
+        // the interior knots with a numerical jump in the working-accuracy
+        // rank; higher modes keep the unconstrained fit, and the
+        // double-double fit is left unchanged.
         if is_f64_precision::<T>() {
-            enforce_c0_continuity(&mut u_full);
-            enforce_c0_continuity(&mut v_full);
+            enforce_c0_continuity(&mut u_full, &s, self.epsilon);
+            enforce_c0_continuity(&mut v_full, &s, self.epsilon);
         }
 
         Ok((u_full, s, v_full))
@@ -567,8 +568,8 @@ where
             .sampling_sve
             .postprocess_block(&u_list[0], &s_list[0], &v_list[0])?;
         if is_f64_precision::<T>() {
-            enforce_c0_continuity(&mut u_polys);
-            enforce_c0_continuity(&mut v_polys);
+            enforce_c0_continuity(&mut u_polys, &s, self.epsilon);
+            enforce_c0_continuity(&mut v_polys, &s, self.epsilon);
         }
         let (u_polys, v_polys) = canonicalize_signs(u_polys, v_polys);
         // A matrix of rank 0 leaves empty vectors; SVEResult::new reports the

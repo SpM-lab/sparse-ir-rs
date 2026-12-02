@@ -10,8 +10,9 @@ use crate::error::Error;
 pub enum TworkType {
     /// Use double precision (64-bit)
     ///
-    /// The singular functions are constrained to be continuous at the piecewise
-    /// Legendre knots where the kernel is continuous; see
+    /// The singular functions in the working-accuracy rank are constrained to
+    /// be continuous at the piecewise Legendre knots where the kernel is
+    /// continuous; see
     /// [`compute_sve_with`](crate::sve::compute_sve_with).
     Float64 = 0, // SPIR_TWORK_FLOAT64
     /// Use extended precision (128-bit double-double)
@@ -24,8 +25,9 @@ pub enum TworkType {
     Auto = -1, // SPIR_TWORK_AUTO
 }
 
-/// Smallest epsilon for which `TworkType::Auto` selects `Float64`
-const AUTO_FLOAT64_MIN_EPSILON: f64 = 1e-8;
+/// Smallest epsilon for which the `f64` working precision is used, and the
+/// accuracy floor of that precision
+pub(crate) const FLOAT64_MIN_EPSILON: f64 = 1e-8;
 
 impl TworkType {
     /// The working precision that [`TworkType::Auto`] selects for `epsilon`
@@ -47,7 +49,7 @@ impl TworkType {
 /// accuracy and so the extended precision
 fn auto_twork(epsilon: Option<f64>) -> TworkType {
     match epsilon {
-        Some(eps) if eps >= AUTO_FLOAT64_MIN_EPSILON => TworkType::Float64,
+        Some(eps) if eps >= FLOAT64_MIN_EPSILON => TworkType::Float64,
         _ => TworkType::Float64X2, // MAX_DTYPE equivalent
     }
 }
@@ -94,14 +96,14 @@ pub(crate) fn safe_epsilon(epsilon: Option<f64>, twork: TworkType) -> (f64, Twor
         TworkType::Float64 => {
             // This is technically a bit too low (the true value is about 1.5e-8),
             // but it's not too far off and easier to remember for the user.
-            1e-8
+            FLOAT64_MIN_EPSILON
         }
         TworkType::Float64X2 => {
             // sqrt(Df64 epsilon) ≈ sqrt(2.465e-32) ≈ 1.57e-16
             use crate::numeric::CustomNumeric;
             crate::Df64::epsilon().sqrt().to_f64()
         }
-        _ => 1e-8,
+        _ => FLOAT64_MIN_EPSILON,
     };
     let safe_eps = epsilon.map_or(precision_floor, |eps| eps.max(precision_floor));
 

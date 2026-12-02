@@ -8,8 +8,11 @@
 //! coefficients onto the C0-continuous piecewise polynomials; the
 //! double-double fit is unchanged and already within the bound below.
 
+use sparse_ir::matrix::Mat;
+use sparse_ir::tsvd::compute_svd_dtensor;
 use sparse_ir::{
-    Fermionic, FiniteTempBasis, LogisticKernel, PiecewiseLegendrePoly, TworkType, compute_sve,
+    Bosonic, CustomNumeric, Df64, Fermionic, FiniteTempBasis, LogisticKernel,
+    PiecewiseLegendrePoly, TworkType, compute_sve,
 };
 
 /// One SVE to check.  `s_ref` is the published singular values of the
@@ -242,4 +245,74 @@ fn f64_sve_is_continuous_at_the_knots() {
             assert_continuous(basis.v().polys(), tol, &format!("{label}, {twork:?}, v"));
         }
     }
+}
+
+/// A forced `f64` SVE whose requested epsilon is below the f64 floor.
+///
+/// The SVE runs at its safe `f64` epsilon (1e-8), but the basis truncates at
+/// the requested 1e-10 and keeps 52 modes.  Only the 43 modes of the
+/// working-accuracy rank are corrected for continuity; the higher modes keep
+/// the unconstrained fit, so the default Matsubara points and the condition
+/// number of the sampling matrix stay exactly at their pre-fix values.
+#[test]
+fn f64_mixed_case_keeps_pre_fix_sampling() {
+    const POS: &[i64] = &[
+        0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 22, 28, 34, 42, 50, 62, 76, 94, 118, 146, 184, 234, 306,
+        414, 604, 1034, 3144,
+    ];
+    const FULL: &[i64] = &[
+        -3144, -1034, -604, -414, -306, -234, -184, -146, -118, -94, -76, -62, -50, -42, -34, -28,
+        -22, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 22, 28,
+        34, 42, 50, 62, 76, 94, 118, 146, 184, 234, 306, 414, 604, 1034, 3144,
+    ];
+
+    let beta = 1000.0;
+    let eps = 1e-10;
+    let kernel = LogisticKernel::new(beta).unwrap();
+    let sve = compute_sve(kernel, Some(eps), None, None, TworkType::Float64).unwrap();
+    assert_eq!(sve.s().len(), 73, "SVE modes at the safe f64 epsilon");
+
+    let basis =
+        FiniteTempBasis::<_, Bosonic>::from_sve_result(kernel, beta, sve, Some(eps), None).unwrap();
+    assert_eq!(basis.size(), 52, "basis size");
+
+    let pos = basis.default_matsubara_sampling_points_i64(true).unwrap();
+    let full = basis.default_matsubara_sampling_points_i64(false).unwrap();
+    assert_eq!(pos.as_slice(), POS, "positive Matsubara points");
+    assert_eq!(full.as_slice(), FULL, "full Matsubara points");
+
+    // The f64 SVE rank that `enforce_c0_continuity` corrects: 43 modes.
+    let s0 = basis.s()[0];
+    let retained = basis.s().iter().take_while(|&&s| s >= 1e-8 * s0).count();
+    assert_eq!(retained, 43, "f64 working-accuracy rank");
+    assert_continuous(
+        &basis.u().polys()[..retained],
+        0.1 * eps,
+        "mixed case, f64 rank, u",
+    );
+    assert_continuous(
+        &basis.v().polys()[..retained],
+        0.1 * eps,
+        "mixed case, f64 rank, v",
+    );
+
+    // The Df64 oracle of the sampling matrix, as in the C API test.
+    let l = basis.size();
+    let mut a = vec![0.0; 2 * pos.len() * l];
+    for (i, n) in pos.iter().enumerate() {
+        for j in 0..l {
+            let z = basis.uhat()[j].evaluate_at_n(*n).unwrap();
+            a[i * l + j] = z.re;
+            a[(pos.len() + i) * l + j] = z.im;
+        }
+    }
+    let matrix = Mat::<Df64>::from_fn([2 * pos.len(), l], |idx| Df64::from(a[idx[0] * l + idx[1]]));
+    let (_, sv, _) = compute_svd_dtensor(&matrix).unwrap();
+    assert_eq!(sv.len(), 52, "oracle rank");
+    let cond = (sv[0] / sv[sv.len() - 1]).to_f64();
+    let cond_ref = 7.94321471934367764e1;
+    assert!(
+        (cond - cond_ref).abs() <= 1e-12 * cond_ref,
+        "condition number {cond:.17e}, pre-fix reference {cond_ref:.17e}"
+    );
 }

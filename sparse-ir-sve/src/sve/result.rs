@@ -49,8 +49,8 @@ impl SVEResult {
     /// columns. The weights are divided out of the singular vectors before
     /// they become piecewise Legendre polynomials.
     ///
-    /// With the `f64` working precision the singular functions are made
-    /// continuous at the interior knots as in
+    /// With the `f64` working precision the singular functions in the
+    /// working-accuracy rank are made continuous at the interior knots as in
     /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
     /// fit is unchanged.
     ///
@@ -91,12 +91,11 @@ impl SVEResult {
             crate::sve::utils::svd_to_polynomials(&u_f64, segments_x, &gauss_rule_f64, n_gauss)?;
         let mut v_polys =
             crate::sve::utils::svd_to_polynomials(&v_f64, segments_y, &gauss_rule_f64, n_gauss)?;
-        if is_f64_precision::<T>() {
-            crate::sve::utils::enforce_c0_continuity(&mut u_polys);
-            crate::sve::utils::enforce_c0_continuity(&mut v_polys);
-        }
-
         let s_f64: Vec<f64> = s.iter().map(|sv| sv.to_f64()).collect();
+        if is_f64_precision::<T>() {
+            crate::sve::utils::enforce_c0_continuity(&mut u_polys, &s_f64, epsilon);
+            crate::sve::utils::enforce_c0_continuity(&mut v_polys, &s_f64, epsilon);
+        }
 
         // A matrix of rank 0 has no singular functions. The vectors are built
         // through the field (`PiecewiseLegendrePolyVector::new` rejects an
@@ -125,8 +124,8 @@ impl SVEResult {
     /// narrowed to `f64` only when the singular vectors become piecewise
     /// Legendre polynomials (which are `f64`).
     ///
-    /// With the `f64` working precision the singular functions are made
-    /// continuous at the interior knots as in
+    /// With the `f64` working precision the singular functions in the
+    /// working-accuracy rank are made continuous at the interior knots as in
     /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
     /// fit is unchanged.
     ///
@@ -181,13 +180,14 @@ impl SVEResult {
                 svd_to_polynomials(&v_unweighted, &segments_y_t, &gauss_rule_f64, n_gauss)?;
             let mut u_full = extend_to_full_domain(u_polys, symmetry)?;
             let mut v_full = extend_to_full_domain(v_polys, symmetry)?;
+            let s_f64: Vec<f64> = s.iter().map(|sv| sv.to_f64()).collect();
             if is_f64_precision::<T>() {
-                enforce_c0_continuity(&mut u_full);
-                enforce_c0_continuity(&mut v_full);
+                enforce_c0_continuity(&mut u_full, &s_f64, epsilon);
+                enforce_c0_continuity(&mut v_full, &s_f64, epsilon);
             }
             Ok::<_, Error>((
                 PiecewiseLegendrePolyVector::from_polys_unchecked(u_full),
-                s.iter().map(|sv| sv.to_f64()).collect::<Vec<f64>>(),
+                s_f64,
                 PiecewiseLegendrePolyVector::from_polys_unchecked(v_full),
             ))
         };
