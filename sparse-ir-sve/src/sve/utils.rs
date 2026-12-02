@@ -296,6 +296,162 @@ pub(crate) fn svd_to_polynomials<T: CustomNumeric>(
     Ok(polys)
 }
 
+/// Make the piecewise Legendre polynomials continuous at their interior
+/// knots by the L2-minimal change of their coefficients
+///
+/// Each segment is fitted independently: its Legendre coefficients are the
+/// L2 projection of the singular vector sampled at the Gauss points of that
+/// segment.  In `f64`, the component of the sampled vector along the smallest
+/// singular directions carries the rounding error of the SVD, so the two
+/// one-sided limits at a knot differ by up to ~`1e-8` for the SVE of the IR
+/// kernels.  A downstream method that resolves the function adaptively sees
+/// that jump as a discontinuity.
+///
+/// This projects the coefficients onto the subspace whose segments agree at
+/// every interior knot where the jump is numerical, minimizing the L2
+/// distance from the unconstrained fit.  It is a property of the fit, not a
+/// post-processing of its values:
+/// inside each segment the polynomial still reproduces the kernel to the
+/// working accuracy.  The singular values are untouched.
+///
+/// The constraints couple neighboring segments only, so their normal matrix
+/// is tridiagonal and the correction costs `O(n_segments · n_coeffs)` per
+/// polynomial.  Call it only for the `f64` working precision; the
+/// double-double fit is left unchanged (see [`is_f64_precision`]).
+pub(crate) fn enforce_c0_continuity(polys: &mut [PiecewiseLegendrePoly]) {
+    // A knot whose one-sided limits differ by more than this fraction of the
+    // function's magnitude is a discontinuity of the kernel, not rounding.
+    // The f64 fit of a continuous kernel jumps by ~1e-8 of its magnitude;
+    // a kernel such as a step function jumps by O(1).
+    const GENUINE_JUMP: f64 = 1e-7;
+
+    for poly in polys {
+        let n = poly.polyorder();
+        let nseg = poly.data().shape().1;
+        if nseg < 2 || n == 0 {
+            continue;
+        }
+        let m = nseg - 1;
+        let inv_sqrt_delta: Vec<f64> = poly.delta_x().iter().map(|&d| 1.0 / d.sqrt()).collect();
+        let inv_delta_sq: Vec<f64> = inv_sqrt_delta.iter().map(|v| v * v).collect();
+
+        // One-sided limits at the ends of every segment, in the same
+        // normalization as the stored data (`√2` omitted).
+        let d = poly.data().as_slice();
+        let mut left = vec![0.0; nseg];
+        let mut right = vec![0.0; nseg];
+        for j in 0..nseg {
+            for i in 0..n {
+                let alt = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let v = d[i + j * n];
+                left[j] += alt * v;
+                right[j] += v;
+            }
+            left[j] *= inv_sqrt_delta[j];
+            right[j] *= inv_sqrt_delta[j];
+        }
+        let scale = left
+            .iter()
+            .chain(&right)
+            .map(|v| v.abs())
+            .fold(0.0f64, f64::max);
+        let threshold = GENUINE_JUMP * scale.max(f64::MIN_POSITIVE);
+
+        // Constraints at knots where the jump is numerical (at most
+        // `threshold`).  A genuine discontinuity of the kernel is kept.
+        let selected: Vec<usize> = (0..m)
+            .filter(|&j| (left[j + 1] - right[j]).abs() <= threshold)
+            .collect();
+        if selected.is_empty() {
+            continue;
+        }
+
+        // The constraint matrix A (one row per selected knot) has, in the
+        // stored coefficients d (function value = Σ d_i P_i(x̂) √(2/Δ)), a
+        // +1/√Δ_j on the right end of segment j and -(-1)^i/√Δ_{j+1} on the
+        // left end of segment j + 1.  With the L2 metric M = diag(2/(2i+1))
+        // per segment, S = A M^{-1} A^T is tridiagonal; dropping rows leaves
+        // a principal submatrix (zeros where selected knots are not
+        // adjacent).
+        let q: f64 = (0..n).map(|i| 2.0 / (2 * i + 1) as f64).sum();
+        let q_alt: f64 = (0..n)
+            .map(|i| {
+                let v = 2.0 / (2 * i + 1) as f64;
+                if i % 2 == 0 { v } else { -v }
+            })
+            .sum();
+
+        let nsel = selected.len();
+        let mut diag = vec![0.0; nsel];
+        let mut off = vec![0.0; nsel.saturating_sub(1)];
+        for (k, &j) in selected.iter().enumerate() {
+            diag[k] = q * (inv_delta_sq[j] + inv_delta_sq[j + 1]);
+            if k + 1 < nsel && selected[k + 1] == j + 1 {
+                off[k] = -q_alt * inv_delta_sq[j + 1];
+            }
+        }
+
+        let mut y = vec![0.0; nsel];
+        for (k, &j) in selected.iter().enumerate() {
+            let mut left_next = 0.0;
+            for i in 0..n {
+                let alt = if i % 2 == 0 { 1.0 } else { -1.0 };
+                left_next += alt * d[i + (j + 1) * n];
+            }
+            y[k] = right[j] - left_next * inv_sqrt_delta[j + 1];
+        }
+
+        let z = solve_tridiagonal(&diag, &off, &y);
+        let mut z_at = vec![None; m];
+        for (k, &j) in selected.iter().enumerate() {
+            z_at[j] = Some(z[k]);
+        }
+
+        let mut corrected = poly.data().clone();
+        for j in 0..nseg {
+            for i in 0..n {
+                let alt = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let mut corr = 0.0;
+                if j > 0 {
+                    if let Some(zl) = z_at[j - 1] {
+                        corr -= alt * inv_sqrt_delta[j] * zl;
+                    }
+                }
+                if j < m {
+                    if let Some(zr) = z_at[j] {
+                        corr += inv_sqrt_delta[j] * zr;
+                    }
+                }
+                let minv = 2.0 / (2 * i + 1) as f64;
+                corrected[[i, j]] = d[i + j * n] - minv * corr;
+            }
+        }
+        *poly = poly.with_data(corrected);
+    }
+}
+
+/// Solve a symmetric positive definite tridiagonal system by the Thomas
+/// algorithm
+fn solve_tridiagonal(diag: &[f64], off: &[f64], y: &[f64]) -> Vec<f64> {
+    let m = diag.len();
+    if m == 0 {
+        return Vec::new();
+    }
+    let mut d = y.to_vec();
+    let mut b = diag.to_vec();
+    for i in 1..m {
+        let w = off[i - 1] / b[i - 1];
+        b[i] -= w * off[i - 1];
+        d[i] -= w * d[i - 1];
+    }
+    let mut x = vec![0.0; m];
+    x[m - 1] = d[m - 1] / b[m - 1];
+    for i in (0..m - 1).rev() {
+        x[i] = (d[i] - off[i] * x[i + 1]) / b[i];
+    }
+    x
+}
+
 /// Canonicalize singular function signs
 ///
 /// Fix the gauge freedom in SVD by demanding u[l](xmax) >= 0, where xmax is

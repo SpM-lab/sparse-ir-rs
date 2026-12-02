@@ -56,7 +56,11 @@ fn create_ir_basis(
         let kernel = create_logistic_kernel(beta * wmax);
 
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, epsilon, -1, -1, 0, &mut sve_status);
+        // Use the library's automatic precision rule.  For epsilon < 1e-8
+        // f64 cannot resolve the fit (the SVE clamps it to 1e-8), and the
+        // condition-number oracle below needs the working precision that
+        // the requested accuracy implies.
+        let sve = spir_sve_result_new(kernel, epsilon, -1, -1, -1, &mut sve_status);
         assert_eq!(sve_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve.is_null());
 

@@ -5,13 +5,13 @@ use crate::gauss::{Rule, sve_legendre};
 use crate::kernel::{AbstractKernel, ReducedKernel, SVEHints, SVEKernel, SymmetryType};
 use crate::kernelmatrix::{matrix_from_gauss_noncentrosymmetric, matrix_from_gauss_with_segments};
 use crate::matrix::Mat;
-use crate::numeric::CustomNumeric;
+use crate::numeric::{CustomNumeric, is_f64_precision};
 use crate::poly::PiecewiseLegendrePolyVector;
 
 use super::result::SVEResult;
 use super::utils::{
-    SvdBlock, canonicalize_signs, extend_to_full_domain, half_domain_segments, merge_blocks,
-    remove_weights, svd_to_polynomials,
+    SvdBlock, canonicalize_signs, enforce_c0_continuity, extend_to_full_domain,
+    half_domain_segments, merge_blocks, remove_weights, svd_to_polynomials,
 };
 
 /// A discretized, weighted kernel matrix `A[i, j] = K(x_i, y_j) √w_i √w'_j`
@@ -328,8 +328,16 @@ where
         let (u, s, v) = result;
 
         // Extend u and v from [0, xmax] to [-xmax, xmax]
-        let u_full = extend_to_full_domain(u, symmetry)?;
-        let v_full = extend_to_full_domain(v, symmetry)?;
+        let mut u_full = extend_to_full_domain(u, symmetry)?;
+        let mut v_full = extend_to_full_domain(v, symmetry)?;
+        // The full-domain knots include 0, where the odd extension of a fit
+        // with u(0) != 0 would jump.  The f64 fit is made C0-continuous at
+        // the interior knots with a numerical jump; the double-double fit is
+        // left unchanged.
+        if is_f64_precision::<T>() {
+            enforce_c0_continuity(&mut u_full);
+            enforce_c0_continuity(&mut v_full);
+        }
 
         Ok((u_full, s, v_full))
     }
@@ -555,9 +563,13 @@ where
         // Process single result using SamplingSVE. The functions are
         // already on the full domain. Fix the sign gauge u_l(xmax) >= 0 as
         // CentrosymmSVE does in merge_results.
-        let (u_polys, s, v_polys) = self
+        let (mut u_polys, s, mut v_polys) = self
             .sampling_sve
             .postprocess_block(&u_list[0], &s_list[0], &v_list[0])?;
+        if is_f64_precision::<T>() {
+            enforce_c0_continuity(&mut u_polys);
+            enforce_c0_continuity(&mut v_polys);
+        }
         let (u_polys, v_polys) = canonicalize_signs(u_polys, v_polys);
         // A matrix of rank 0 leaves empty vectors; SVEResult::new reports the
         // empty `s`.

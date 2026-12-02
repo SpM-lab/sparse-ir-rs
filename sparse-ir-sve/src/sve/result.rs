@@ -3,6 +3,7 @@
 use crate::checks::{require_nonzero_size, require_threshold};
 use crate::error::Error;
 use crate::matrix::Mat;
+use crate::numeric::is_f64_precision;
 use crate::poly::PiecewiseLegendrePolyVector;
 
 /// Result of Singular Value Expansion computation
@@ -48,6 +49,11 @@ impl SVEResult {
     /// columns. The weights are divided out of the singular vectors before
     /// they become piecewise Legendre polynomials.
     ///
+    /// With the `f64` working precision the singular functions are made
+    /// continuous at the interior knots as in
+    /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
+    /// fit is unchanged.
+    ///
     /// # Errors
     ///
     /// * The errors of [`compute_svd_dtensor`](crate::tsvd::compute_svd_dtensor):
@@ -81,10 +87,14 @@ impl SVEResult {
         let v_f64 = Mat::<f64>::from_fn(v_unweighted.dims(), |idx| v_unweighted[idx].to_f64());
 
         let gauss_rule_f64 = crate::gauss::legendre::<f64>(n_gauss);
-        let u_polys =
+        let mut u_polys =
             crate::sve::utils::svd_to_polynomials(&u_f64, segments_x, &gauss_rule_f64, n_gauss)?;
-        let v_polys =
+        let mut v_polys =
             crate::sve::utils::svd_to_polynomials(&v_f64, segments_y, &gauss_rule_f64, n_gauss)?;
+        if is_f64_precision::<T>() {
+            crate::sve::utils::enforce_c0_continuity(&mut u_polys);
+            crate::sve::utils::enforce_c0_continuity(&mut v_polys);
+        }
 
         let s_f64: Vec<f64> = s.iter().map(|sv| sv.to_f64()).collect();
 
@@ -115,6 +125,11 @@ impl SVEResult {
     /// narrowed to `f64` only when the singular vectors become piecewise
     /// Legendre polynomials (which are `f64`).
     ///
+    /// With the `f64` working precision the singular functions are made
+    /// continuous at the interior knots as in
+    /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
+    /// fit is unchanged.
+    ///
     /// # Errors
     ///
     /// * The errors of [`Self::from_discretized_matrix`] for each block,
@@ -136,7 +151,9 @@ impl SVEResult {
         epsilon: f64,
     ) -> Result<Self, Error> {
         use crate::kernel::SymmetryType;
-        use crate::sve::utils::{extend_to_full_domain, merge_results, svd_to_polynomials};
+        use crate::sve::utils::{
+            enforce_c0_continuity, extend_to_full_domain, merge_results, svd_to_polynomials,
+        };
 
         for matrix in [even, odd] {
             require_gauss_point_count(matrix.shape().0, segments_x, n_gauss, "rows")?;
@@ -162,8 +179,12 @@ impl SVEResult {
                 svd_to_polynomials(&u_unweighted, &segments_x_t, &gauss_rule_f64, n_gauss)?;
             let v_polys =
                 svd_to_polynomials(&v_unweighted, &segments_y_t, &gauss_rule_f64, n_gauss)?;
-            let u_full = extend_to_full_domain(u_polys, symmetry)?;
-            let v_full = extend_to_full_domain(v_polys, symmetry)?;
+            let mut u_full = extend_to_full_domain(u_polys, symmetry)?;
+            let mut v_full = extend_to_full_domain(v_polys, symmetry)?;
+            if is_f64_precision::<T>() {
+                enforce_c0_continuity(&mut u_full);
+                enforce_c0_continuity(&mut v_full);
+            }
             Ok::<_, Error>((
                 PiecewiseLegendrePolyVector::from_polys_unchecked(u_full),
                 s.iter().map(|sv| sv.to_f64()).collect::<Vec<f64>>(),

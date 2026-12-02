@@ -9,8 +9,16 @@ use crate::error::Error;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TworkType {
     /// Use double precision (64-bit)
+    ///
+    /// The singular functions are constrained to be continuous at the piecewise
+    /// Legendre knots where the kernel is continuous; see
+    /// [`compute_sve_with`](crate::sve::compute_sve_with).
     Float64 = 0, // SPIR_TWORK_FLOAT64
     /// Use extended precision (128-bit double-double)
+    ///
+    /// The fit is unconstrained; in the retained modes it is already
+    /// continuous at the knots where the kernel is continuous to the
+    /// requested accuracy.
     Float64X2 = 1, // SPIR_TWORK_FLOAT64X2
     /// Automatically choose precision based on epsilon
     Auto = -1, // SPIR_TWORK_AUTO
