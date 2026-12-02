@@ -216,6 +216,26 @@ impl SVEOptions {
 /// precision is chosen from the accuracy unless [`SVEOptions::twork`] sets
 /// it. [`compute_sve`] takes the most common options as arguments.
 ///
+/// # Continuity at the knots
+///
+/// The singular functions are piecewise Legendre polynomials on the segments
+/// of the SVE hints. With [`TworkType::Float64`] the fit is constrained so
+/// that the two one-sided limits at every interior knot agree to rounding,
+/// as they do for the singular functions of a continuous kernel, in every
+/// mode the constraint is applied to. It is applied only to the modes the
+/// `f64` working precision resolves, `s_l / s_0 >= max(epsilon, 1e-8)`; the
+/// higher modes keep the unconstrained per-segment fit. A knot where the
+/// unconstrained fit jumps by more than 1e-7 of the function's magnitude is
+/// taken to be a genuine
+/// discontinuity of the kernel (for example a step function) and is left
+/// unchanged. The constraint changes only the segment coefficients: the
+/// singular values and the basis size are those of the unconstrained fit;
+/// the Matsubara sampling points are unchanged, and the tau sampling points
+/// (roots of the highest retained singular function) move by at most a few
+/// 1e-8. With
+/// [`TworkType::Float64X2`] the unconstrained fit is already continuous to
+/// the requested accuracy in the retained modes, so its result is unchanged.
+///
 /// [`ReducedKernel`]: crate::kernel::ReducedKernel
 ///
 /// # Errors
@@ -274,7 +294,8 @@ pub fn compute_sve_with<K: ExpandableKernel>(
 /// parity; any other kernel is expanded over its full domain
 /// `[xmin, xmax] × [ymin, ymax]` ([`NonCentrosymmSVE`]). This is
 /// [`compute_sve_with`] with these options; the others are those of
-/// [`SVEOptions::new`].
+/// [`SVEOptions::new`]. See [`compute_sve_with`] for the continuity of the
+/// singular functions at the knots.
 ///
 /// [`ReducedKernel`]: crate::kernel::ReducedKernel
 /// [`CentrosymmSVE`]: crate::unstable::sve::CentrosymmSVE

@@ -189,6 +189,16 @@ impl CustomNumeric for Df64 {
 // We cannot implement them here due to Orphan Rules, but they are already implemented
 // in the ndarray crate for standard numeric types.
 
+/// Whether `T` is the `f64` working precision (as opposed to double-double)
+///
+/// The SVE converts its singular vectors to `f64` piecewise Legendre
+/// polynomials in both cases.  This tells the conversion whether it may
+/// change the coefficients to enforce continuity (`f64`) or must keep the
+/// unconstrained fit (`Df64`, whose results are left unchanged).
+pub(crate) fn is_f64_precision<T: 'static>() -> bool {
+    std::any::TypeId::of::<T>() == std::any::TypeId::of::<f64>()
+}
+
 // Note: Df64ArrayOps trait and impl removed after ndarray migration
 // Array operations should now be done on tenferro tensors directly
 
