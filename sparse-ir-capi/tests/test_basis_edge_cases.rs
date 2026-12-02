@@ -640,3 +640,266 @@ fn positive_only_matsubara_sampling_of_a_basis_without_parity_is_exact() {
     spir_sve_result_release(sve);
     spir_kernel_release(kernel);
 }
+
+/// The capacity-limited tau getter must agree with the count and unrestricted
+/// getters for a DLR, not silently return zero nodes (#359).
+#[test]
+fn dlr_default_taus_ext_matches_the_unrestricted_getters() {
+    let mut status = SPIR_INTERNAL_ERROR;
+    let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut status);
+    assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+    for statistics in STATISTICS {
+        let ir = new_basis(statistics, kernel, -1);
+        let mut dlr_status = SPIR_INTERNAL_ERROR;
+        let dlr = spir_dlr_new_independent(statistics, BETA, WMAX, EPS, &mut dlr_status);
+        assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
+
+        for (label, basis) in [("IR", ir), ("DLR", dlr)] {
+            let mut n = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_n_default_taus(basis, &mut n),
+                SPIR_COMPUTATION_SUCCESS,
+                "{label}, statistics {statistics}"
+            );
+            assert!(n > 0, "{label}, statistics {statistics}");
+
+            let mut unrestricted = vec![f64::NAN; n as usize];
+            assert_eq!(
+                spir_basis_get_default_taus(basis, unrestricted.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+
+            let mut returned = UNTOUCHED;
+            let mut extended = vec![f64::NAN; n as usize];
+            assert_eq!(
+                spir_basis_get_default_taus_ext(basis, n, extended.as_mut_ptr(), &mut returned,),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(returned, n, "{label}, statistics {statistics}: _ext count");
+            assert_eq!(
+                extended, unrestricted,
+                "{label}, statistics {statistics}: _ext nodes"
+            );
+        }
+
+        // A DLR has a fixed node set one per pole: a larger request is
+        // capped at it, while the old _ext path returned zero nodes.
+        let mut n = 0;
+        assert_eq!(
+            spir_basis_get_n_default_taus(dlr, &mut n),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let mut unrestricted = vec![0.0; n as usize];
+        assert_eq!(
+            spir_basis_get_default_taus(dlr, unrestricted.as_mut_ptr()),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let mut extended = vec![f64::NAN; n as usize + 3];
+        let mut returned = UNTOUCHED;
+        assert_eq!(
+            spir_basis_get_default_taus_ext(dlr, n + 3, extended.as_mut_ptr(), &mut returned,),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_eq!(returned, n, "statistics {statistics}");
+        assert_eq!(
+            &extended[..n as usize],
+            unrestricted.as_slice(),
+            "statistics {statistics}"
+        );
+
+        // A smaller request truncates the fixed set in the same order.
+        let mut truncated = vec![f64::NAN; (n - 1) as usize];
+        let mut returned = UNTOUCHED;
+        assert_eq!(
+            spir_basis_get_default_taus_ext(dlr, n - 1, truncated.as_mut_ptr(), &mut returned),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_eq!(returned, n - 1, "statistics {statistics}");
+        assert_eq!(
+            truncated.as_slice(),
+            &unrestricted[..(n - 1) as usize],
+            "statistics {statistics}"
+        );
+
+        // The error path is unchanged for DLR too: a NULL buffer or a
+        // negative request is rejected before any dispatch.
+        let mut returned = UNTOUCHED;
+        assert_eq!(
+            spir_basis_get_default_taus_ext(dlr, 1, ptr::null_mut(), &mut returned),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(returned, UNTOUCHED);
+        assert_eq!(
+            spir_basis_get_default_taus_ext(dlr, -1, extended.as_mut_ptr(), &mut returned),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(returned, UNTOUCHED);
+
+        spir_basis_release(dlr);
+        spir_basis_release(ir);
+    }
+    spir_kernel_release(kernel);
+}
+
+/// The same stale DLR arm affected the capacity-limited Matsubara getters;
+/// they must now expose the same interpolation nodes as the unrestricted
+/// getters (#359).
+#[test]
+fn dlr_default_matsus_ext_match_the_unrestricted_getters() {
+    let mut status = SPIR_INTERNAL_ERROR;
+    let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut status);
+    assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+    for statistics in STATISTICS {
+        let ir = new_basis(statistics, kernel, -1);
+        let mut dlr_status = SPIR_INTERNAL_ERROR;
+        let dlr = spir_dlr_new_independent(statistics, BETA, WMAX, EPS, &mut dlr_status);
+        assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut ir_size = 0;
+        assert_eq!(
+            spir_basis_get_size(ir, &mut ir_size),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let mut dlr_size = 0;
+        assert_eq!(
+            spir_basis_get_size(dlr, &mut dlr_size),
+            SPIR_COMPUTATION_SUCCESS
+        );
+
+        for positive_only in [false, true] {
+            // With fence = false and basis_size = ir_size, the IR _ext getters
+            // select the same points as the unrestricted getters.
+            let mut n_ir = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_n_default_matsus(ir, positive_only, &mut n_ir),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            let mut ir_points = vec![i64::from(UNTOUCHED); n_ir as usize];
+            assert_eq!(
+                spir_basis_get_default_matsus(ir, positive_only, ir_points.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            let mut n_total = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_n_default_matsus_ext(
+                    ir,
+                    positive_only,
+                    false,
+                    ir_size,
+                    &mut n_total,
+                ),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(n_total, n_ir, "IR, statistics {statistics}");
+            let mut ext_points = vec![i64::from(UNTOUCHED); n_total as usize];
+            let mut returned = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_default_matsus_ext(
+                    ir,
+                    positive_only,
+                    false,
+                    ir_size,
+                    n_total,
+                    ext_points.as_mut_ptr(),
+                    &mut returned,
+                ),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(returned, n_total, "IR, statistics {statistics}");
+            assert_eq!(ext_points, ir_points, "IR, statistics {statistics}");
+
+            let mut n_dlr = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_n_default_matsus(dlr, positive_only, &mut n_dlr),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert!(n_dlr > 0, "statistics {statistics}");
+            let mut dlr_points = vec![i64::from(UNTOUCHED); n_dlr as usize];
+            assert_eq!(
+                spir_basis_get_default_matsus(dlr, positive_only, dlr_points.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+
+            // DLR nodes are fixed by its poles: fence does not change them.
+            for fence in [false, true] {
+                let mut n_total = UNTOUCHED;
+                assert_eq!(
+                    spir_basis_get_n_default_matsus_ext(
+                        dlr,
+                        positive_only,
+                        fence,
+                        dlr_size,
+                        &mut n_total,
+                    ),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_eq!(
+                    n_total, n_dlr,
+                    "DLR, statistics {statistics}, fence {fence}"
+                );
+
+                let mut ext_points = vec![i64::from(UNTOUCHED); n_total as usize];
+                let mut returned = UNTOUCHED;
+                assert_eq!(
+                    spir_basis_get_default_matsus_ext(
+                        dlr,
+                        positive_only,
+                        fence,
+                        dlr_size,
+                        n_total,
+                        ext_points.as_mut_ptr(),
+                        &mut returned,
+                    ),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_eq!(
+                    returned, n_total,
+                    "DLR, statistics {statistics}, fence {fence}"
+                );
+                assert_eq!(
+                    ext_points, dlr_points,
+                    "DLR, statistics {statistics}, fence {fence}"
+                );
+            }
+
+            // Count-only query and the too-small-capacity error path are
+            // unchanged (the function reports the required count).
+            let mut n_total = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_default_matsus_ext(
+                    dlr,
+                    positive_only,
+                    false,
+                    dlr_size,
+                    0,
+                    ptr::null_mut(),
+                    &mut n_total,
+                ),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(n_total, n_dlr);
+            let mut sentinel = vec![i64::from(UNTOUCHED); n_dlr as usize];
+            let mut returned = UNTOUCHED;
+            assert_eq!(
+                spir_basis_get_default_matsus_ext(
+                    dlr,
+                    positive_only,
+                    false,
+                    dlr_size,
+                    n_dlr - 1,
+                    sentinel.as_mut_ptr(),
+                    &mut returned,
+                ),
+                SPIR_INVALID_ARGUMENT
+            );
+            assert_eq!(returned, n_dlr);
+            assert!(sentinel.iter().all(|&p| p == i64::from(UNTOUCHED)));
+        }
+
+        spir_basis_release(dlr);
+        spir_basis_release(ir);
+    }
+    spir_kernel_release(kernel);
+}
