@@ -21,8 +21,10 @@
 //!
 //! `--blas` injects the system Fortran BLAS (`dgemm_`/`zgemm_`, Accelerate on
 //! macOS) as the GEMM backend, as the Fortran wrapper does via
-//! `spir_gemm_backend_new_from_fblas_lp64`; the default is the built-in faer
-//! backend (`backend = None`).
+//! `spir_gemm_backend_new_from_fblas_lp64`; it needs the `system-blas` feature
+//! (`cargo run --release --example bench_batch --features system-blas -- ...`),
+//! because that is the only build in which a BLAS is linked at all. The default
+//! is the built-in faer backend.
 //!
 //! `--engine=einsum|plan|plan1s` replaces the in-house fitters with the same
 //! pseudoinverse two-step contractions written as tenferro-einsum calls
@@ -34,7 +36,9 @@
 
 use num_complex::Complex;
 use sparse_ir::fitters::FitScalar;
-use sparse_ir::gemm::{DgemmFnPtr, ExternalBlasBackend, GemmBackendHandle, ZgemmFnPtr};
+use sparse_ir::gemm::GemmBackendHandle;
+#[cfg(feature = "system-blas")]
+use sparse_ir::gemm::{DgemmFnPtr, ExternalBlasBackend, ZgemmFnPtr};
 use sparse_ir::{
     Bosonic, Fermionic, FiniteTempBasis, InplaceFitter, LogisticKernel, MatsubaraSampling,
     MatsubaraSamplingPositiveOnly, StatisticsType, TauSampling, TypedTensorView,
@@ -50,12 +54,17 @@ use tenferro_tensor::{
 
 type C64 = Complex<f64>;
 
+// The Fortran BLAS entry points exist only with `system-blas`: that is the only
+// configuration in which `sparse-ir-core`'s build script links a BLAS (#376).
+// Without the feature the example builds and runs on faer alone.
+#[cfg(feature = "system-blas")]
 unsafe extern "C" {
     fn dgemm_();
     fn zgemm_();
 }
 
 /// GEMM backend backed by the system Fortran BLAS linked into `sparse-ir`.
+#[cfg(feature = "system-blas")]
 fn fblas_backend() -> GemmBackendHandle {
     // SAFETY: `dgemm_`/`zgemm_` are the reference Fortran BLAS entry points,
     // whose ABI is exactly `DgemmFnPtr`/`ZgemmFnPtr` (LP64).
@@ -66,6 +75,17 @@ fn fblas_backend() -> GemmBackendHandle {
         )
     };
     GemmBackendHandle::new(Box::new(ExternalBlasBackend::new(d, z)))
+}
+
+/// `--blas` in a build without a linked BLAS: there is nothing to inject.
+#[cfg(not(feature = "system-blas"))]
+fn fblas_backend() -> GemmBackendHandle {
+    eprintln!(
+        "error: --blas needs a linked system BLAS; run the example with \
+         `--features system-blas`:\n  \
+         cargo run --release --example bench_batch --features system-blas -- ... --blas"
+    );
+    std::process::exit(2);
 }
 
 #[derive(Clone, Copy)]
@@ -382,7 +402,13 @@ fn main() {
         .find_map(|a| a.strip_prefix("--engine="))
         .map_or(Engine::Inhouse, Engine::parse);
     args.retain(|a| !a.starts_with("--engine="));
-    let handle = blas.then(fblas_backend);
+    // Pin the faer baseline explicitly: with `system-blas` on, a `None` handle
+    // would take the process default, which is the system BLAS.
+    let handle = if blas {
+        Some(fblas_backend())
+    } else {
+        Some(GemmBackendHandle::default())
+    };
     let backend = handle.as_ref();
     if engine == Engine::Inhouse {
         println!(
