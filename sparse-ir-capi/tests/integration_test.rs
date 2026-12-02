@@ -12,8 +12,8 @@ use sparse_ir::{CustomNumeric, Df64};
 use sparse_ir_capi::{
     SPIR_COMPUTATION_SUCCESS, SPIR_INPUT_DIMENSION_MISMATCH, SPIR_INTERNAL_ERROR,
     SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION, SPIR_ORDER_COLUMN_MAJOR, SPIR_ORDER_ROW_MAJOR,
-    SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC, spir_basis, spir_basis_get_default_matsus,
-    spir_basis_get_default_matsus_ext, spir_basis_get_default_taus,
+    SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC, StatusCode, spir_basis,
+    spir_basis_get_default_matsus, spir_basis_get_default_matsus_ext, spir_basis_get_default_taus,
     spir_basis_get_n_default_matsus, spir_basis_get_n_default_matsus_ext,
     spir_basis_get_n_default_taus, spir_basis_get_size, spir_basis_get_svals, spir_basis_get_u,
     spir_basis_get_uhat, spir_basis_new, spir_basis_release, spir_dlr_get_npoles,
@@ -2374,5 +2374,283 @@ fn test_eval_matsu_all_functions_match_each_slice(#[case] statistics: i32, #[cas
         spir_basis_release(basis);
         spir_sve_result_release(sve);
         spir_kernel_release(kernel);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The input and output buffers of a zero-copy transform must be disjoint (#366)
+// ---------------------------------------------------------------------------
+
+/// A transform of the C ABI that reads one input array and writes one output
+/// array in the same call.
+struct Transform {
+    name: &'static str,
+    /// Bytes of the input array
+    input_bytes: usize,
+    /// Bytes of the output array
+    out_bytes: usize,
+    /// Runs the transform over the two buffers, whose arrays have the
+    /// lengths above
+    call: Box<dyn Fn(*const u8, *mut u8) -> StatusCode>,
+}
+
+/// The ten exported transforms with one input and one output buffer: the six
+/// sampling eval/fit functions of #366 and the four DLR conversions of #326
+/// and #327, which have the same in/out shape.
+///
+/// Each call transforms a rank-2 row-major array along its first axis, so
+/// both arrays hold two elements of their type per extent of that axis.
+fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
+    let (tau, matsu, dlr) = (fx.tau, fx.matsu, fx.dlr);
+    let (basis_size, n_tau, n_matsu, n_poles) = (
+        fx.basis_size as usize,
+        fx.n_tau as usize,
+        fx.n_matsu as usize,
+        fx.n_poles as usize,
+    );
+
+    // `$dims` is the shape of the input array: `$n_in` elements of the input
+    // type along the transformed axis 0, two more along the other one
+    macro_rules! transform {
+        ($name:literal, $n_in:expr, $n_out:expr, $tin:ty, $tout:ty,
+         |$input:ident, $out:ident, $dims:ident| $body:expr) => {{
+            let (n_in, n_out): (usize, usize) = ($n_in, $n_out);
+            Transform {
+                name: $name,
+                input_bytes: 2 * n_in * std::mem::size_of::<$tin>(),
+                out_bytes: 2 * n_out * std::mem::size_of::<$tout>(),
+                call: Box::new(move |input: *const u8, out: *mut u8| {
+                    let $dims: [i32; 2] = [n_in as i32, 2];
+                    let $input = input as *const $tin;
+                    let $out = out as *mut $tout;
+                    $body
+                }),
+            }
+        }};
+    }
+
+    vec![
+        transform!(
+            "spir_sampling_eval_dd",
+            basis_size,
+            n_tau,
+            f64,
+            f64,
+            |input, out, dims| spir_sampling_eval_dd(
+                tau,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_sampling_fit_dd",
+            n_tau,
+            basis_size,
+            f64,
+            f64,
+            |input, out, dims| spir_sampling_fit_dd(
+                tau,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_sampling_eval_dz",
+            basis_size,
+            n_matsu,
+            f64,
+            Complex64,
+            |input, out, dims| spir_sampling_eval_dz(
+                matsu,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_sampling_eval_zz",
+            basis_size,
+            n_matsu,
+            Complex64,
+            Complex64,
+            |input, out, dims| spir_sampling_eval_zz(
+                matsu,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_sampling_fit_zz",
+            n_matsu,
+            basis_size,
+            Complex64,
+            Complex64,
+            |input, out, dims| spir_sampling_fit_zz(
+                matsu,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_sampling_fit_zd",
+            n_matsu,
+            basis_size,
+            Complex64,
+            f64,
+            |input, out, dims| spir_sampling_fit_zd(
+                matsu,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_ir2dlr_dd",
+            basis_size,
+            n_poles,
+            f64,
+            f64,
+            |input, out, dims| spir_ir2dlr_dd(
+                dlr,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_dlr2ir_dd",
+            n_poles,
+            basis_size,
+            f64,
+            f64,
+            |input, out, dims| spir_dlr2ir_dd(
+                dlr,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_ir2dlr_zz",
+            basis_size,
+            n_poles,
+            Complex64,
+            Complex64,
+            |input, out, dims| spir_ir2dlr_zz(
+                dlr,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+        transform!(
+            "spir_dlr2ir_zz",
+            n_poles,
+            basis_size,
+            Complex64,
+            Complex64,
+            |input, out, dims| spir_dlr2ir_zz(
+                dlr,
+                std::ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                dims.as_ptr(),
+                0,
+                input,
+                out,
+            )
+        ),
+    ]
+}
+
+/// A buffer of `len` bytes, aligned for both element types of a transform.
+///
+/// The fill pattern makes an output that a rejected call writes easy to spot:
+/// every byte differs from the `0x11` of an input.
+fn buffer(len: usize) -> Vec<u64> {
+    vec![0x1111_1111_1111_1111u64; len.div_ceil(std::mem::size_of::<u64>()) + 1]
+}
+
+/// Before the fix, each of these calls built a shared and a mutable slice
+/// over the same memory: undefined behavior, whatever the numeric result.
+/// They are invalid arguments now, and the buffer is untouched.
+#[test]
+fn transforms_reject_an_aliased_input_and_output() {
+    let fx = InputDimsFixture::new();
+    for t in transforms(&fx) {
+        let len = t.input_bytes + t.out_bytes;
+        let mut buf = buffer(len);
+        let before = buf.clone();
+        // The input starts at the buffer, the output at the same address
+        let base = buf.as_mut_ptr().cast::<u8>();
+        let status = (t.call)(base.cast_const(), base);
+        assert_eq!(status, SPIR_INVALID_ARGUMENT, "{}: aliased", t.name);
+        assert_eq!(buf, before, "{}: the rejected call wrote", t.name);
+    }
+}
+
+/// A partial overlap, where the output starts inside the input array, is
+/// rejected too: the byte ranges intersect without the arrays being equal.
+#[test]
+fn transforms_reject_a_partially_overlapping_input_and_output() {
+    let fx = InputDimsFixture::new();
+    for t in transforms(&fx) {
+        // One `f64` into the input array, a range that no array of a
+        // transform can fit between the two starts
+        let offset = std::mem::size_of::<f64>();
+        assert!(offset < t.input_bytes, "{}: input is one element", t.name);
+        let len = offset + t.input_bytes + t.out_bytes;
+        let mut buf = buffer(len);
+        let before = buf.clone();
+        let base = buf.as_mut_ptr().cast::<u8>();
+        // SAFETY: the buffer holds `input_bytes + offset` bytes from `base`
+        // and `out_bytes` more from `base + offset`.
+        let status = (t.call)(base.cast_const(), unsafe { base.add(offset) });
+        assert_eq!(
+            status, SPIR_INVALID_ARGUMENT,
+            "{}: output one element after the input",
+            t.name
+        );
+        assert_eq!(buf, before, "{}: the rejected call wrote", t.name);
     }
 }

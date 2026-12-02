@@ -18,8 +18,8 @@ use crate::gemm::{get_backend_handle, spir_gemm_backend};
 use crate::status::status_from;
 use crate::types::{BasisType, SamplingType, spir_basis, spir_sampling};
 use crate::utils::{
-    MemoryOrder, create_view_from_ptr, create_view_mut_from_ptr, read_matrix, validate_dims,
-    validate_transform_dims,
+    MemoryOrder, create_view_from_ptr, create_view_mut_from_ptr, ensure_disjoint_buffers,
+    read_matrix, validate_dims, validate_transform_dims,
 };
 use crate::{
     SPIR_COMPUTATION_SUCCESS, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED, SPIR_STATISTICS_BOSONIC,
@@ -1064,8 +1064,9 @@ pub extern "C" fn spir_sampling_get_cond_num(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// # Notes
 ///
@@ -1133,9 +1134,16 @@ pub extern "C" fn spir_sampling_eval_dd(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,
@@ -1184,8 +1192,9 @@ pub extern "C" fn spir_sampling_eval_dd(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -1238,9 +1247,16 @@ pub extern "C" fn spir_sampling_eval_dz(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,
@@ -1289,8 +1305,9 @@ pub extern "C" fn spir_sampling_eval_dz(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -1342,9 +1359,16 @@ pub extern "C" fn spir_sampling_eval_zz(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,
@@ -1411,8 +1435,9 @@ pub extern "C" fn spir_sampling_eval_zz(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// # Notes
 ///
@@ -1477,9 +1502,16 @@ pub extern "C" fn spir_sampling_fit_dd(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,
@@ -1530,8 +1562,9 @@ pub extern "C" fn spir_sampling_fit_dd(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -1583,9 +1616,16 @@ pub extern "C" fn spir_sampling_fit_zz(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,
@@ -1662,8 +1702,9 @@ pub extern "C" fn spir_sampling_fit_zz(
 ///
 /// All shape arguments are validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// # See also
 ///
@@ -1720,9 +1761,16 @@ pub extern "C" fn spir_sampling_fit_zd(
             Err(code) => return code,
         };
 
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
+        }
+
         // Create zero-copy views directly over the caller's buffers.
         // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes; the caller guarantees that `input` and `out` hold
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
         // that many elements.
         let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
             Ok(v) => v,

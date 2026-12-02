@@ -17,7 +17,8 @@ use crate::gemm::{get_backend_handle, spir_gemm_backend};
 use crate::status::status_from;
 use crate::types::{BasisType, spir_basis};
 use crate::utils::{
-    MemoryOrder, copy_tensor_to_c_array, read_tensor_nd, transform_dims, validate_dims,
+    MemoryOrder, copy_tensor_to_c_array, ensure_disjoint_buffers, read_tensor_nd, transform_dims,
+    validate_dims,
 };
 use crate::{
     SPIR_COMPUTATION_SUCCESS, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED, SPIR_STATISTICS_BOSONIC,
@@ -442,8 +443,9 @@ fn dlr_sizes(b: &spir_basis) -> Option<(usize, usize)> {
 ///
 /// `input_dims` is validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -490,16 +492,28 @@ pub extern "C" fn spir_ir2dlr_dd(
         };
 
         // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
+        // The shapes give the extents of the two buffers, which the overlap
+        // check needs; the conversion below reads `input` in the caller's
+        // order and axis numbering (read_tensor_nd), not in the row-major
+        // frame of TransformDims.
         let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
             return SPIR_NOT_SUPPORTED; // Not a DLR
         };
-        if let Err(code) =
-            transform_dims::<f64>(&orig_dims, target_dim as usize, mem_order, ir_size, n_poles)
-        {
-            return code;
+        let dims = match transform_dims::<f64>(
+            &orig_dims,
+            target_dim as usize,
+            mem_order,
+            ir_size,
+            n_poles,
+        ) {
+            Ok(dims) => dims,
+            Err(code) => return code,
+        };
+
+        // The two buffers must be disjoint before either of them is read or
+        // written: the transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
         }
 
         // Read input tensor using the unified helper function
@@ -565,8 +579,9 @@ pub extern "C" fn spir_ir2dlr_dd(
 ///
 /// `input_dims` is validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -613,20 +628,28 @@ pub extern "C" fn spir_ir2dlr_zz(
         };
 
         // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
+        // The shapes give the extents of the two buffers, which the overlap
+        // check needs; the conversion below reads `input` in the caller's
+        // order and axis numbering (read_tensor_nd), not in the row-major
+        // frame of TransformDims.
         let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
             return SPIR_NOT_SUPPORTED; // Not a DLR
         };
-        if let Err(code) = transform_dims::<Complex64>(
+        let dims = match transform_dims::<Complex64>(
             &orig_dims,
             target_dim as usize,
             mem_order,
             ir_size,
             n_poles,
         ) {
-            return code;
+            Ok(dims) => dims,
+            Err(code) => return code,
+        };
+
+        // The two buffers must be disjoint before either of them is read or
+        // written: the transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
         }
 
         // Read input tensor using the unified helper function
@@ -692,8 +715,9 @@ pub extern "C" fn spir_ir2dlr_zz(
 ///
 /// `input_dims` is validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -740,16 +764,28 @@ pub extern "C" fn spir_dlr2ir_dd(
         };
 
         // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
+        // The shapes give the extents of the two buffers, which the overlap
+        // check needs; the conversion below reads `input` in the caller's
+        // order and axis numbering (read_tensor_nd), not in the row-major
+        // frame of TransformDims.
         let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
             return SPIR_NOT_SUPPORTED; // Not a DLR
         };
-        if let Err(code) =
-            transform_dims::<f64>(&orig_dims, target_dim as usize, mem_order, n_poles, ir_size)
-        {
-            return code;
+        let dims = match transform_dims::<f64>(
+            &orig_dims,
+            target_dim as usize,
+            mem_order,
+            n_poles,
+            ir_size,
+        ) {
+            Ok(dims) => dims,
+            Err(code) => return code,
+        };
+
+        // The two buffers must be disjoint before either of them is read or
+        // written: the transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
         }
 
         // Read input tensor using the unified helper function
@@ -815,8 +851,9 @@ pub extern "C" fn spir_dlr2ir_dd(
 ///
 /// `input_dims` is validated before `input` or `out` is accessed.
 ///
-/// `input` and `out` must not overlap: the transform reads `input` while it
-/// writes `out`, so an in-place call gives an undefined result.
+/// `input` must not overlap `out` (in particular, they must not be the same
+/// buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
+/// nothing to `out`.
 ///
 /// The mathematical transform does not depend on the axis placement or the
 /// memory order of the arrays, but the floating-point result can: a different
@@ -863,20 +900,28 @@ pub extern "C" fn spir_dlr2ir_zz(
         };
 
         // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
+        // The shapes give the extents of the two buffers, which the overlap
+        // check needs; the conversion below reads `input` in the caller's
+        // order and axis numbering (read_tensor_nd), not in the row-major
+        // frame of TransformDims.
         let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
             return SPIR_NOT_SUPPORTED; // Not a DLR
         };
-        if let Err(code) = transform_dims::<Complex64>(
+        let dims = match transform_dims::<Complex64>(
             &orig_dims,
             target_dim as usize,
             mem_order,
             n_poles,
             ir_size,
         ) {
-            return code;
+            Ok(dims) => dims,
+            Err(code) => return code,
+        };
+
+        // The two buffers must be disjoint before either of them is read or
+        // written: the transform reads `input` while it writes `out` (#366).
+        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
+            return status_from(&e);
         }
 
         // Read input tensor using the unified helper function
