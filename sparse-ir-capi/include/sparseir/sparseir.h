@@ -545,8 +545,13 @@ StatusCode spir_basis_get_default_matsus(const struct spir_basis *b,
  * * `points` - Pre-allocated array to store tau points (size >= n_points)
  * * `n_points_returned` - Pointer to store actual number of points returned
  *
- * A DLR has no default τ sampling points: for a DLR this returns
- * `SPIR_COMPUTATION_SUCCESS` with 0 points and writes nothing.
+ * The points and return code are the same as for
+ * `spir_basis_get_default_taus` when `n_points` is at least
+ * `spir_basis_get_n_default_taus(b)`. For a DLR they are its τ
+ * interpolation nodes, one per pole. A smaller `n_points` is the one
+ * legitimate difference: for an IR basis it selects the points of an
+ * `n_points`-function basis rather than truncating the unrestricted set,
+ * while for a DLR it truncates the fixed node set.
  *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
@@ -581,8 +586,9 @@ StatusCode spir_basis_get_default_taus_ext(const struct spir_basis *b,
  *   of `b`.
  * * `n_points_total` - Pointer to store the number of sampling points
  *
- * A DLR has no default Matsubara sampling points: for a DLR this returns
- * `SPIR_COMPUTATION_SUCCESS` with 0 points.
+ * For a DLR the count is its Matsubara interpolation nodes, one per pole,
+ * and matches `spir_basis_get_n_default_matsus` for the same
+ * `positive_only`; `fence` and `basis_size` do not change it.
  *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
@@ -623,8 +629,10 @@ StatusCode spir_basis_get_n_default_matsus_ext(const struct spir_basis *b,
  *   of points only
  * * `n_points_total` - Pointer to store the number of sampling points
  *
- * A DLR has no default Matsubara sampling points: for a DLR this returns
- * `SPIR_COMPUTATION_SUCCESS` with 0 points and writes nothing.
+ * For a DLR the points are its Matsubara interpolation nodes, one per pole;
+ * they match `spir_basis_get_default_matsus` for the same `positive_only`,
+ * and `fence` and `basis_size` do not change them. A `points_capacity`
+ * smaller than their count is rejected as described below.
  *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success, including a count query

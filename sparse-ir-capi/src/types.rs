@@ -404,8 +404,20 @@ impl spir_basis {
             BasisType::RegularizedBoseBosonic(b) => {
                 b.default_tau_sampling_points_size_requested(size_requested)
             }
-            // A DLR has no default points; the C API reports none (success)
-            BasisType::DLRFermionic(_) | BasisType::DLRBosonic(_) => Ok(vec![]),
+            // DLR: fixed interpolation nodes, one per pole; the requested
+            // size limits how many of them are returned
+            BasisType::DLRFermionic(dlr) => Ok(dlr
+                .tau_nodes()
+                .iter()
+                .take(size_requested)
+                .copied()
+                .collect()),
+            BasisType::DLRBosonic(dlr) => Ok(dlr
+                .tau_nodes()
+                .iter()
+                .take(size_requested)
+                .copied()
+                .collect()),
         }
     }
 
@@ -460,8 +472,10 @@ impl spir_basis {
                     mitigate,
                     n_points,
                 ),
-            // DLR: no default Matsubara sampling points
-            BasisType::DLRFermionic(_) | BasisType::DLRBosonic(_) => Ok(vec![]),
+            // DLR: fixed Matsubara interpolation nodes, one per pole;
+            // `mitigate` and `n_points` do not select extra nodes
+            BasisType::DLRFermionic(dlr) => Ok(dlr.matsubara_nodes(positive_only).to_vec()),
+            BasisType::DLRBosonic(dlr) => Ok(dlr.matsubara_nodes(positive_only).to_vec()),
         }
     }
 
