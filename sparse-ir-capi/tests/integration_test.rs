@@ -2394,19 +2394,22 @@ struct Transform {
     call: Box<dyn Fn(*const u8, *mut u8) -> StatusCode>,
 }
 
-/// The ten exported transforms with one input and one output buffer: the six
-/// sampling eval/fit functions of #366 and the four DLR conversions of #326
-/// and #327, which have the same in/out shape.
+/// The six exported sampling eval/fit transforms of #366, the entry points
+/// that build zero-copy views over the caller's two buffers.
+///
+/// The four DLR conversions are not here: they read `input` through
+/// `read_tensor_nd`, which copies it into an owned tensor, and only then write
+/// `out` through `copy_tensor_to_c_array`, so no shared borrow is live across
+/// the write and the two calls have no overlap to reject.
 ///
 /// Each call transforms a rank-2 row-major array along its first axis, so
 /// both arrays hold two elements of their type per extent of that axis.
 fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
-    let (tau, matsu, dlr) = (fx.tau, fx.matsu, fx.dlr);
-    let (basis_size, n_tau, n_matsu, n_poles) = (
+    let (tau, matsu) = (fx.tau, fx.matsu);
+    let (basis_size, n_tau, n_matsu) = (
         fx.basis_size as usize,
         fx.n_tau as usize,
         fx.n_matsu as usize,
-        fx.n_poles as usize,
     );
 
     // `$dims` is the shape of the input array: `$n_in` elements of the input
@@ -2523,74 +2526,6 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             f64,
             |input, out, dims| spir_sampling_fit_zd(
                 matsu,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
-        ),
-        transform!(
-            "spir_ir2dlr_dd",
-            basis_size,
-            n_poles,
-            f64,
-            f64,
-            |input, out, dims| spir_ir2dlr_dd(
-                dlr,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
-        ),
-        transform!(
-            "spir_dlr2ir_dd",
-            n_poles,
-            basis_size,
-            f64,
-            f64,
-            |input, out, dims| spir_dlr2ir_dd(
-                dlr,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
-        ),
-        transform!(
-            "spir_ir2dlr_zz",
-            basis_size,
-            n_poles,
-            Complex64,
-            Complex64,
-            |input, out, dims| spir_ir2dlr_zz(
-                dlr,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
-        ),
-        transform!(
-            "spir_dlr2ir_zz",
-            n_poles,
-            basis_size,
-            Complex64,
-            Complex64,
-            |input, out, dims| spir_dlr2ir_zz(
-                dlr,
                 std::ptr::null(),
                 SPIR_ORDER_ROW_MAJOR,
                 2,

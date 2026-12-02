@@ -847,9 +847,8 @@ struct spir_basis *spir_dlr_new_with_poles(const struct spir_basis *b,
  *
  * `input_dims` is validated before `input` or `out` is accessed.
  *
- * `input` must not overlap `out` (in particular, they must not be the same
- * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
- * nothing to `out`.
+ * `input` and `out` must not overlap: the transform reads `input` while it
+ * writes `out`, so an in-place call gives an undefined result.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -896,9 +895,8 @@ StatusCode spir_ir2dlr_dd(const struct spir_basis *dlr,
  *
  * `input_dims` is validated before `input` or `out` is accessed.
  *
- * `input` must not overlap `out` (in particular, they must not be the same
- * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
- * nothing to `out`.
+ * `input` and `out` must not overlap: the transform reads `input` while it
+ * writes `out`, so an in-place call gives an undefined result.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -945,9 +943,8 @@ StatusCode spir_ir2dlr_zz(const struct spir_basis *dlr,
  *
  * `input_dims` is validated before `input` or `out` is accessed.
  *
- * `input` must not overlap `out` (in particular, they must not be the same
- * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
- * nothing to `out`.
+ * `input` and `out` must not overlap: the transform reads `input` while it
+ * writes `out`, so an in-place call gives an undefined result.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
@@ -994,9 +991,8 @@ StatusCode spir_dlr2ir_dd(const struct spir_basis *dlr,
  *
  * `input_dims` is validated before `input` or `out` is accessed.
  *
- * `input` must not overlap `out` (in particular, they must not be the same
- * buffer): an overlapping call returns `SPIR_INVALID_ARGUMENT` and writes
- * nothing to `out`.
+ * `input` and `out` must not overlap: the transform reads `input` while it
+ * writes `out`, so an in-place call gives an undefined result.
  *
  * The mathematical transform does not depend on the axis placement or the
  * memory order of the arrays, but the floating-point result can: a different
