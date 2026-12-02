@@ -441,7 +441,14 @@ StatusCode spir_basis_get_default_matsus(const struct spir_basis *b,
  * * `status` - Pointer to store the status code
  *
  * # Returns
- * Pointer to the basis functions object (`spir_funcs`), or NULL if creation fails
+ * Pointer to the basis functions object (`spir_funcs`), or NULL on failure.
+ *
+ * * `SPIR_COMPUTATION_SUCCESS` (0) on success; the returned functions are the
+ *   continuous basis functions v(ω)
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `b` is NULL
+ * * `SPIR_NOT_SUPPORTED` (-5) if `b` is a DLR basis, which has no continuous
+ *   real-frequency functions; NULL is returned
+ * * `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
  *
  * # Safety
  * The caller must ensure that `b` is a valid pointer, and must call
