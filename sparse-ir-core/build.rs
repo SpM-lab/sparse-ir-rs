@@ -1,4 +1,14 @@
 fn main() {
+    // Link a system BLAS only when the `system-blas` feature is on (#376).
+    // Without the feature the GEMM dispatcher uses the pure-Rust faer backend,
+    // nothing in the crate refers to `dgemm_`/`zgemm_`, and this script must
+    // emit no library, search path or pkg-config probe at all: otherwise a
+    // default build silently depends on a BLAS that it never calls.
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_SYSTEM_BLAS");
+    if std::env::var_os("CARGO_FEATURE_SYSTEM_BLAS").is_none() {
+        return;
+    }
+
     // macOS なら Accelerate.framework を使う
     if cfg!(target_os = "macos") {
         println!("cargo:rustc-link-lib=framework=Accelerate");
