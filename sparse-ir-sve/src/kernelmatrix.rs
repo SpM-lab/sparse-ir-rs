@@ -3,6 +3,7 @@
 //! This module provides functionality to discretize kernels using Gauss quadrature
 //! rules and store them as matrices for numerical computation.
 
+use crate::error::{ArrayRole, Error, Result};
 use crate::gauss::Rule;
 use crate::kernel::{AbstractKernel, ReducedKernel, SVEKernel, SymmetryType};
 use crate::matrix::Mat;
@@ -29,20 +30,36 @@ pub struct DiscretizedKernel<T> {
 
 impl<T: CustomNumeric + Clone> DiscretizedKernel<T> {
     /// Create a new DiscretizedKernel
+    ///
+    /// # Errors
+    ///
+    /// [`Error::ShapeMismatch`] of the input if `matrix` does not have the
+    /// shape `[gauss_x.x.len(), gauss_y.x.len()]`, one row per Gauss point
+    /// of `gauss_x` and one column per Gauss point of `gauss_y`.
     pub fn new(
         matrix: Mat<T>,
         gauss_x: Rule<T>,
         gauss_y: Rule<T>,
         segments_x: Vec<T>,
         segments_y: Vec<T>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        let expected = vec![gauss_x.x.len(), gauss_y.x.len()];
+        let shape = matrix.shape();
+        let actual = vec![shape.0, shape.1];
+        if actual != expected {
+            return Err(Error::ShapeMismatch {
+                which: ArrayRole::Input,
+                expected,
+                actual,
+            });
+        }
+        Ok(Self {
             matrix,
             gauss_x,
             gauss_y,
             segments_x,
             segments_y,
-        }
+        })
     }
 
     /// Delegate to matrix methods
@@ -167,6 +184,7 @@ pub fn matrix_from_gauss_with_segments<
         segments_x,
         segments_y,
     )
+    .expect("the matrix has one row per x point and one column per y point")
 }
 
 /// Compute matrix from Gauss quadrature rules (legacy version without segments)
@@ -231,6 +249,7 @@ pub fn matrix_from_gauss<T: CustomNumeric + Clone, K: ReducedKernel + SVEKernel>
         segments_x,
         segments_y,
     )
+    .expect("the matrix has one row per x point and one column per y point")
 }
 
 /// Compute matrix from Gauss quadrature rules for non-centrosymmetric kernels
@@ -283,6 +302,7 @@ pub fn matrix_from_gauss_noncentrosymmetric<
         segments_x,
         segments_y,
     )
+    .expect("the matrix has one row per x point and one column per y point")
 }
 
 #[cfg(test)]
