@@ -13,6 +13,28 @@ use crate::{
     SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC, StatusCode,
 };
 
+/// Tolerance of the consistency check between a kernel parameter `lambda`
+/// and `beta * omega_max`.
+///
+/// Both values are `f64` roundings of an `O(lambda)` quantity, so the
+/// tolerance must grow with the magnitude: a fixed `1e-10` is below one ULP
+/// of a value above about `8.6e5` and rejects values that agree to roundoff.
+/// The tolerance is a relative `1e-10` with an absolute floor of `1e-10` for
+/// small `lambda`.
+fn lambda_tolerance(lambda: f64, expected_lambda: f64) -> f64 {
+    let scale = lambda.abs().max(expected_lambda.abs()).max(1.0);
+    1e-10 * scale
+}
+
+/// Whether a kernel parameter `lambda` agrees with `beta * omega_max` within
+/// [`lambda_tolerance`]. Non-finite values never agree.
+fn lambda_matches(lambda: f64, expected_lambda: f64) -> bool {
+    if !lambda.is_finite() || !expected_lambda.is_finite() {
+        return false;
+    }
+    (lambda - expected_lambda).abs() <= lambda_tolerance(lambda, expected_lambda)
+}
+
 /// Manual release function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_release(basis: *mut spir_basis) {
@@ -74,7 +96,9 @@ pub extern "C" fn spir_basis_is_assigned(obj: *const spir_basis) -> i32 {
 ///   - `SPIR_INVALID_ARGUMENT` (-6) if `k` is NULL, `statistics` is invalid,
 ///     `beta`, `omega_max` or `epsilon` is not positive and finite,
 ///     `epsilon` is 1 or more, `max_size` is 0, the lambda of `k` differs
-///     from `beta * omega_max` by more than 1e-10, `sve` is not an SVE on
+///     from `beta * omega_max` by more than
+///     `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative 1e-10
+///     with an absolute floor), `sve` is not an SVE on
 ///     [-1, 1] × [-1, 1] (e.g. from `spir_sve_result_from_matrix` with other
 ///     segments), or `sve` is NULL and the discretized kernel has a
 ///     non-finite entry (e.g. a `RegularizedBoseKernel` with a tiny lambda)
@@ -141,10 +165,11 @@ pub extern "C" fn spir_basis_new(
     let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
         let kernel_ref = &*k;
 
-        // Check that kernel's lambda matches beta * omega_max
+        // Check that kernel's lambda matches beta * omega_max. The tolerance
+        // is scale-aware: above Lambda ~ 1e6 one ULP already exceeds 1e-10.
         let expected_lambda = beta * omega_max;
         let kernel_lambda = kernel_ref.lambda();
-        if (kernel_lambda - expected_lambda).abs() > 1e-10 {
+        if !lambda_matches(kernel_lambda, expected_lambda) {
             return Err(SPIR_INVALID_ARGUMENT);
         }
 
@@ -266,8 +291,9 @@ pub extern "C" fn spir_basis_new(
 ///   - `SPIR_INVALID_ARGUMENT` (-6) if `sve` or `regularizer_funcs` is NULL,
 ///     `statistics` or `ypower` is invalid, `beta`, `omega_max`, `epsilon` or
 ///     `lambda` is not positive and finite, `epsilon` is 1 or more,
-///     `max_size` is 0, `lambda` differs from `beta * omega_max` by more than
-///     1e-10, `sve` is not an SVE on [-1, 1] × [-1, 1], or
+///     `max_size` is 0, `lambda` differs from `beta * omega_max` by more
+///     than `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative
+///     1e-10 with an absolute floor), `sve` is not an SVE on [-1, 1] × [-1, 1], or
 ///     `regularizer_funcs` holds τ or ω functions that are not defined at
 ///     `omega_max / 2`, the point at which they are evaluated for validity
 ///     (e.g. the u of a basis whose β is less than `omega_max / 2`)
@@ -333,9 +359,10 @@ pub extern "C" fn spir_basis_new_from_sve_and_regularizer(
         return std::ptr::null_mut();
     }
 
-    // Check that lambda matches beta * omega_max
+    // Check that lambda matches beta * omega_max with the scale-aware
+    // tolerance (see `lambda_tolerance`).
     let expected_lambda = beta * omega_max;
-    if (lambda - expected_lambda).abs() > 1e-10 {
+    if !lambda_matches(lambda, expected_lambda) {
         unsafe {
             *status = SPIR_INVALID_ARGUMENT;
         }
@@ -2317,6 +2344,154 @@ mod tests {
             );
         }
 
+        spir_funcs_release(regularizer);
+        spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
+    }
+
+    /// Issue #370: at large Λ one ULP already exceeds the old fixed
+    /// absolute tolerance `1e-10`, so independently rounded `lambda` and
+    /// `beta * omega_max` were rejected. Both constructors must accept the
+    /// reproducer values, while a mismatch beyond the relative tolerance is
+    /// still rejected.
+    #[test]
+    fn test_basis_new_accepts_large_lambda_roundoff() {
+        use crate::spir_funcs_from_piecewise_legendre;
+
+        let lambda = 1863754530984.5007_f64;
+        let beta = 2.169901334290638_f64;
+        let omega_max = 858912108828.1096_f64;
+        let epsilon = 1e-6;
+        let expected_lambda = beta * omega_max;
+
+        // The reproducer differs by one ULP: more than the old absolute
+        // threshold, within the scale-aware tolerance.
+        assert!((lambda - expected_lambda).abs() > 1e-10);
+        assert!(
+            (lambda - expected_lambda).abs() <= 1e-10 * lambda.abs().max(expected_lambda.abs())
+        );
+
+        // A small SVE on [-1, 1] × [-1, 1] avoids computing the SVE of the
+        // Λ ≈ 1.9e12 kernel (whose cost is unrelated to this check); the
+        // constructors require only the domain and the lambda agreement.
+        let segments = [-1.0, 1.0];
+        let matrix = [1.0];
+        let mut status = SPIR_INTERNAL_ERROR;
+        let sve = spir_sve_result_from_matrix(
+            matrix.as_ptr(),
+            ptr::null(),
+            1,
+            1,
+            crate::SPIR_ORDER_ROW_MAJOR,
+            segments.as_ptr(),
+            1,
+            segments.as_ptr(),
+            1,
+            1,
+            epsilon,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!sve.is_null());
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!kernel.is_null());
+
+        // spir_basis_new
+        let mut status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            epsilon,
+            kernel,
+            sve,
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!basis.is_null());
+        spir_basis_release(basis);
+
+        // spir_basis_new_from_sve_and_regularizer
+        let reg_segments = [-omega_max, omega_max];
+        let coeffs = [1.0];
+        let mut status = SPIR_INTERNAL_ERROR;
+        let regularizer = spir_funcs_from_piecewise_legendre(
+            reg_segments.as_ptr(),
+            1,
+            coeffs.as_ptr(),
+            1,
+            0,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!regularizer.is_null());
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new_from_sve_and_regularizer(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            epsilon,
+            lambda,
+            0,
+            1.0,
+            sve,
+            regularizer,
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!basis.is_null());
+        spir_basis_release(basis);
+
+        // A relative mismatch of 1e-9 is far outside the tolerance and must
+        // still be rejected at the same scale.
+        let mismatched_lambda = lambda * (1.0 + 1e-9);
+        assert!(
+            (mismatched_lambda - expected_lambda).abs()
+                > 1e-10 * mismatched_lambda.abs().max(expected_lambda.abs())
+        );
+        let mut status = SPIR_INTERNAL_ERROR;
+        let mismatched_kernel = spir_logistic_kernel_new(mismatched_lambda, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!mismatched_kernel.is_null());
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            epsilon,
+            mismatched_kernel,
+            sve,
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        assert!(basis.is_null());
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new_from_sve_and_regularizer(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            epsilon,
+            mismatched_lambda,
+            0,
+            1.0,
+            sve,
+            regularizer,
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        assert!(basis.is_null());
+
+        spir_kernel_release(mismatched_kernel);
         spir_funcs_release(regularizer);
         spir_sve_result_release(sve);
         spir_kernel_release(kernel);

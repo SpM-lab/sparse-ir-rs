@@ -187,7 +187,9 @@ extern "C" {
  *   - `SPIR_INVALID_ARGUMENT` (-6) if `k` is NULL, `statistics` is invalid,
  *     `beta`, `omega_max` or `epsilon` is not positive and finite,
  *     `epsilon` is 1 or more, `max_size` is 0, the lambda of `k` differs
- *     from `beta * omega_max` by more than 1e-10, `sve` is not an SVE on
+ *     from `beta * omega_max` by more than
+ *     `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative 1e-10
+ *     with an absolute floor), `sve` is not an SVE on
  *     [-1, 1] × [-1, 1] (e.g. from `spir_sve_result_from_matrix` with other
  *     segments), or `sve` is NULL and the discretized kernel has a
  *     non-finite entry (e.g. a `RegularizedBoseKernel` with a tiny lambda)
@@ -238,8 +240,9 @@ struct spir_basis *spir_basis_new(int statistics,
  *   - `SPIR_INVALID_ARGUMENT` (-6) if `sve` or `regularizer_funcs` is NULL,
  *     `statistics` or `ypower` is invalid, `beta`, `omega_max`, `epsilon` or
  *     `lambda` is not positive and finite, `epsilon` is 1 or more,
- *     `max_size` is 0, `lambda` differs from `beta * omega_max` by more than
- *     1e-10, `sve` is not an SVE on [-1, 1] × [-1, 1], or
+ *     `max_size` is 0, `lambda` differs from `beta * omega_max` by more
+ *     than `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative
+ *     1e-10 with an absolute floor), `sve` is not an SVE on [-1, 1] × [-1, 1], or
  *     `regularizer_funcs` holds τ or ω functions that are not defined at
  *     `omega_max / 2`, the point at which they are evaluated for validity
  *     (e.g. the u of a basis whose β is less than `omega_max / 2`)
