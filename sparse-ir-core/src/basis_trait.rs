@@ -91,6 +91,10 @@ pub trait Basis<S: StatisticsType> {
     /// These are chosen to provide near-optimal conditioning of the
     /// sampling matrix.
     ///
+    /// The number of points is not guaranteed to equal the basis size: it can
+    /// be smaller or larger. Use the length of the returned vector as the
+    /// authoritative count.
+    ///
     /// # Returns
     /// Vector of tau sampling points
     ///

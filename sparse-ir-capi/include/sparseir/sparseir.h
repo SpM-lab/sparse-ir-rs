@@ -329,6 +329,13 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * For a DLR the default points are its τ interpolation nodes, one per pole
  * (the DLR had none up to 0.10).
  *
+ * The count is not bounded by `spir_basis_get_size(b)` in either direction:
+ * it can be smaller (the root search came back short) or larger (a basis
+ * built from a forced `Float64` SVE with a requested `epsilon < 1e-8` keeps
+ * numerical null-space modes, whose first discarded singular function has
+ * more roots than the basis has modes). It is the count to allocate for
+ * `spir_basis_get_default_taus`; do not use the basis size as an upper bound.
+ *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or num_points is null
@@ -358,9 +365,13 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * Call `spir_basis_get_n_default_taus` first and allocate the count it
  * returns. That count is authoritative: it is the number of points this
  * function writes, and it is not guaranteed to equal `spir_basis_get_size(b)`.
- * When the count is smaller than the basis size the core prints a warning
- * (only with `SPARSEIR_DEBUG` enabled) and this function still writes the
- * count `spir_basis_get_n_default_taus` reported.
+ * The count can be smaller than the basis size (the search came back short; the
+ * core then prints a warning only with `SPARSEIR_DEBUG` enabled) or larger
+ * (a basis built from a forced `Float64` SVE with a requested `epsilon <
+ * 1e-8` keeps numerical null-space modes, whose first discarded singular
+ * function has more roots than the basis has modes). Do not size `points`
+ * from `spir_basis_get_size`: the basis size is not an upper bound for the
+ * count.
  *
  * This function cannot detect an undersized buffer: it copies the whole
  * count into `points` without a capacity check and then returns
