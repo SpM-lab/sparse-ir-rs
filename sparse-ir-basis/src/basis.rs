@@ -371,6 +371,21 @@ where
     /// and [`accuracy`](Self::accuracy) use its singular functions beyond the
     /// basis, so pass an untruncated SVE to get the points of SparseIR.jl.
     ///
+    /// # Mixed epsilon with a forced `Float64` SVE
+    ///
+    /// `epsilon` here is the truncation of the basis; the SVE has its own
+    /// accuracy (see [`compute_sve`]). With `TworkType::Float64` and a
+    /// requested `epsilon` below `1e-8` (the floor of f64), the SVE runs at
+    /// `1e-8` but this function truncates at the requested `epsilon`, so the
+    /// basis keeps modes below the working accuracy of the SVE, which are f64
+    /// numerical null space. Such a basis is computable but not well
+    /// conditioned: small changes in the fit can change the number of default
+    /// Matsubara points and the condition number of the sampling matrix
+    /// (e.g. bosonic, `beta = 1000`, `wmax = 1`, `epsilon = 1e-10`: 52 modes,
+    /// 27/53 default Matsubara points, condition number about 79). Use
+    /// `TworkType::Auto` or `Float64X2` for `epsilon < 1e-8`, or request
+    /// `epsilon >= 1e-8` with `Float64`.
+    ///
     /// # Errors
     ///
     /// * [`Error::InvalidParameter`] if `beta` is not positive and finite,
