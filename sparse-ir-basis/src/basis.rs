@@ -380,11 +380,13 @@ where
     /// basis keeps modes below the working accuracy of the SVE, which are f64
     /// numerical null space. Such a basis is computable but not well
     /// conditioned: small changes in the fit can change the number of default
-    /// Matsubara points and the condition number of the sampling matrix
-    /// (e.g. bosonic, `beta = 1000`, `wmax = 1`, `epsilon = 1e-10`: 52 modes,
-    /// 27/53 default Matsubara points, condition number about 79). Use
-    /// `TworkType::Auto` or `Float64X2` for `epsilon < 1e-8`, or request
-    /// `epsilon >= 1e-8` with `Float64`.
+    /// Matsubara and tau points and the condition number of the sampling
+    /// matrix (e.g. bosonic, `beta = 1000`, `wmax = 1`, `epsilon = 1e-10`:
+    /// 52 modes, 27/53 default Matsubara points, condition number about 79).
+    /// The tau points are the roots of the first discarded singular function,
+    /// whose below-floor oscillation can make their count exceed the basis
+    /// size. Use `TworkType::Auto` or `Float64X2` for `epsilon < 1e-8`, or
+    /// request `epsilon >= 1e-8` with `Float64`.
     ///
     /// # Errors
     ///
@@ -522,6 +524,16 @@ where
     ///
     /// Roots are found with symmetry exploitation (matching Python 1.x / Julia v1),
     /// then mapped to [-β/2, β/2] by folding τ_physical ∈ [0, β] around β/2.
+    ///
+    /// The number of points returned is not tied to [`size`](Self::size): it
+    /// can be smaller than the basis size (the sign-change search came back
+    /// short) or larger (when the basis keeps modes below the SVE's working
+    /// accuracy, the first discarded singular function can oscillate more than
+    /// the basis functions). Treat the returned length as authoritative and do
+    /// not use `size()` to size a buffer of tau points. The C API exposes the
+    /// same count through `spir_basis_get_n_default_taus`; see the
+    /// mixed-epsilon note on [`from_sve_result`](Self::from_sve_result) for a
+    /// configuration where the count exceeds `size()`.
     ///
     /// # Errors
     ///
