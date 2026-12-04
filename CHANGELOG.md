@@ -97,6 +97,12 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Changed
 
+- `DiscretizedKernel::new` checks that the matrix has one row per Gauss point
+  of `gauss_x` and one column per Gauss point of `gauss_y`, and returns
+  `Result<Self>` with `Error::ShapeMismatch` otherwise (#362). Breaking: add
+  a `?` or `unwrap` at the call. `sparse_ir_sve::Error` gains the variant
+  `ShapeMismatch` and `sparse_ir_sve::ArrayRole`, which
+  `sparse_ir::ArrayRole` now re-exports.
 - The kernel traits are split into the mathematics of the SVE, defined in
   `sparse-ir-sve`, and the physics of the basis. `AbstractKernel` (values),
   `SVEKernel` (domain and SVE hints, taken out of `KernelProperties`),

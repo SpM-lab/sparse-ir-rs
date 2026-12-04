@@ -8,25 +8,7 @@
 use crate::gemm::GemmError;
 use crate::traits::Statistics;
 
-/// Which array of an operation has the wrong shape, in
-/// [`Error::ShapeMismatch`]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ArrayRole {
-    /// An array that the operation reads, e.g. the coefficients of an
-    /// evaluation or a given sampling matrix
-    Input,
-    /// The array that the operation writes to, e.g. `out` of `evaluate_nd_to`
-    Output,
-}
-
-impl std::fmt::Display for ArrayRole {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            ArrayRole::Input => "input",
-            ArrayRole::Output => "output",
-        })
-    }
-}
+pub use sparse_ir_sve::ArrayRole;
 
 /// Error returned by the fallible public functions of this crate
 ///
@@ -184,6 +166,15 @@ impl From<sparse_ir_sve::Error> for Error {
             Sve::NonFiniteInput { name, index, value } => {
                 Error::NonFiniteInput { name, index, value }
             }
+            Sve::ShapeMismatch {
+                which,
+                expected,
+                actual,
+            } => Error::ShapeMismatch {
+                which,
+                expected,
+                actual,
+            },
             Sve::NotSupported { what } => Error::NotSupported { what },
             Sve::DecompositionFailed { reason } => Error::DecompositionFailed { reason },
             // sparse-ir-sve is released together with this crate, which maps

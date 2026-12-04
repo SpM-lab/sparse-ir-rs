@@ -5,6 +5,26 @@
 //! that its message locates the problem. The `sparse-ir` crates convert it
 //! into their own error type variant by variant.
 
+/// Which array of an operation has the wrong shape, in
+/// [`Error::ShapeMismatch`]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ArrayRole {
+    /// An array that the operation reads, e.g. the coefficients of an
+    /// evaluation or a given sampling matrix
+    Input,
+    /// The array that the operation writes to, e.g. `out` of `evaluate_nd_to`
+    Output,
+}
+
+impl std::fmt::Display for ArrayRole {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            ArrayRole::Input => "input",
+            ArrayRole::Output => "output",
+        })
+    }
+}
+
 /// Error returned by the fallible public functions of this crate
 ///
 /// More variants may be added without a major version bump.
@@ -51,6 +71,17 @@ pub enum Error {
         /// That entry, converted to `f64`
         value: f64,
     },
+    /// An array has the wrong shape. For a slice, the shapes have one entry,
+    /// its length.
+    #[error("{which} has the shape {actual:?}, expected {expected:?}")]
+    ShapeMismatch {
+        /// Which array: an input, or the output
+        which: ArrayRole,
+        /// The shape the operation needs
+        expected: Vec<usize>,
+        /// The shape of the array
+        actual: Vec<usize>,
+    },
     /// The operation is not defined for this input, e.g. the even/odd SVE of
     /// a kernel that is not centrosymmetric.
     #[error("not supported: {what}")]
@@ -89,7 +120,8 @@ impl Error {
             Error::InvalidParameter { .. }
             | Error::OutOfDomain { .. }
             | Error::EmptyInput { .. }
-            | Error::NonFiniteInput { .. } => ErrorKind::InvalidArgument,
+            | Error::NonFiniteInput { .. }
+            | Error::ShapeMismatch { .. } => ErrorKind::InvalidArgument,
             Error::NotSupported { .. } => ErrorKind::NotSupported,
             Error::DecompositionFailed { .. } => ErrorKind::Internal,
         }
