@@ -45,12 +45,10 @@ use sparse_ir::{
     TypedTensorViewMut,
 };
 use std::time::Instant;
-use tenferro_cpu::CpuBackend;
-use tenferro_einsum::{ConcreteEinsumPlan, TypedTensorReadEinsumIntoExt};
-use tenferro_linalg::TypedTensorLinalgExt;
-use tenferro_tensor::{
-    BackendSession, BackendSessionHost, TensorRead, TensorScalar, TensorWrite, TypedTensor,
-};
+use tenferro_cpu::CpuEngine;
+use tenferro_einsum::{ConcreteEinsumPlan, EinsumOps, EinsumOptions};
+use tenferro_linalg::{LinalgOps, Svd};
+use tenferro_tensor::{Dest, Engine as TenferroEngine, TensorScalar, TypedTensor};
 
 type C64 = Complex<f64>;
 
@@ -601,9 +599,8 @@ fn as_real_mut(x: &mut [C64]) -> &mut [f64] {
 /// `(uh: r x n, v_scaled: m x r)`, via the tenferro-linalg SVD.
 fn pinv<T: EScalar>(a: &[T], n: usize, m: usize) -> (Vec<T>, Vec<T>, usize) {
     let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec()).unwrap();
-    let (u, s, vt) = CpuBackend::new()
-        .with_backend_session(|session| tensor.svd(session))
-        .unwrap();
+    let mut engine = CpuEngine::serial();
+    let Svd { u, s, vh: vt } = tensor.svd(&mut engine).unwrap();
     let (ldu, ldvt) = (u.shape()[0], vt.shape()[0]);
     let (u, s, vt) = (
         u.host_data().unwrap(),
@@ -641,53 +638,42 @@ impl Op {
         b: TypedTensorView<'_, T>,
     ) -> Self {
         let plan = (mode != EinsumMode::String).then(|| {
-            ConcreteEinsumPlan::prepare_read(
-                [
-                    TensorRead::View(T::tensor_view(a)),
-                    TensorRead::View(T::tensor_view(b)),
-                ],
-                subs,
-            )
-            .unwrap()
+            ConcreteEinsumPlan::prepare(&[a, b], subs, &EinsumOptions::default()).unwrap()
         });
         Self { subs, plan }
     }
 
     fn run<T: EScalar>(
         &self,
-        session: &mut dyn BackendSession,
+        engine: &mut dyn TenferroEngine,
         a: TypedTensorView<'_, T>,
         b: TypedTensorView<'_, T>,
         out: TypedTensorViewMut<'_, T>,
     ) {
         match &self.plan {
-            None => [a, b].einsum_read_into(self.subs, session, out).unwrap(),
-            Some(plan) => plan
-                .execute_read_into(
-                    [
-                        TensorRead::View(T::tensor_view(a)),
-                        TensorRead::View(T::tensor_view(b)),
-                    ],
-                    session,
-                    TensorWrite::View(T::tensor_view_mut(out)),
+            None => [a, b]
+                .einsum_into(
+                    self.subs,
+                    &EinsumOptions::default(),
+                    engine,
+                    Dest::overwrite(out),
                 )
+                .unwrap(),
+            Some(plan) => plan
+                .execute_into(&[a, b], engine, Dest::overwrite(out))
                 .unwrap(),
         }
     }
 }
 
-/// Time `iters` repetitions of `body`, opening backend sessions per `mode`.
+/// Time `iters` repetitions of `body` on `engine`.
 fn time_session_loop(
-    host: &mut CpuBackend,
-    mode: EinsumMode,
+    engine: &mut CpuEngine,
+    _mode: EinsumMode,
     iters: usize,
-    mut body: impl FnMut(&mut dyn BackendSession) + Send,
+    mut body: impl FnMut(&mut dyn TenferroEngine),
 ) -> f64 {
-    if mode == EinsumMode::PlanOneSession {
-        host.with_backend_session(|s| time_loop(iters, || body(s)))
-    } else {
-        time_loop(iters, || host.with_backend_session(|s| body(s)))
-    }
+    time_loop(iters, || body(engine))
 }
 
 /// Positive-only Matsubara with real IR coefficients, as `loop_real`.
@@ -706,7 +692,7 @@ fn einsum_loop_real(
     giv: &[C64],
     giv_reconst: &mut [C64],
 ) -> Timings {
-    let mut host = CpuBackend::with_threads(1).unwrap();
+    let mut host = CpuEngine::serial();
     let mut b = vec![0.0; 2 * nfreq * l];
     for (k, z) in mats_a.iter().enumerate() {
         let (j, ll) = (k % nfreq, k / nfreq);
@@ -806,7 +792,7 @@ fn einsum_loop_complex(
     giv: &[C64],
     giv_reconst: &mut [C64],
 ) -> Timings {
-    let mut host = CpuBackend::with_threads(1).unwrap();
+    let mut host = CpuEngine::serial();
     let (uhm, vsm, rm) = pinv(mats_a, nfreq, l);
     let (uht, vst, rt) = pinv(tau_a, ntau, l);
     let zero = C64::new(0.0, 0.0);

@@ -667,9 +667,8 @@ fn compute_pinv_impl<T: SvdScalar>(
     rtol: Option<f64>,
     name: impl FnOnce() -> String,
 ) -> Result<PinvFactors<T>> {
-    use tenferro_cpu::CpuBackend;
-    use tenferro_linalg::TypedTensorLinalgExt;
-    use tenferro_tensor::BackendSessionHost;
+    use tenferro_cpu::CpuEngine;
+    use tenferro_linalg::{LinalgOps, Svd};
 
     // Protect FPU state during SVD computation (required for Intel Fortran compatibility)
     let _guard = FpuGuard::new_protect_computation();
@@ -686,8 +685,8 @@ fn compute_pinv_impl<T: SvdScalar>(
         });
     }
     let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut host = CpuBackend::new();
-    let (u, s, vt) = match host.with_backend_session(|session| tensor.svd(session)) {
+    let mut engine = CpuEngine::serial();
+    let Svd { u, s, vh: vt } = match tensor.svd(&mut engine) {
         Ok(f) => f,
         Err(e) => return Err(svd_failed(name(), e)),
     };
@@ -734,18 +733,17 @@ fn compute_pinv_impl<T: SvdScalar>(
 /// # Errors
 /// Propagates tenferro errors.
 pub fn singular_values<T: SvdScalar>(a: &[T], n: usize, m: usize) -> Result<Vec<f64>> {
-    use tenferro_cpu::CpuBackend;
-    use tenferro_linalg::TypedTensorLinalgExt;
-    use tenferro_tensor::BackendSessionHost;
+    use tenferro_cpu::CpuEngine;
+    use tenferro_linalg::LinalgOps;
 
     let _guard = FpuGuard::new_protect_computation();
     if n.min(m) == 0 {
         return Ok(Vec::new());
     }
     let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut host = CpuBackend::new();
-    let s = host
-        .with_backend_session(|session| tensor.svdvals(session))
+    let mut engine = CpuEngine::serial();
+    let s = tensor
+        .svdvals(&mut engine)
         .map_err(|e| svd_failed(sampling_matrix((n, m)), e))?;
     Ok(s.host_data()?.iter().map(|&v| T::real_part(v)).collect())
 }

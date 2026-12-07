@@ -24,10 +24,10 @@ sparse-ir-minipole = { version = "=0.16.1", path = "sparse-ir-minipole" }
 sparse-ir-basis = { version = "=0.16.1", path = "sparse-ir-basis" }
 faer = "0.24"
 faer-traits = "0.24"
-tenferro-tensor = "0.7.1"
-tenferro-linalg = "0.7.1"
-tenferro-cpu = "0.7.1"
-tenferro-einsum = { version = "0.7.1", default-features = false, features = ["cpu-faer"] }
+tenferro-tensor = "0.13"
+tenferro-linalg = "0.13"
+tenferro-cpu = "0.13"
+tenferro-einsum = "0.13"
 num-complex = "0.4"
 num-traits = "0.2"
 bytemuck = "1"
