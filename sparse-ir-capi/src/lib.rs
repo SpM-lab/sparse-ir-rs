@@ -15,6 +15,7 @@ mod basis;
 mod bundled_libm;
 mod cpu;
 mod dlr;
+mod ffi;
 mod funcs;
 mod gemm;
 mod kernel;
