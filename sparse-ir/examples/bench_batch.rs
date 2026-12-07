@@ -26,13 +26,11 @@
 //! because that is the only build in which a BLAS is linked at all. The default
 //! is the built-in faer backend.
 //!
-//! `--engine=einsum|plan|plan1s` replaces the in-house fitters with the same
+//! `--engine=einsum|plan` replaces the in-house fitters with the same
 //! pseudoinverse two-step contractions written as tenferro-einsum calls
-//! (`einsum_read_into` from a string, a prepared `ConcreteEinsumPlan` with one
-//! backend session per call, or one session per timed loop). The
-//! positive-only/complex-coefficient patterns are skipped for these engines.
-//! tenferro-cpu uses faer unless built with
-//! `--features tenferro-cpu/blas-accelerate` (or another BLAS provider).
+//! (`einsum_into` from a string, or a prepared `ConcreteEinsumPlan`), both
+//! running on a single `CpuEngine::serial()`. The positive-only/complex-coefficient
+//! patterns are skipped for these engines.
 
 use num_complex::Complex;
 use sparse_ir::fitters::FitScalar;
@@ -498,12 +496,10 @@ fn main() {
 /// How the tenferro-einsum engine drives each contraction.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum EinsumMode {
-    /// `einsum_read_into` from a subscript string, one backend session per call.
+    /// `einsum_into` from a subscript string.
     String,
-    /// `ConcreteEinsumPlan` prepared once, one backend session per call.
+    /// `ConcreteEinsumPlan` prepared once and reused across calls.
     Plan,
-    /// `ConcreteEinsumPlan` prepared once, one backend session per timed loop.
-    PlanOneSession,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -519,19 +515,15 @@ impl Engine {
             "inhouse" => Engine::Inhouse,
             "einsum" => Engine::Einsum(EinsumMode::String),
             "plan" => Engine::Einsum(EinsumMode::Plan),
-            "plan1s" => Engine::Einsum(EinsumMode::PlanOneSession),
-            _ => panic!("unknown engine {s:?} (inhouse|einsum|plan|plan1s)"),
+            _ => panic!("unknown engine {s:?} (inhouse|einsum|plan)"),
         }
     }
 
     fn name(self) -> &'static str {
         match self {
             Engine::Inhouse => "inhouse",
-            Engine::Einsum(EinsumMode::String) => "einsum (string, session per call)",
-            Engine::Einsum(EinsumMode::Plan) => "einsum (prepared plan, session per call)",
-            Engine::Einsum(EinsumMode::PlanOneSession) => {
-                "einsum (prepared plan, one session per loop)"
-            }
+            Engine::Einsum(EinsumMode::String) => "einsum (string)",
+            Engine::Einsum(EinsumMode::Plan) => "einsum (prepared plan)",
         }
     }
 }
@@ -666,16 +658,6 @@ impl Op {
     }
 }
 
-/// Time `iters` repetitions of `body` on `engine`.
-fn time_session_loop(
-    engine: &mut CpuEngine,
-    _mode: EinsumMode,
-    iters: usize,
-    mut body: impl FnMut(&mut dyn TenferroEngine),
-) -> f64 {
-    time_loop(iters, || body(engine))
-}
-
 /// Positive-only Matsubara with real IR coefficients, as `loop_real`.
 ///
 /// The complex `n x L` Matsubara matrix `A` is the real `[n, 2, L]` tensor
@@ -692,7 +674,7 @@ fn einsum_loop_real(
     giv: &[C64],
     giv_reconst: &mut [C64],
 ) -> Timings {
-    let mut host = CpuEngine::serial();
+    let mut engine = CpuEngine::serial();
     let mut b = vec![0.0; 2 * nfreq * l];
     for (k, z) in mats_a.iter().enumerate() {
         let (j, ll) = (k % nfreq, k / nfreq);
@@ -729,46 +711,46 @@ fn einsum_loop_real(
     );
 
     let mut t = Timings::default();
-    t.fit_matsu = time_session_loop(&mut host, mode, iters, |s| {
+    t.fit_matsu = time_loop(iters, || {
         fit_m1.run(
-            s,
+            &mut engine,
             tv(&uhb, &[rb, nfreq, 2]),
             tv(giv_r, &[2, p, nfreq]),
             tv_mut(&mut tmp[..p * rb], &[p, rb]),
         );
         fit_m2.run(
-            s,
+            &mut engine,
             tv(&vsb, &[l, rb]),
             tv(&tmp[..p * rb], &[p, rb]),
             tv_mut(&mut gl, &[p, l]),
         );
     });
-    t.eval_tau = time_session_loop(&mut host, mode, iters, |s| {
+    t.eval_tau = time_loop(iters, || {
         eval_t.run(
-            s,
+            &mut engine,
             tv(tau_a, &[ntau, l]),
             tv(&gl, &[p, l]),
             tv_mut(&mut gtau, &[p, ntau]),
         );
     });
-    t.fit_tau = time_session_loop(&mut host, mode, iters, |s| {
+    t.fit_tau = time_loop(iters, || {
         fit_t1.run(
-            s,
+            &mut engine,
             tv(&uht, &[rt, ntau]),
             tv(&gtau, &[p, ntau]),
             tv_mut(&mut tmp[..p * rt], &[p, rt]),
         );
         fit_t2.run(
-            s,
+            &mut engine,
             tv(&vst, &[l, rt]),
             tv(&tmp[..p * rt], &[p, rt]),
             tv_mut(&mut gl, &[p, l]),
         );
     });
     let out = as_real_mut(giv_reconst);
-    t.eval_matsu = time_session_loop(&mut host, mode, iters, |s| {
+    t.eval_matsu = time_loop(iters, || {
         eval_m.run(
-            s,
+            &mut engine,
             tv(&b, &[nfreq, 2, l]),
             tv(&gl, &[p, l]),
             tv_mut(out, &[2, p, nfreq]),
@@ -792,7 +774,7 @@ fn einsum_loop_complex(
     giv: &[C64],
     giv_reconst: &mut [C64],
 ) -> Timings {
-    let mut host = CpuEngine::serial();
+    let mut engine = CpuEngine::serial();
     let (uhm, vsm, rm) = pinv(mats_a, nfreq, l);
     let (uht, vst, rt) = pinv(tau_a, ntau, l);
     let zero = C64::new(0.0, 0.0);
@@ -828,45 +810,45 @@ fn einsum_loop_complex(
     let eval_m = Op::new(mode, "jl,pl->pj", tv(mats_a, &[nfreq, l]), tv(&gl, &[p, l]));
 
     let mut t = Timings::default();
-    t.fit_matsu = time_session_loop(&mut host, mode, iters, |s| {
+    t.fit_matsu = time_loop(iters, || {
         fit_m1.run(
-            s,
+            &mut engine,
             tv(&uhm, &[rm, nfreq]),
             tv(giv, &[p, nfreq]),
             tv_mut(&mut tmp[..p * rm], &[p, rm]),
         );
         fit_m2.run(
-            s,
+            &mut engine,
             tv(&vsm, &[l, rm]),
             tv(&tmp[..p * rm], &[p, rm]),
             tv_mut(&mut gl, &[p, l]),
         );
     });
-    t.eval_tau = time_session_loop(&mut host, mode, iters, |s| {
+    t.eval_tau = time_loop(iters, || {
         eval_t.run(
-            s,
+            &mut engine,
             tv(tau_a, &[ntau, l]),
             tv(as_real(&gl), &[2, p, l]),
             tv_mut(as_real_mut(&mut gtau), &[2, p, ntau]),
         );
     });
-    t.fit_tau = time_session_loop(&mut host, mode, iters, |s| {
+    t.fit_tau = time_loop(iters, || {
         fit_t1.run(
-            s,
+            &mut engine,
             tv(&uht, &[rt, ntau]),
             tv(as_real(&gtau), &[2, p, ntau]),
             tv_mut(as_real_mut(&mut tmp[..p * rt]), &[2, p, rt]),
         );
         fit_t2.run(
-            s,
+            &mut engine,
             tv(&vst, &[l, rt]),
             tv(as_real(&tmp[..p * rt]), &[2, p, rt]),
             tv_mut(as_real_mut(&mut gl), &[2, p, l]),
         );
     });
-    t.eval_matsu = time_session_loop(&mut host, mode, iters, |s| {
+    t.eval_matsu = time_loop(iters, || {
         eval_m.run(
-            s,
+            &mut engine,
             tv(mats_a, &[nfreq, l]),
             tv(&gl, &[p, l]),
             tv_mut(giv_reconst, &[p, nfreq]),
