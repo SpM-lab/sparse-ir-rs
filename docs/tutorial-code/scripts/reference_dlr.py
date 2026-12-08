@@ -17,6 +17,7 @@ WMAX = 1.0
 LAMBDA = 1e4
 BETA = LAMBDA / WMAX
 EPS = 1e-15
+EPS_VERIFIED = 1e-10
 
 # The Matsubara frequencies the last section evaluates on: every tenth
 # fermionic frequency out to |n| = 2000.
@@ -104,6 +105,25 @@ def write() -> None:
             "basis_size": np.array([float(basis.size)]),
             "n_poles": np.array([float(len(dlr.sampling_points))]),
             "accuracy": np.array([basis.accuracy]),
+        },
+        comment,
+    )
+
+    # A second IR-derived DLR case at eps = 1e-10, well below the SVD
+    # conditioning cliff of the eps = 1e-15 basis, so c_p is determined to
+    # machine precision across SVD drivers.
+    basis10 = FiniteTempBasis("F", BETA, WMAX, eps=EPS_VERIFIED)
+    rho_l10 = basis10.v.overlap(rho)
+    g_l10 = -basis10.s * rho_l10
+    dlr10 = DiscreteLehmannRepresentation(basis10)
+    g_dlr10 = dlr10.from_IR(g_l10)
+    write_table(
+        EXAMPLE,
+        "dlr_coefficients_eps10",
+        {
+            "p": np.arange(len(dlr10.sampling_points), dtype=float),
+            "pole": np.asarray(dlr10.sampling_points, dtype=float),
+            "c_p": g_dlr10,
         },
         comment,
     )
