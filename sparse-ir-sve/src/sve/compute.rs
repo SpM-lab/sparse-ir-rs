@@ -75,6 +75,12 @@ fn release_unused_memory() {
         unsafe extern "C" {
             fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
         }
+        // SAFETY: `malloc_zone_pressure_relief` is provided by macOS's
+        // `libSystem` (`<malloc/malloc.h>`) with signature
+        // `(malloc_zone_t *, size_t) -> size_t`. Passing a null `zone`
+        // applies to all zones and `goal = 0` purges as much unused memory as
+        // possible; the call is thread-safe and does not invalidate live
+        // allocations.
         unsafe { malloc_zone_pressure_relief(std::ptr::null_mut(), 0) };
     }
 
@@ -84,6 +90,11 @@ fn release_unused_memory() {
         unsafe extern "C" {
             fn malloc_trim(pad: usize) -> i32;
         }
+        // SAFETY: `malloc_trim` is provided by glibc (`<malloc.h>`, guarded
+        // by `target_os = "linux"` and `target_env = "gnu"`) with signature
+        // `(size_t) -> int`. It takes no pointers, is thread-safe, and only
+        // returns unused allocator memory to the OS without invalidating live
+        // allocations.
         unsafe { malloc_trim(0) };
     }
 }

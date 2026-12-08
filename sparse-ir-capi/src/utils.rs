@@ -2,6 +2,7 @@
 //!
 //! This module provides helper functions for order conversion and dimension handling.
 
+use crate::ffi::{Out, status_call, write_slice};
 #[allow(unused_imports)] // Used in test code
 use crate::{
     SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_ORDER_COLUMN_MAJOR, SPIR_ORDER_ROW_MAJOR,
@@ -107,10 +108,11 @@ fn next_col_major(idx: &mut [usize], dims: &[usize]) {
 /// * `order` - Memory layout order of the buffer (RowMajor or ColumnMajor)
 ///
 /// # Safety
-/// Caller must ensure `ptr` is valid and points to at least `product(dims)`
-/// elements, and that `dims` passes [`checked_len`] for `T` (entry points
-/// taking `input_dims` establish this with [`validate_dims`]); otherwise the
-/// element count below can wrap.
+/// Caller must ensure `ptr` is non-null, aligned, unmutated for the duration
+/// of the call, and valid for reads of `product(dims)` initialized elements,
+/// and that `dims` passes [`checked_len`] for `T` (entry points taking
+/// `input_dims` establish this with [`validate_dims`]); otherwise the element
+/// count below can wrap.
 pub(crate) unsafe fn read_tensor_nd<T: sparse_ir::TensorScalar + Copy>(
     ptr: *const T,
     dims: &[usize],
@@ -118,7 +120,9 @@ pub(crate) unsafe fn read_tensor_nd<T: sparse_ir::TensorScalar + Copy>(
 ) -> sparse_ir::Result<sparse_ir::TypedTensor<T>> {
     assert!(!dims.is_empty(), "dims must not be empty");
     let total: usize = dims.iter().product();
-    // SAFETY: the caller guarantees `ptr` is valid for `total` reads.
+    // SAFETY: the caller guarantees `ptr` is non-null, aligned, unmutated
+    // during the call, and valid for `total` initialized reads, with `total`
+    // passing `checked_len::<T>`.
     let src = unsafe { std::slice::from_raw_parts(ptr, total) };
     let data = match order {
         MemoryOrder::ColumnMajor => src.to_vec(),
@@ -151,6 +155,7 @@ pub(crate) unsafe fn read_matrix<T: sparse_ir::TensorScalar + Copy>(
     ncols: usize,
     order: MemoryOrder,
 ) -> sparse_ir::Result<sparse_ir::Matrix<T>> {
+    // SAFETY: forwarded from the caller.
     let tensor = unsafe { read_tensor_nd(ptr, &[nrows, ncols], order) }?;
     Ok(sparse_ir::Matrix::from_vec_col_major(
         [nrows, ncols],
@@ -170,7 +175,8 @@ pub(crate) unsafe fn read_matrix<T: sparse_ir::TensorScalar + Copy>(
 /// * `order` - Memory layout order for output (RowMajor or ColumnMajor)
 ///
 /// # Safety
-/// Caller must ensure `out` has space for `tensor.n_elements()` elements
+/// Caller must ensure `out` is non-null, aligned, non-overlapping with
+/// `tensor`, and valid for writes of `tensor.n_elements()` elements.
 pub(crate) unsafe fn copy_tensor_to_c_array<T: sparse_ir::TensorScalar + Copy>(
     tensor: sparse_ir::TypedTensor<T>,
     out: *mut T,
@@ -179,16 +185,15 @@ pub(crate) unsafe fn copy_tensor_to_c_array<T: sparse_ir::TensorScalar + Copy>(
     let data = tensor.host_data()?;
     let dims = tensor.shape().to_vec();
     match order {
-        // SAFETY: the caller guarantees `out` is valid for `data.len()`
-        // writes, and `out` cannot alias the freshly computed tensor.
-        MemoryOrder::ColumnMajor => unsafe {
-            std::ptr::copy_nonoverlapping(data.as_ptr(), out, data.len())
-        },
+        // SAFETY: the caller guarantees `out` is non-null, aligned, and valid
+        // for `data.len()` writes, and `out` cannot alias the freshly computed
+        // tensor.
+        MemoryOrder::ColumnMajor => unsafe { write_slice(out, data) },
         MemoryOrder::RowMajor => {
             let mut idx = vec![0usize; dims.len()];
             for &x in data {
-                // SAFETY: as above; the row-major offset is below data.len().
-                unsafe { *out.add(row_major_offset(&idx, &dims)) = x };
+                // SAFETY: as above; `row_major_offset(&idx, &dims) < data.len()`.
+                unsafe { out.add(row_major_offset(&idx, &dims)).write(x) };
                 next_col_major(&mut idx, &dims);
             }
         }
@@ -381,7 +386,8 @@ fn col_major_strides(dims: &[usize]) -> Vec<isize> {
 /// [`convert_dims_for_col_major`]).
 ///
 /// # Safety
-/// - `ptr` must be valid and point to at least `product(dims)` elements
+/// - `ptr` must be non-null, aligned, and valid for reads of `product(dims)`
+///   initialized elements without concurrent mutation for `'a`
 /// - `dims` must pass [`checked_len`] for `T` (C API entry points establish this
 ///   with [`validate_transform_dims`])
 /// - The memory must remain valid for the lifetime of the returned view
@@ -390,7 +396,9 @@ pub(crate) unsafe fn create_view_from_ptr<'a, T: sparse_ir::TensorScalar>(
     dims: &[usize],
 ) -> sparse_ir::Result<sparse_ir::TypedTensorView<'a, T>> {
     let len: usize = dims.iter().product();
-    // SAFETY: the caller guarantees `ptr` is valid for `len` reads for `'a`.
+    // SAFETY: the caller guarantees `ptr` is non-null, aligned, unmutated for
+    // `'a`, and valid for `len` initialized reads, with `len` passing
+    // `checked_len::<T>`.
     let data = unsafe { std::slice::from_raw_parts(ptr, len) };
     Ok(sparse_ir::TypedTensorView::from_slice(
         dims,
@@ -407,7 +415,8 @@ pub(crate) unsafe fn create_view_from_ptr<'a, T: sparse_ir::TensorScalar>(
 /// dimensions (via [`convert_dims_for_col_major`]).
 ///
 /// # Safety
-/// - `ptr` must be valid and point to at least `product(dims)` elements
+/// - `ptr` must be non-null, aligned, and valid for reads and writes of
+///   `product(dims)` initialized elements for `'a`
 /// - `dims` must pass [`checked_len`] for `T` (C API entry points establish this
 ///   with [`validate_transform_dims`])
 /// - The memory must remain valid for the lifetime of the returned view
@@ -417,8 +426,9 @@ pub(crate) unsafe fn create_view_mut_from_ptr<'a, T: sparse_ir::TensorScalar>(
     dims: &[usize],
 ) -> sparse_ir::Result<sparse_ir::TypedTensorViewMut<'a, T>> {
     let len: usize = dims.iter().product();
-    // SAFETY: the caller guarantees `ptr` is valid, unaliased and writable
-    // for `len` elements for `'a`.
+    // SAFETY: the caller guarantees `ptr` is non-null, aligned, initialized,
+    // unaliased, and valid for `len` reads and writes for `'a`, with `len`
+    // passing `checked_len::<T>`.
     let data = unsafe { std::slice::from_raw_parts_mut(ptr, len) };
     Ok(sparse_ir::TypedTensorViewMut::from_slice(
         dims,
@@ -505,46 +515,29 @@ pub extern "C" fn spir_gauss_legendre_rule_piecewise_double(
     status: *mut crate::StatusCode,
 ) -> crate::StatusCode {
     use crate::status::status_from;
-    use crate::{SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT};
     use sparse_ir::legendre;
 
-    if status.is_null() {
+    // SAFETY: `status` is null or, by the C contract, an aligned writable
+    // `StatusCode` not aliased during this call.
+    let Ok(status_out) = (unsafe { Out::new(status) }) else {
         return SPIR_INVALID_ARGUMENT;
-    }
-
-    if segments.is_null() || x.is_null() || w.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    if n < 1 || n_segments < 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    // Validate both array sizes before either array is touched (#292): the
-    // `n_segments + 1` boundaries and the `n * n_segments` outputs, computed
-    // without overflow.
-    let (n_knots, n_points) = match gauss_rule_sizes(n, n_segments) {
-        Ok(sizes) => sizes,
-        Err(code) => {
-            unsafe {
-                *status = code;
-            }
-            return code;
-        }
     };
 
-    let result = crate::ffi_call(|| {
-        // SAFETY: `segments` is non-null (checked above) and holds
-        // `n_segments + 1` elements (caller contract), a count that
-        // `gauss_rule_sizes` proved addressable.
-        let segments_slice = unsafe { std::slice::from_raw_parts(segments, n_knots) };
-        let segs_vec = segments_slice.to_vec();
+    let code = status_call(|| {
+        if segments.is_null() || x.is_null() || w.is_null() || n < 1 || n_segments < 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+
+        // Validate both array sizes before either array is touched (#292): the
+        // `n_segments + 1` boundaries and the `n * n_segments` outputs, computed
+        // without overflow.
+        let (n_knots, n_points) = gauss_rule_sizes(n, n_segments)?;
+
+        // SAFETY: `segments` is non-null (checked above) and, by the C
+        // contract, aligned, unmutated for this call, and initialized for
+        // `n_knots` (`n_segments + 1`) elements, a count `gauss_rule_sizes`
+        // proved addressable.
+        let segs_vec = unsafe { std::slice::from_raw_parts(segments, n_knots) }.to_vec();
 
         // Generate base rule with DDouble precision, then convert to double
         let rule_dd = legendre::<sparse_ir::Df64>(n as usize);
@@ -558,38 +551,24 @@ pub extern "C" fn spir_gauss_legendre_rule_piecewise_double(
 
         // Create piecewise rule; the core rejects boundaries that are not
         // finite and strictly increasing, and segment lengths that overflow
-        let piecewise_rule = match rule.piecewise(&segs_vec) {
-            Ok(rule) => rule,
-            Err(e) => {
-                let code = status_from(&e);
-                unsafe {
-                    *status = code;
-                }
-                return code;
-            }
-        };
+        let piecewise_rule = rule.piecewise(&segs_vec).map_err(|e| status_from(&e))?;
 
         // Copy to output arrays, `n_points` elements each
         debug_assert_eq!(piecewise_rule.x().len(), n_points);
-        for i in 0..n_points {
-            unsafe {
-                *x.add(i) = piecewise_rule.x()[i];
-                *w.add(i) = piecewise_rule.w()[i];
-            }
-        }
-
+        debug_assert_eq!(piecewise_rule.w().len(), n_points);
+        // SAFETY: `x` and `w` are non-null (checked above) and, by the C
+        // contract, aligned and valid for writes of `n_points`
+        // (`n * n_segments`) doubles each, non-overlapping with the freshly
+        // computed rule vectors.
         unsafe {
-            *status = SPIR_COMPUTATION_SUCCESS;
+            write_slice(x, piecewise_rule.x());
+            write_slice(w, piecewise_rule.w());
         }
-        SPIR_COMPUTATION_SUCCESS
+        Ok(())
     });
 
-    result.unwrap_or_else(|_| {
-        unsafe {
-            *status = SPIR_INTERNAL_ERROR;
-        }
-        SPIR_INTERNAL_ERROR
-    })
+    status_out.write(code);
+    code
 }
 
 /// Compute piecewise Gauss-Legendre quadrature rule (DDouble precision)
@@ -636,94 +615,71 @@ pub extern "C" fn spir_gauss_legendre_rule_piecewise_ddouble(
     status: *mut crate::StatusCode,
 ) -> crate::StatusCode {
     use crate::status::status_from;
-    use crate::{SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT};
     use sparse_ir::legendre;
 
-    if status.is_null() {
+    // SAFETY: `status` is null or, by the C contract, an aligned writable
+    // `StatusCode` not aliased during this call.
+    let Ok(status_out) = (unsafe { Out::new(status) }) else {
         return SPIR_INVALID_ARGUMENT;
-    }
-
-    if segments.is_null()
-        || x_high.is_null()
-        || x_low.is_null()
-        || w_high.is_null()
-        || w_low.is_null()
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    if n < 1 || n_segments < 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    // Validate both array sizes before either array is touched (#292): the
-    // `n_segments + 1` boundaries and the `n * n_segments` outputs, computed
-    // without overflow.
-    let (n_knots, n_points) = match gauss_rule_sizes(n, n_segments) {
-        Ok(sizes) => sizes,
-        Err(code) => {
-            unsafe {
-                *status = code;
-            }
-            return code;
-        }
     };
 
-    let result = crate::ffi_call(|| {
-        // SAFETY: `segments` is non-null (checked above) and holds
-        // `n_segments + 1` elements (caller contract), a count that
-        // `gauss_rule_sizes` proved addressable.
-        let segments_slice = unsafe { std::slice::from_raw_parts(segments, n_knots) };
-        let segs_vec: Vec<sparse_ir::Df64> = segments_slice
-            .iter()
-            .map(|&x| sparse_ir::Df64::new(x))
-            .collect();
+    let code = status_call(|| {
+        if segments.is_null()
+            || x_high.is_null()
+            || x_low.is_null()
+            || w_high.is_null()
+            || w_low.is_null()
+            || n < 1
+            || n_segments < 1
+        {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+
+        // Validate both array sizes before either array is touched (#292): the
+        // `n_segments + 1` boundaries and the `n * n_segments` outputs, computed
+        // without overflow.
+        let (n_knots, n_points) = gauss_rule_sizes(n, n_segments)?;
+
+        // SAFETY: `segments` is non-null (checked above) and, by the C
+        // contract, aligned, unmutated for this call, and initialized for
+        // `n_knots` (`n_segments + 1`) elements, a count `gauss_rule_sizes`
+        // proved addressable.
+        let segs_vec: Vec<sparse_ir::Df64> =
+            unsafe { std::slice::from_raw_parts(segments, n_knots) }
+                .iter()
+                .map(|&x| sparse_ir::Df64::new(x))
+                .collect();
 
         // Generate base rule with DDouble precision
         let rule_dd = legendre::<sparse_ir::Df64>(n as usize);
 
         // Create piecewise rule; the core rejects boundaries that are not
         // finite and strictly increasing, and segment lengths that overflow
-        let piecewise_rule = match rule_dd.piecewise(&segs_vec) {
-            Ok(rule) => rule,
-            Err(e) => {
-                let code = status_from(&e);
-                unsafe {
-                    *status = code;
-                }
-                return code;
-            }
-        };
+        let piecewise_rule = rule_dd.piecewise(&segs_vec).map_err(|e| status_from(&e))?;
 
         // Extract high and low parts, `n_points` elements each
         debug_assert_eq!(piecewise_rule.x().len(), n_points);
-        for i in 0..n_points {
-            unsafe {
-                *x_high.add(i) = piecewise_rule.x()[i].hi();
-                *x_low.add(i) = piecewise_rule.x()[i].lo();
-                *w_high.add(i) = piecewise_rule.w()[i].hi();
-                *w_low.add(i) = piecewise_rule.w()[i].lo();
-            }
-        }
+        debug_assert_eq!(piecewise_rule.w().len(), n_points);
+        let x_hi: Vec<f64> = piecewise_rule.x().iter().map(|v| v.hi()).collect();
+        let x_lo: Vec<f64> = piecewise_rule.x().iter().map(|v| v.lo()).collect();
+        let w_hi: Vec<f64> = piecewise_rule.w().iter().map(|v| v.hi()).collect();
+        let w_lo: Vec<f64> = piecewise_rule.w().iter().map(|v| v.lo()).collect();
 
+        // SAFETY: `x_high`, `x_low`, `w_high`, and `w_low` are non-null
+        // (checked above) and, by the C contract, aligned and valid for writes
+        // of `n_points` (`n * n_segments`) doubles each, non-overlapping with
+        // the freshly allocated vectors.
         unsafe {
-            *status = SPIR_COMPUTATION_SUCCESS;
+            write_slice(x_high, &x_hi);
+            write_slice(x_low, &x_lo);
+            write_slice(w_high, &w_hi);
+            write_slice(w_low, &w_lo);
         }
-        SPIR_COMPUTATION_SUCCESS
+        Ok(())
     });
 
-    result.unwrap_or_else(|_| {
-        unsafe {
-            *status = SPIR_INTERNAL_ERROR;
-        }
-        SPIR_INTERNAL_ERROR
-    })
+    status_out.write(code);
+    code
 }
 
 #[cfg(test)]
@@ -1405,5 +1361,293 @@ mod tests {
             );
             assert_ne!(result, SPIR_COMPUTATION_SUCCESS);
         }
+    }
+
+    /// The exact status of each invalid argument to the utility C entry points,
+    /// and that every failing call leaves caller buffers (including short ones)
+    /// untouched.
+    #[test]
+    fn test_utils_invalid_arguments() {
+        use std::ptr;
+
+        // spir_choose_working_type: epsilon outside (0, 1)
+        for eps in [
+            f64::NAN,
+            0.0,
+            -1.0,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1.0,
+            2.0,
+        ] {
+            assert_eq!(spir_choose_working_type(eps), SPIR_INVALID_ARGUMENT);
+        }
+
+        let valid_segs = [-1.0, 1.0];
+
+        // --- spir_gauss_legendre_rule_piecewise_double ---
+        let mut x = [-7.0; 4];
+        let mut w = [-7.0; 4];
+
+        // NULL status: returns SPIR_INVALID_ARGUMENT without touching x/w
+        let code = spir_gauss_legendre_rule_piecewise_double(
+            4,
+            valid_segs.as_ptr(),
+            1,
+            x.as_mut_ptr(),
+            w.as_mut_ptr(),
+            ptr::null_mut(),
+        );
+        assert_eq!(code, SPIR_INVALID_ARGUMENT);
+        assert_eq!(x, [-7.0; 4]);
+        assert_eq!(w, [-7.0; 4]);
+
+        // NULL segments / x / w individually
+        let mut status = SPIR_INTERNAL_ERROR;
+        let code = spir_gauss_legendre_rule_piecewise_double(
+            4,
+            ptr::null(),
+            1,
+            x.as_mut_ptr(),
+            w.as_mut_ptr(),
+            &mut status,
+        );
+        assert_eq!(
+            (code, status),
+            (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+        );
+        status = SPIR_INTERNAL_ERROR;
+        let code = spir_gauss_legendre_rule_piecewise_double(
+            4,
+            valid_segs.as_ptr(),
+            1,
+            ptr::null_mut(),
+            w.as_mut_ptr(),
+            &mut status,
+        );
+        assert_eq!(
+            (code, status),
+            (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+        );
+        status = SPIR_INTERNAL_ERROR;
+        let code = spir_gauss_legendre_rule_piecewise_double(
+            4,
+            valid_segs.as_ptr(),
+            1,
+            x.as_mut_ptr(),
+            ptr::null_mut(),
+            &mut status,
+        );
+        assert_eq!(
+            (code, status),
+            (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+        );
+
+        // Invalid n and n_segments
+        for (n, n_seg) in [(0, 1), (-1, 1), (4, 0), (4, -2)] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_double(
+                n,
+                valid_segs.as_ptr(),
+                n_seg,
+                x.as_mut_ptr(),
+                w.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+            );
+        }
+
+        // Dimension overflow (n_segments + 1 and n * n_segments byte size)
+        // with a short 1-element buffer that must stay unwritten
+        let mut short_x = [-7.0_f64; 1];
+        let mut short_w = [-7.0_f64; 1];
+        for (n, n_seg) in [(1, i32::MAX), (i32::MAX, 1 << 30)] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_double(
+                n,
+                valid_segs.as_ptr(),
+                n_seg,
+                short_x.as_mut_ptr(),
+                short_w.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_DIMENSION, SPIR_INVALID_DIMENSION)
+            );
+        }
+
+        // Invalid segments with a short 1-element caller buffer (n = 5 > 1)
+        for bad_segs in [
+            [1.0, -1.0],
+            [0.0, 0.0],
+            [0.0, f64::NAN],
+            [0.0, f64::INFINITY],
+            [-1e308, 1e308],
+        ] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_double(
+                5,
+                bad_segs.as_ptr(),
+                1,
+                short_x.as_mut_ptr(),
+                short_w.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+            );
+        }
+        assert_eq!(x, [-7.0; 4]);
+        assert_eq!(w, [-7.0; 4]);
+        assert_eq!(short_x, [-7.0]);
+        assert_eq!(short_w, [-7.0]);
+
+        // --- spir_gauss_legendre_rule_piecewise_ddouble ---
+        let mut xh = [-7.0; 4];
+        let mut xl = [-7.0; 4];
+        let mut wh = [-7.0; 4];
+        let mut wl = [-7.0; 4];
+
+        // NULL status
+        let code = spir_gauss_legendre_rule_piecewise_ddouble(
+            4,
+            valid_segs.as_ptr(),
+            1,
+            xh.as_mut_ptr(),
+            xl.as_mut_ptr(),
+            wh.as_mut_ptr(),
+            wl.as_mut_ptr(),
+            ptr::null_mut(),
+        );
+        assert_eq!(code, SPIR_INVALID_ARGUMENT);
+
+        // Each pointer argument NULL individually
+        for (segs, xh_p, xl_p, wh_p, wl_p) in [
+            (
+                ptr::null(),
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+            ),
+            (
+                valid_segs.as_ptr(),
+                ptr::null_mut(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+            ),
+            (
+                valid_segs.as_ptr(),
+                xh.as_mut_ptr(),
+                ptr::null_mut(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+            ),
+            (
+                valid_segs.as_ptr(),
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                ptr::null_mut(),
+                wl.as_mut_ptr(),
+            ),
+            (
+                valid_segs.as_ptr(),
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                ptr::null_mut(),
+            ),
+        ] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_ddouble(
+                4,
+                segs,
+                1,
+                xh_p,
+                xl_p,
+                wh_p,
+                wl_p,
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+            );
+        }
+
+        // Invalid n / n_segments
+        for (n, n_seg) in [(0, 1), (-1, 1), (4, 0), (4, -2)] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_ddouble(
+                n,
+                valid_segs.as_ptr(),
+                n_seg,
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+            );
+        }
+
+        // Dimension overflow and invalid segments with short 1-element buffers
+        let mut s_xh = [-7.0_f64; 1];
+        let mut s_xl = [-7.0_f64; 1];
+        let mut s_wh = [-7.0_f64; 1];
+        let mut s_wl = [-7.0_f64; 1];
+        for (n, n_seg) in [(1, i32::MAX), (i32::MAX, 1 << 30)] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_ddouble(
+                n,
+                valid_segs.as_ptr(),
+                n_seg,
+                s_xh.as_mut_ptr(),
+                s_xl.as_mut_ptr(),
+                s_wh.as_mut_ptr(),
+                s_wl.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_DIMENSION, SPIR_INVALID_DIMENSION)
+            );
+        }
+        for bad_segs in [
+            [1.0, -1.0],
+            [0.0, 0.0],
+            [0.0, f64::NAN],
+            [0.0, f64::INFINITY],
+        ] {
+            status = SPIR_INTERNAL_ERROR;
+            let code = spir_gauss_legendre_rule_piecewise_ddouble(
+                5,
+                bad_segs.as_ptr(),
+                1,
+                s_xh.as_mut_ptr(),
+                s_xl.as_mut_ptr(),
+                s_wh.as_mut_ptr(),
+                s_wl.as_mut_ptr(),
+                &mut status,
+            );
+            assert_eq!(
+                (code, status),
+                (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
+            );
+        }
+        assert_eq!(
+            (xh, xl, wh, wl),
+            ([-7.0; 4], [-7.0; 4], [-7.0; 4], [-7.0; 4])
+        );
+        assert_eq!((s_xh, s_xl, s_wh, s_wl), ([-7.0], [-7.0], [-7.0], [-7.0]));
     }
 }

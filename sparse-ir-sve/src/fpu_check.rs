@@ -116,6 +116,11 @@ fn print_fpu_warning(state: &FpuState) {
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
 pub fn get_fpu_state() -> FpuState {
     let mut mxcsr: u32 = 0;
+    // SAFETY: `stmxcsr` stores the 32-bit MXCSR register into the 4-byte
+    // memory operand without modifying flags, general-purpose registers, or
+    // the stack pointer (`options(nostack)`). `&mut mxcsr` is a valid,
+    // 4-byte-aligned, exclusively owned `u32` local live for the `asm!` call
+    // (SSE is baseline on `x86_64` and standard `i686` `x86` targets).
     unsafe {
         std::arch::asm!(
             "stmxcsr [{}]",
@@ -145,6 +150,13 @@ pub fn get_fpu_state() -> FpuState {
 /// Set MXCSR register value (x86/x86_64 only)
 #[cfg(any(target_arch = "x86_64", target_arch = "x86"))]
 fn set_mxcsr(value: u32) {
+    // SAFETY: `ldmxcsr` loads the 32-bit MXCSR register from the 4-byte
+    // memory operand without modifying general-purpose registers, flags, or
+    // the stack pointer (`options(nostack)`). `&value` is a valid,
+    // 4-byte-aligned, initialized `u32` local live for the `asm!` call.
+    // `set_mxcsr` is module-private and every caller supplies a value read
+    // via `stmxcsr` (or derived by toggling only the FZ/DAZ bits), preserving
+    // reserved bits, rounding mode, and exception masks.
     unsafe {
         std::arch::asm!(
             "ldmxcsr [{}]",
