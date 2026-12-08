@@ -10,9 +10,9 @@
 //! - Conversion: spir_ir2dlr_dd, spir_ir2dlr_zz, spir_dlr2ir_dd, spir_dlr2ir_zz
 
 use num_complex::Complex64;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use crate::ffi::{Out, obj, status_call, write_slice};
 use crate::gemm::{get_backend_handle, spir_gemm_backend};
 use crate::status::status_from;
 use crate::types::{BasisType, spir_basis};
@@ -25,7 +25,35 @@ use crate::{
 };
 use sparse_ir::DlrFromIr;
 use sparse_ir::dlr::DiscreteLehmannRepresentation;
+use sparse_ir::gemm::GemmBackendHandle;
 use sparse_ir::{Bosonic, Fermionic};
+
+/// Run the body of a DLR constructor: the new handle, or null, writing the
+/// status to `status` when `status` is non-null.
+///
+/// Unlike [`crate::ffi::new_handle`], a null `status` still runs `f` and
+/// returns the created handle (matching the documented C contract of the
+/// DLR constructors).
+///
+/// # Safety
+/// A non-null `status` must be aligned, valid for a write of a `StatusCode`,
+/// and not aliased by any Rust reference for the duration of the call.
+unsafe fn new_dlr_handle(
+    status: *mut StatusCode,
+    f: impl FnOnce() -> Result<spir_basis, StatusCode> + std::panic::UnwindSafe,
+) -> *mut spir_basis {
+    // SAFETY: forwarded from the caller; null yields `None`.
+    let status = unsafe { Out::new(status) }.ok();
+    let (handle, code) = match crate::ffi_call(f) {
+        Ok(Ok(obj)) => (Box::into_raw(Box::new(obj)), SPIR_COMPUTATION_SUCCESS),
+        Ok(Err(code)) => (std::ptr::null_mut(), code),
+        Err(_) => (std::ptr::null_mut(), crate::SPIR_INTERNAL_ERROR),
+    };
+    if let Some(status) = status {
+        status.write(code);
+    }
+    handle
+}
 
 // ============================================================================
 // Creation Functions
@@ -58,34 +86,19 @@ pub extern "C" fn spir_dlr_new_independent(
     epsilon: f64,
     status: *mut StatusCode,
 ) -> *mut spir_basis {
-    let result = crate::ffi_call(AssertUnwindSafe(
-        || -> Result<*mut spir_basis, StatusCode> {
-            let basis = match statistics {
-                SPIR_STATISTICS_FERMIONIC => spir_basis::new_dlr_fermionic(Arc::new(
-                    DiscreteLehmannRepresentation::<Fermionic>::new(beta, omega_max, epsilon)
-                        .map_err(|e| status_from(&e))?,
-                )),
-                SPIR_STATISTICS_BOSONIC => spir_basis::new_dlr_bosonic(Arc::new(
-                    DiscreteLehmannRepresentation::<Bosonic>::new(beta, omega_max, epsilon)
-                        .map_err(|e| status_from(&e))?,
-                )),
-                _ => return Err(SPIR_INVALID_ARGUMENT),
-            };
-            Ok(Box::into_raw(Box::new(basis)))
-        },
-    ));
-
-    let (ptr, code) = match result {
-        Ok(Ok(ptr)) => (ptr, SPIR_COMPUTATION_SUCCESS),
-        Ok(Err(code)) => (std::ptr::null_mut(), code),
-        Err(_) => (std::ptr::null_mut(), crate::SPIR_INTERNAL_ERROR),
+    let build = || match statistics {
+        SPIR_STATISTICS_FERMIONIC => Ok(spir_basis::new_dlr_fermionic(Arc::new(
+            DiscreteLehmannRepresentation::<Fermionic>::new(beta, omega_max, epsilon)
+                .map_err(|e| status_from(&e))?,
+        ))),
+        SPIR_STATISTICS_BOSONIC => Ok(spir_basis::new_dlr_bosonic(Arc::new(
+            DiscreteLehmannRepresentation::<Bosonic>::new(beta, omega_max, epsilon)
+                .map_err(|e| status_from(&e))?,
+        ))),
+        _ => Err(SPIR_INVALID_ARGUMENT),
     };
-    if !status.is_null() {
-        unsafe {
-            *status = code;
-        }
-    }
-    ptr
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_dlr_handle(status, build) }
 }
 
 /// Creates a new DLR from an IR basis with default poles
@@ -118,79 +131,38 @@ pub extern "C" fn spir_dlr_new_independent(
 /// Caller must ensure `b` is a valid IR basis pointer
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_dlr_new(b: *const spir_basis, status: *mut StatusCode) -> *mut spir_basis {
-    let result = crate::ffi_call(AssertUnwindSafe(
-        || -> Result<(*mut spir_basis, StatusCode), StatusCode> {
-            // Validate inputs
-            if b.is_null() {
-                return Err(SPIR_INVALID_ARGUMENT);
+    let build = || {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis handle.
+        let basis_ref = unsafe { obj(b)? };
+
+        // Create DLR based on basis type
+        match basis_ref.inner() {
+            BasisType::LogisticFermionic(ir_basis) => {
+                let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
+                    .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_fermionic(Arc::new(dlr)))
             }
-
-            let basis_ref = unsafe { &*b };
-
-            // Create DLR based on basis type
-            let dlr_type = match basis_ref.inner() {
-                BasisType::LogisticFermionic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
-                        .map_err(|e| status_from(&e))?;
-                    BasisType::DLRFermionic(Arc::new(dlr))
-                }
-                BasisType::LogisticBosonic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
-                        .map_err(|e| status_from(&e))?;
-                    BasisType::DLRBosonic(Arc::new(dlr))
-                }
-                BasisType::RegularizedBoseFermionic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
-                        .map_err(|e| status_from(&e))?;
-                    BasisType::DLRFermionic(Arc::new(dlr))
-                }
-                BasisType::RegularizedBoseBosonic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
-                        .map_err(|e| status_from(&e))?;
-                    BasisType::DLRBosonic(Arc::new(dlr))
-                }
-                _ => {
-                    // Already a DLR, return error
-                    return Err(SPIR_INVALID_ARGUMENT);
-                }
-            };
-
-            let dlr_basis = match dlr_type {
-                BasisType::DLRFermionic(arc_dlr) => spir_basis::new_dlr_fermionic(arc_dlr),
-                BasisType::DLRBosonic(arc_dlr) => spir_basis::new_dlr_bosonic(arc_dlr),
-                _ => unreachable!(), // We know it's one of the DLR types
-            };
-
-            Ok((Box::into_raw(Box::new(dlr_basis)), SPIR_COMPUTATION_SUCCESS))
-        },
-    ));
-
-    match result {
-        Ok(Ok((ptr, code))) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
+            BasisType::LogisticBosonic(ir_basis) => {
+                let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
+                    .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_bosonic(Arc::new(dlr)))
             }
-            ptr
+            BasisType::RegularizedBoseFermionic(ir_basis) => {
+                let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
+                    .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_fermionic(Arc::new(dlr)))
+            }
+            BasisType::RegularizedBoseBosonic(ir_basis) => {
+                let dlr = DiscreteLehmannRepresentation::from_ir(ir_basis.as_ref())
+                    .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_bosonic(Arc::new(dlr)))
+            }
+            // Already a DLR, return error
+            _ => Err(SPIR_INVALID_ARGUMENT),
         }
-        Ok(Err(code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
-            }
-            std::ptr::null_mut()
-        }
-    }
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_dlr_handle(status, build) }
 }
 
 /// Creates a new DLR with custom poles
@@ -229,96 +201,49 @@ pub extern "C" fn spir_dlr_new_with_poles(
     poles: *const f64,
     status: *mut StatusCode,
 ) -> *mut spir_basis {
-    let result = crate::ffi_call(AssertUnwindSafe(
-        || -> Result<(*mut spir_basis, StatusCode), StatusCode> {
-            // Validate inputs
-            if b.is_null() || poles.is_null() {
-                return Err(SPIR_INVALID_ARGUMENT);
-            }
-            if npoles <= 0 {
-                return Err(SPIR_INVALID_ARGUMENT);
-            }
-
-            let basis_ref = unsafe { &*b };
-            let poles_slice = unsafe { std::slice::from_raw_parts(poles, npoles as usize) };
-            let pole_vec: Vec<f64> = poles_slice.to_vec();
-
-            // Create DLR based on basis type
-            let dlr_type = match basis_ref.inner() {
-                BasisType::LogisticFermionic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir_with_poles(
-                        ir_basis.as_ref(),
-                        pole_vec,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                    BasisType::DLRFermionic(Arc::new(dlr))
-                }
-                BasisType::LogisticBosonic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir_with_poles(
-                        ir_basis.as_ref(),
-                        pole_vec,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                    BasisType::DLRBosonic(Arc::new(dlr))
-                }
-                BasisType::RegularizedBoseFermionic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir_with_poles(
-                        ir_basis.as_ref(),
-                        pole_vec,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                    BasisType::DLRFermionic(Arc::new(dlr))
-                }
-                BasisType::RegularizedBoseBosonic(ir_basis) => {
-                    let dlr = DiscreteLehmannRepresentation::from_ir_with_poles(
-                        ir_basis.as_ref(),
-                        pole_vec,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                    BasisType::DLRBosonic(Arc::new(dlr))
-                }
-                _ => {
-                    // Already a DLR or invalid type
-                    return Err(SPIR_INVALID_ARGUMENT);
-                }
-            };
-
-            let dlr_basis = match dlr_type {
-                BasisType::DLRFermionic(arc_dlr) => spir_basis::new_dlr_fermionic(arc_dlr),
-                BasisType::DLRBosonic(arc_dlr) => spir_basis::new_dlr_bosonic(arc_dlr),
-                _ => unreachable!(), // We know it's one of the DLR types
-            };
-
-            Ok((Box::into_raw(Box::new(dlr_basis)), SPIR_COMPUTATION_SUCCESS))
-        },
-    ));
-
-    match result {
-        Ok(Ok((ptr, code))) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            ptr
+    let build = || {
+        if poles.is_null() || npoles <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        Ok(Err(code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle; `poles` is non-null and `npoles > 0` (checked above), and
+        // the caller guarantees `poles` holds `npoles` readable doubles.
+        let (basis_ref, poles_slice) =
+            unsafe { (obj(b)?, std::slice::from_raw_parts(poles, npoles as usize)) };
+        let pole_vec: Vec<f64> = poles_slice.to_vec();
+
+        // Create DLR based on basis type
+        match basis_ref.inner() {
+            BasisType::LogisticFermionic(ir_basis) => {
+                let dlr =
+                    DiscreteLehmannRepresentation::from_ir_with_poles(ir_basis.as_ref(), pole_vec)
+                        .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_fermionic(Arc::new(dlr)))
             }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
+            BasisType::LogisticBosonic(ir_basis) => {
+                let dlr =
+                    DiscreteLehmannRepresentation::from_ir_with_poles(ir_basis.as_ref(), pole_vec)
+                        .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_bosonic(Arc::new(dlr)))
             }
-            std::ptr::null_mut()
+            BasisType::RegularizedBoseFermionic(ir_basis) => {
+                let dlr =
+                    DiscreteLehmannRepresentation::from_ir_with_poles(ir_basis.as_ref(), pole_vec)
+                        .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_fermionic(Arc::new(dlr)))
+            }
+            BasisType::RegularizedBoseBosonic(ir_basis) => {
+                let dlr =
+                    DiscreteLehmannRepresentation::from_ir_with_poles(ir_basis.as_ref(), pole_vec)
+                        .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_dlr_bosonic(Arc::new(dlr)))
+            }
+            // Already a DLR or invalid type
+            _ => Err(SPIR_INVALID_ARGUMENT),
         }
-    }
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_dlr_handle(status, build) }
 }
 
 // ============================================================================
@@ -341,27 +266,21 @@ pub extern "C" fn spir_dlr_get_npoles(
     dlr: *const spir_basis,
     num_poles: *mut libc::c_int,
 ) -> StatusCode {
-    if dlr.is_null() || num_poles.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        let dlr_ref = unsafe { &*dlr };
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (dlr_ref, num_poles) = unsafe { (obj(dlr)?, Out::new(num_poles)?) };
 
         // Get number of poles based on DLR type
         let npoles = match dlr_ref.inner() {
             BasisType::DLRFermionic(dlr) => dlr.poles().len(),
             BasisType::DLRBosonic(dlr) => dlr.poles().len(),
-            _ => return SPIR_INVALID_ARGUMENT, // Not a DLR
+            _ => return Err(SPIR_INVALID_ARGUMENT), // Not a DLR
         };
 
-        unsafe {
-            *num_poles = npoles as libc::c_int;
-        }
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+        num_poles.write(npoles as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Gets the pole locations in a DLR
@@ -401,31 +320,27 @@ pub extern "C" fn spir_dlr_get_npoles(
 /// * `spir_dlr_get_npoles` - the count to allocate
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_dlr_get_poles(dlr: *const spir_basis, poles: *mut f64) -> StatusCode {
-    if dlr.is_null() || poles.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        let dlr_ref = unsafe { &*dlr };
+    status_call(|| {
+        // SAFETY: `dlr` is null or, by the C contract, an aligned live basis
+        // handle.
+        let dlr_ref = unsafe { obj(dlr)? };
+        if poles.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
 
         // Get poles based on DLR type
         let pole_vec = match dlr_ref.inner() {
             BasisType::DLRFermionic(dlr) => dlr.poles(),
             BasisType::DLRBosonic(dlr) => dlr.poles(),
-            _ => return SPIR_INVALID_ARGUMENT, // Not a DLR
+            _ => return Err(SPIR_INVALID_ARGUMENT), // Not a DLR
         };
 
-        // Copy poles to output array
-        for (i, &pole) in pole_vec.iter().enumerate() {
-            unsafe {
-                *poles.add(i) = pole;
-            }
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+        // SAFETY: `poles` is non-null (checked above), aligned, non-overlapping
+        // with the DLR's pole slice, and holds at least
+        // `spir_dlr_get_npoles(dlr) == pole_vec.len()` doubles (the C contract).
+        unsafe { write_slice(poles, pole_vec) };
+        Ok(())
+    })
 }
 
 // ============================================================================
@@ -440,6 +355,91 @@ fn dlr_sizes(b: &spir_basis) -> Option<(usize, usize)> {
         BasisType::DLRBosonic(dlr) => Some((dlr.ir_basis_size()?, dlr.poles().len())),
         _ => None,
     }
+}
+
+/// Shared body of `spir_{ir2dlr,dlr2ir}_{dd,zz}`: validates all pointers and
+/// extents before reading `input`, runs `apply`, and writes the result to
+/// `out`.
+#[allow(clippy::too_many_arguments)]
+fn dlr_transform<T: sparse_ir::TensorScalar + Copy + std::panic::RefUnwindSafe>(
+    dlr: *const spir_basis,
+    backend: *const spir_gemm_backend,
+    order: libc::c_int,
+    ndim: libc::c_int,
+    input_dims: *const libc::c_int,
+    target_dim: libc::c_int,
+    input: *const T,
+    out: *mut T,
+    to_ir: bool,
+    apply: impl FnOnce(
+        &BasisType,
+        Option<&GemmBackendHandle>,
+        &sparse_ir::TypedTensor<T>,
+        usize,
+    ) -> Result<sparse_ir::TypedTensor<T>, StatusCode>
+    + std::panic::UnwindSafe,
+) -> StatusCode {
+    status_call(|| {
+        // SAFETY: `dlr` is null or, by the C contract, an aligned live basis
+        // handle.
+        let dlr_ref = unsafe { obj(dlr)? };
+        if input_dims.is_null() || input.is_null() || out.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let mem_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
+
+        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
+        // caller guarantees that it points to `ndim` readable elements.
+        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
+        // Validate every extent before `input` is read.
+        let orig_dims = validate_dims::<T>(dims_slice)?;
+
+        // The target extent and the size of `out`, before `input` is read.
+        // Only the check is used: the conversion below reads `input` in the
+        // caller's order and axis numbering (read_tensor_nd), not in the
+        // row-major frame of TransformDims.
+        let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
+            return Err(SPIR_NOT_SUPPORTED); // Not a DLR
+        };
+        let (n_in, n_out) = if to_ir {
+            (n_poles, ir_size)
+        } else {
+            (ir_size, n_poles)
+        };
+        transform_dims::<T>(&orig_dims, target_dim as usize, mem_order, n_in, n_out)?;
+
+        // Read input tensor using the unified helper function
+        // read_tensor_nd handles memory order internally and returns tensor with orig_dims shape
+        // SAFETY: `validate_dims` proved that `orig_dims` has an addressable size
+        // and `input` is non-null (checked above); the caller guarantees that
+        // `input` holds that many readable elements.
+        let input_tensor =
+            unsafe { read_tensor_nd(input, &orig_dims, mem_order) }.map_err(|e| status_from(&e))?;
+
+        // Get backend handle (NULL means use default)
+        // SAFETY: `backend` is null or, by the C contract, an aligned live
+        // `spir_gemm_backend` handle.
+        let backend_handle = unsafe { get_backend_handle(backend) };
+
+        // target_dim is already correct since read_tensor_nd preserves orig_dims shape
+        let result_tensor = apply(
+            dlr_ref.inner(),
+            backend_handle,
+            &input_tensor,
+            target_dim as usize,
+        )?;
+
+        // Copy result to output with correct memory order
+        // SAFETY: `transform_dims` proved that the output shape (matching
+        // `result_tensor`) has an addressable size and `out` is non-null
+        // (checked above); the caller guarantees `out` is valid for writes of
+        // that many elements and does not alias `result_tensor`.
+        unsafe { copy_tensor_to_c_array(result_tensor, out, mem_order) }
+            .map_err(|e| status_from(&e))
+    })
 }
 
 /// Convert IR coefficients to DLR (real-valued)
@@ -489,80 +489,26 @@ pub extern "C" fn spir_ir2dlr_dd(
     input: *const f64,
     out: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if dlr.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let dlr_ref = unsafe { &*dlr };
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before `input` is read.
-        let orig_dims = match validate_dims::<f64>(dims_slice) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
-        let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
-            return SPIR_NOT_SUPPORTED; // Not a DLR
-        };
-        if let Err(code) =
-            transform_dims::<f64>(&orig_dims, target_dim as usize, mem_order, ir_size, n_poles)
-        {
-            return code;
-        }
-
-        // Read input tensor using the unified helper function
-        // read_tensor_nd handles memory order internally and returns tensor with orig_dims shape
-        // SAFETY: `validate_dims` proved that `orig_dims` has an addressable size;
-        // the caller guarantees that `input` holds that many elements.
-        let input_tensor = match unsafe { read_tensor_nd(input, &orig_dims, mem_order) } {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Convert IR to DLR based on DLR type
-        // target_dim is already correct since read_tensor_nd preserves orig_dims shape
-        let result_tensor = match dlr_ref.inner() {
-            BasisType::DLRFermionic(dlr) => {
-                dlr.from_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            BasisType::DLRBosonic(dlr) => {
-                dlr.from_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            _ => return SPIR_NOT_SUPPORTED, // Not a DLR
-        };
-        let result_tensor = match result_tensor {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Copy result to output with correct memory order
-        if let Err(e) = unsafe { copy_tensor_to_c_array(result_tensor, out, mem_order) } {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    dlr_transform(
+        dlr,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        false,
+        |basis, backend_handle, input_tensor, target_dim| match basis {
+            BasisType::DLRFermionic(dlr) => dlr
+                .from_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            BasisType::DLRBosonic(dlr) => dlr
+                .from_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            _ => Err(SPIR_NOT_SUPPORTED),
+        },
+    )
 }
 
 /// Convert IR coefficients to DLR (complex-valued)
@@ -612,84 +558,26 @@ pub extern "C" fn spir_ir2dlr_zz(
     input: *const Complex64,
     out: *mut Complex64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if dlr.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let dlr_ref = unsafe { &*dlr };
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before `input` is read.
-        let orig_dims = match validate_dims::<Complex64>(dims_slice) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
-        let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
-            return SPIR_NOT_SUPPORTED; // Not a DLR
-        };
-        if let Err(code) = transform_dims::<Complex64>(
-            &orig_dims,
-            target_dim as usize,
-            mem_order,
-            ir_size,
-            n_poles,
-        ) {
-            return code;
-        }
-
-        // Read input tensor using the unified helper function
-        // read_tensor_nd handles memory order internally and returns tensor with orig_dims shape
-        // SAFETY: `validate_dims` proved that `orig_dims` has an addressable size;
-        // the caller guarantees that `input` holds that many elements.
-        let input_tensor = match unsafe { read_tensor_nd(input, &orig_dims, mem_order) } {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Convert IR to DLR based on DLR type
-        // target_dim is already correct since read_tensor_nd preserves orig_dims shape
-        let result_tensor = match dlr_ref.inner() {
-            BasisType::DLRFermionic(dlr) => {
-                dlr.from_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            BasisType::DLRBosonic(dlr) => {
-                dlr.from_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            _ => return SPIR_NOT_SUPPORTED, // Not a DLR
-        };
-        let result_tensor = match result_tensor {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Copy result to output with correct memory order
-        if let Err(e) = unsafe { copy_tensor_to_c_array(result_tensor, out, mem_order) } {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    dlr_transform(
+        dlr,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        false,
+        |basis, backend_handle, input_tensor, target_dim| match basis {
+            BasisType::DLRFermionic(dlr) => dlr
+                .from_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            BasisType::DLRBosonic(dlr) => dlr
+                .from_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            _ => Err(SPIR_NOT_SUPPORTED),
+        },
+    )
 }
 
 /// Convert DLR coefficients to IR (real-valued)
@@ -739,80 +627,26 @@ pub extern "C" fn spir_dlr2ir_dd(
     input: *const f64,
     out: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if dlr.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let dlr_ref = unsafe { &*dlr };
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before `input` is read.
-        let orig_dims = match validate_dims::<f64>(dims_slice) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
-        let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
-            return SPIR_NOT_SUPPORTED; // Not a DLR
-        };
-        if let Err(code) =
-            transform_dims::<f64>(&orig_dims, target_dim as usize, mem_order, n_poles, ir_size)
-        {
-            return code;
-        }
-
-        // Read input tensor using the unified helper function
-        // read_tensor_nd handles memory order internally and returns tensor with orig_dims shape
-        // SAFETY: `validate_dims` proved that `orig_dims` has an addressable size;
-        // the caller guarantees that `input` holds that many elements.
-        let input_tensor = match unsafe { read_tensor_nd(input, &orig_dims, mem_order) } {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Convert DLR to IR based on DLR type
-        // target_dim is already correct since read_tensor_nd preserves orig_dims shape
-        let result_tensor = match dlr_ref.inner() {
-            BasisType::DLRFermionic(dlr) => {
-                dlr.to_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            BasisType::DLRBosonic(dlr) => {
-                dlr.to_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            _ => return SPIR_NOT_SUPPORTED, // Not a DLR
-        };
-        let result_tensor = match result_tensor {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Copy result to output with correct memory order
-        if let Err(e) = unsafe { copy_tensor_to_c_array(result_tensor, out, mem_order) } {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    dlr_transform(
+        dlr,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        true,
+        |basis, backend_handle, input_tensor, target_dim| match basis {
+            BasisType::DLRFermionic(dlr) => dlr
+                .to_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            BasisType::DLRBosonic(dlr) => dlr
+                .to_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            _ => Err(SPIR_NOT_SUPPORTED),
+        },
+    )
 }
 
 /// Convert DLR coefficients to IR (complex-valued)
@@ -862,84 +696,26 @@ pub extern "C" fn spir_dlr2ir_zz(
     input: *const Complex64,
     out: *mut Complex64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if dlr.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let dlr_ref = unsafe { &*dlr };
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before `input` is read.
-        let orig_dims = match validate_dims::<Complex64>(dims_slice) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The target extent and the size of `out`, before `input` is read.
-        // Only the check is used: the conversion below reads `input` in the
-        // caller's order and axis numbering (read_tensor_nd), not in the
-        // row-major frame of TransformDims.
-        let Some((ir_size, n_poles)) = dlr_sizes(dlr_ref) else {
-            return SPIR_NOT_SUPPORTED; // Not a DLR
-        };
-        if let Err(code) = transform_dims::<Complex64>(
-            &orig_dims,
-            target_dim as usize,
-            mem_order,
-            n_poles,
-            ir_size,
-        ) {
-            return code;
-        }
-
-        // Read input tensor using the unified helper function
-        // read_tensor_nd handles memory order internally and returns tensor with orig_dims shape
-        // SAFETY: `validate_dims` proved that `orig_dims` has an addressable size;
-        // the caller guarantees that `input` holds that many elements.
-        let input_tensor = match unsafe { read_tensor_nd(input, &orig_dims, mem_order) } {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Convert DLR to IR based on DLR type
-        // target_dim is already correct since read_tensor_nd preserves orig_dims shape
-        let result_tensor = match dlr_ref.inner() {
-            BasisType::DLRFermionic(dlr) => {
-                dlr.to_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            BasisType::DLRBosonic(dlr) => {
-                dlr.to_ir_nd(backend_handle, &input_tensor, target_dim as usize)
-            }
-            _ => return SPIR_NOT_SUPPORTED, // Not a DLR
-        };
-        let result_tensor = match result_tensor {
-            Ok(tensor) => tensor,
-            Err(e) => return status_from(&e),
-        };
-
-        // Copy result to output with correct memory order
-        if let Err(e) = unsafe { copy_tensor_to_c_array(result_tensor, out, mem_order) } {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    dlr_transform(
+        dlr,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        true,
+        |basis, backend_handle, input_tensor, target_dim| match basis {
+            BasisType::DLRFermionic(dlr) => dlr
+                .to_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            BasisType::DLRBosonic(dlr) => dlr
+                .to_ir_nd(backend_handle, input_tensor, target_dim)
+                .map_err(|e| status_from(&e)),
+            _ => Err(SPIR_NOT_SUPPORTED),
+        },
+    )
 }
 
 // ============================================================================
@@ -958,92 +734,92 @@ mod tests {
     fn test_dlr_creation() {
         // Ensure clean state before test (BLAS backend should be default Faer)
         sparse_ir::gemm::clear_blas_backend();
-        unsafe {
-            // Create kernel
-            let mut kernel_status = crate::SPIR_INTERNAL_ERROR;
-            let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
-            assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!kernel.is_null());
+        // Create kernel
+        let mut kernel_status = crate::SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!kernel.is_null());
 
-            // Create SVE result
-            let mut sve_status = crate::SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut sve_status);
-            assert_eq!(sve_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!sve.is_null());
+        // Create SVE result
+        let mut sve_status = crate::SPIR_INTERNAL_ERROR;
+        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut sve_status);
+        assert_eq!(sve_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!sve.is_null());
 
-            // Create IR basis (Fermionic)
-            let mut basis_status = crate::SPIR_INTERNAL_ERROR;
-            let basis = spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, -1, &mut basis_status);
-            assert_eq!(basis_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!basis.is_null());
+        // Create IR basis (Fermionic)
+        let mut basis_status = crate::SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, -1, &mut basis_status);
+        assert_eq!(basis_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!basis.is_null());
 
-            // Create DLR
-            let mut dlr_status = crate::SPIR_INTERNAL_ERROR;
-            let dlr = spir_dlr_new(basis, &mut dlr_status);
-            assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!dlr.is_null());
+        // Create DLR
+        let mut dlr_status = crate::SPIR_INTERNAL_ERROR;
+        let dlr = spir_dlr_new(basis, &mut dlr_status);
+        assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!dlr.is_null());
 
-            // Get number of poles
-            let mut npoles = 0;
-            let status = spir_dlr_get_npoles(dlr, &mut npoles);
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-            assert!(npoles > 0);
-            debug_println!("DLR has {} poles", npoles);
+        // Get number of poles
+        let mut npoles = 0;
+        let status = spir_dlr_get_npoles(dlr, &mut npoles);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(npoles > 0);
+        debug_println!("DLR has {} poles", npoles);
 
-            // Get poles
-            let mut poles = vec![0.0; npoles as usize];
-            let status = spir_dlr_get_poles(dlr, poles.as_mut_ptr());
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-            debug_println!("First 3 poles: {:?}", &poles[0..3.min(npoles as usize)]);
+        // Get poles
+        let mut poles = vec![0.0; npoles as usize];
+        let status = spir_dlr_get_poles(dlr, poles.as_mut_ptr());
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        debug_println!("First 3 poles: {:?}", &poles[0..3.min(npoles as usize)]);
 
-            // Test get_u funcs from DLR
-            let mut u_status = crate::SPIR_INTERNAL_ERROR;
-            let u_funcs = crate::basis::spir_basis_get_u(dlr, &mut u_status);
-            assert_eq!(u_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!u_funcs.is_null());
-            debug_println!("✓ Got u funcs from DLR");
+        // Test get_u funcs from DLR
+        let mut u_status = crate::SPIR_INTERNAL_ERROR;
+        // SAFETY: `dlr` is a live basis handle and `u_status` is a live local.
+        let u_funcs = unsafe { crate::basis::spir_basis_get_u(dlr, &mut u_status) };
+        assert_eq!(u_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!u_funcs.is_null());
+        debug_println!("✓ Got u funcs from DLR");
 
-            // Evaluate u at tau=0.5
-            let tau = 0.5;
-            let mut u_values = vec![0.0; npoles as usize];
-            let status = crate::funcs::spir_funcs_eval(u_funcs, tau, u_values.as_mut_ptr());
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-            println!(
-                "✓ Evaluated u at τ={}: {:?}",
-                tau,
-                &u_values[0..3.min(npoles as usize)]
-            );
+        // Evaluate u at tau=0.5
+        let tau = 0.5;
+        let mut u_values = vec![0.0; npoles as usize];
+        let status = crate::funcs::spir_funcs_eval(u_funcs, tau, u_values.as_mut_ptr());
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        println!(
+            "✓ Evaluated u at τ={}: {:?}",
+            tau,
+            &u_values[0..3.min(npoles as usize)]
+        );
 
-            // Test get_uhat funcs from DLR
-            let mut uhat_status = crate::SPIR_INTERNAL_ERROR;
-            let uhat_funcs = crate::basis::spir_basis_get_uhat(dlr, &mut uhat_status);
-            assert_eq!(uhat_status, SPIR_COMPUTATION_SUCCESS);
-            assert!(!uhat_funcs.is_null());
-            debug_println!("✓ Got uhat funcs from DLR");
+        // Test get_uhat funcs from DLR
+        let mut uhat_status = crate::SPIR_INTERNAL_ERROR;
+        // SAFETY: `dlr` is a live basis handle and `uhat_status` is a live local.
+        let uhat_funcs = unsafe { crate::basis::spir_basis_get_uhat(dlr, &mut uhat_status) };
+        assert_eq!(uhat_status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!uhat_funcs.is_null());
+        debug_println!("✓ Got uhat funcs from DLR");
 
-            // Evaluate uhat at Matsubara frequency n=1
-            let n_matsu = 1i64;
-            let mut uhat_values = vec![num_complex::Complex64::new(0.0, 0.0); npoles as usize];
-            let status =
-                crate::funcs::spir_funcs_eval_matsu(uhat_funcs, n_matsu, uhat_values.as_mut_ptr());
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-            println!(
-                "✓ Evaluated uhat at n={}: |uhat|={:?}",
-                n_matsu,
-                &uhat_values[0..3.min(npoles as usize)]
-                    .iter()
-                    .map(|v| v.norm())
-                    .collect::<Vec<_>>()
-            );
+        // Evaluate uhat at Matsubara frequency n=1
+        let n_matsu = 1i64;
+        let mut uhat_values = vec![num_complex::Complex64::new(0.0, 0.0); npoles as usize];
+        let status =
+            crate::funcs::spir_funcs_eval_matsu(uhat_funcs, n_matsu, uhat_values.as_mut_ptr());
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        println!(
+            "✓ Evaluated uhat at n={}: |uhat|={:?}",
+            n_matsu,
+            &uhat_values[0..3.min(npoles as usize)]
+                .iter()
+                .map(|v| v.norm())
+                .collect::<Vec<_>>()
+        );
 
-            // Cleanup
-            crate::funcs::spir_funcs_release(uhat_funcs);
-            crate::funcs::spir_funcs_release(u_funcs);
-            crate::basis::spir_basis_release(dlr);
-            crate::basis::spir_basis_release(basis);
-            crate::sve::spir_sve_result_release(sve);
-            crate::kernel::spir_kernel_release(kernel);
-        }
+        // Cleanup
+        crate::funcs::spir_funcs_release(uhat_funcs);
+        crate::funcs::spir_funcs_release(u_funcs);
+        crate::basis::spir_basis_release(dlr);
+        crate::basis::spir_basis_release(basis);
+        crate::sve::spir_sve_result_release(sve);
+        crate::kernel::spir_kernel_release(kernel);
     }
 
     // ------------------------------------------------------------------------
@@ -1510,6 +1286,74 @@ mod tests {
             assert!(out_d.iter().all(|&x| x == SENTINEL));
             assert!(out_z.iter().all(|&x| x == z_sentinel));
         }
+        spir_basis_release(dlr);
+        spir_basis_release(basis);
+        spir_kernel_release(kernel);
+    }
+
+    #[test]
+    fn test_dlr_null_status_and_invalid_arguments() {
+        // DLR constructors succeed when `status` is NULL (documented C contract)
+        let dlr_ind =
+            spir_dlr_new_independent(SPIR_STATISTICS_FERMIONIC, 10.0, 1.0, 1e-6, ptr::null_mut());
+        assert!(!dlr_ind.is_null());
+        spir_basis_release(dlr_ind);
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let mut status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            10.0,
+            1.0,
+            1e-6,
+            kernel,
+            ptr::null(),
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let dlr = spir_dlr_new(basis, ptr::null_mut());
+        assert!(!dlr.is_null());
+
+        let poles = [-0.5, 0.5];
+        let dlr_poles = spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), ptr::null_mut());
+        assert!(!dlr_poles.is_null());
+
+        // Introspection getters reject null and non-DLR bases without writing
+        let mut npoles = 7;
+        assert_eq!(
+            spir_dlr_get_npoles(ptr::null(), &mut npoles),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_dlr_get_npoles(dlr, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_dlr_get_npoles(basis, &mut npoles),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(npoles, 7);
+
+        let mut pole_buf = [-1.0; 2];
+        assert_eq!(
+            spir_dlr_get_poles(ptr::null(), pole_buf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_dlr_get_poles(dlr, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_dlr_get_poles(basis, pole_buf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(pole_buf, [-1.0; 2]);
+
+        spir_basis_release(dlr_poles);
         spir_basis_release(dlr);
         spir_basis_release(basis);
         spir_kernel_release(kernel);
