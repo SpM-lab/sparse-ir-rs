@@ -145,6 +145,17 @@ mod tests {
         );
     }
 
+    fn assert_df64_bits_eq(lhs: &[Df64], rhs: &[Df64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                (a.hi().to_bits(), a.lo().to_bits()),
+                (b.hi().to_bits(), b.lo().to_bits()),
+                "{ctx}[{i}]: {a:?} != {b:?}"
+            );
+        }
+    }
+
     /// Large products are split over the columns on `exec`; the parallel
     /// result must be bitwise identical to the serial product and to each
     /// single-column product.
@@ -157,10 +168,15 @@ mod tests {
         let c_serial = matmul_df64(&a, &b, Exec::serial());
         let pool = threadteam::Pool::builder().threads(4).build().unwrap();
         let c_par = matmul_df64(&a, &b, Exec::new(&pool, 4).unwrap());
-        assert_eq!(c_par, c_serial);
+        assert_eq!(c_par.shape(), c_serial.shape());
+        assert_df64_bits_eq(c_par.as_slice(), c_serial.as_slice(), "c_par vs c_serial");
         for j in 0..n {
             let c_j = matmul_df64(&a, &b.columns(j, 1).into_owned(), Exec::serial());
-            assert_eq!(c_par.column(j), c_j.column(0), "column {j}");
+            assert_df64_bits_eq(
+                c_par.column(j).as_slice(),
+                c_j.column(0).as_slice(),
+                &format!("column {j}"),
+            );
         }
     }
 }

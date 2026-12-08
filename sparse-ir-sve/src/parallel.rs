@@ -141,8 +141,22 @@ mod tests {
     use super::*;
     use threadteam::Pool;
 
+    fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+                a.to_bits(),
+                b.to_bits()
+            );
+        }
+    }
+
     /// `for_each_chunk` hands each chunk its offset in the whole slice, so
-    /// the pooled result equals the one computed on the calling thread.
+    /// the pooled result is bitwise identical to the one computed on the
+    /// calling thread.
     #[test]
     fn for_each_chunk_matches_serial() {
         let pool = Pool::builder().threads(4).build().unwrap();
@@ -158,9 +172,9 @@ mod tests {
         let serial = fill(Exec::serial(), usize::MAX);
         let below_threshold = fill(Exec::new(&pool, 4).unwrap(), 0);
         let parallel = fill(Exec::new(&pool, 4).unwrap(), usize::MAX);
-        assert_eq!(parallel, serial);
-        assert_eq!(below_threshold, serial);
-        assert_eq!(serial[9_999], (9_999.0f64 * 0.37).sin());
+        assert_f64_bits_eq(&parallel, &serial, "parallel vs serial");
+        assert_f64_bits_eq(&below_threshold, &serial, "below_threshold vs serial");
+        assert_eq!(serial[9_999].to_bits(), (9_999.0f64 * 0.37).sin().to_bits());
     }
 
     #[test]

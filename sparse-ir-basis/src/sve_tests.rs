@@ -481,6 +481,19 @@ fn test_sve_matches_dense_cpqr_lambda_1e6() {
     check_sve_against_dense_cpqr_at(1e6);
 }
 
+fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+            a.to_bits(),
+            b.to_bits()
+        );
+    }
+}
+
 /// `FiniteTempBasis::new_with_exec` gives bitwise-identical singular values
 /// and polynomials on `Exec::serial()`, a 1-thread `Exec`, and a 4-thread `Exec`.
 #[test]
@@ -519,13 +532,31 @@ fn test_finite_temp_basis_new_with_exec_matches_serial() {
     )
     .unwrap();
 
-    for other in [&one, &four] {
-        assert_eq!(serial.s(), other.s());
-        for (a, b) in serial.u().polys().iter().zip(other.u().polys()) {
-            assert_eq!(a.data().as_slice(), b.data().as_slice());
+    for (label, other) in [("1-thread", &one), ("4-thread", &four)] {
+        assert_f64_bits_eq(serial.s(), other.s(), &format!("{label}: s"));
+        assert_eq!(
+            serial.u().polys().len(),
+            other.u().polys().len(),
+            "{label}: u poly count mismatch"
+        );
+        for (idx, (a, b)) in serial.u().polys().iter().zip(other.u().polys()).enumerate() {
+            assert_f64_bits_eq(
+                a.data().as_slice(),
+                b.data().as_slice(),
+                &format!("{label}: u[{idx}]"),
+            );
         }
-        for (a, b) in serial.v().polys().iter().zip(other.v().polys()) {
-            assert_eq!(a.data().as_slice(), b.data().as_slice());
+        assert_eq!(
+            serial.v().polys().len(),
+            other.v().polys().len(),
+            "{label}: v poly count mismatch"
+        );
+        for (idx, (a, b)) in serial.v().polys().iter().zip(other.v().polys()).enumerate() {
+            assert_f64_bits_eq(
+                a.data().as_slice(),
+                b.data().as_slice(),
+                &format!("{label}: v[{idx}]"),
+            );
         }
     }
 }

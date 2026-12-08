@@ -1110,25 +1110,92 @@ mod tests {
         assert_eq!(work_of::<Df64>(10), 160);
     }
 
+    fn assert_df64_bits_eq(lhs: &[Df64], rhs: &[Df64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                (a.hi().to_bits(), a.lo().to_bits()),
+                (b.hi().to_bits(), b.lo().to_bits()),
+                "{ctx}[{i}]: {a:?} != {b:?}"
+            );
+        }
+    }
+
     /// `tsvd_aca` produces bitwise-identical factors on a serial `Exec` and a
-    /// 4-thread `Exec` (exercising both residual updates and Df64 matmuls).
+    /// 4-thread `Exec`, with a problem large enough that entry fills, residual
+    /// updates, and Df64 matmuls all cross `PARALLEL_MIN_WORK` and dispatch to
+    /// the supplied pool.
     #[test]
     fn tsvd_aca_matches_across_exec_budgets() {
         use crate::test_kernels::ExpKernel;
         use crate::unstable::sve::{CentrosymmSVE, SVEStrategy};
+        use std::sync::atomic::{AtomicBool, Ordering};
 
-        let pool = threadteam::Pool::builder().threads(4).build().unwrap();
-        let kernel = ExpKernel { a: 30.0, nseg: 16 };
+        let pool = threadteam::Pool::builder()
+            .threads(4)
+            .thread_name(|i| format!("aca-t4-{i}"))
+            .build()
+            .unwrap();
+        // nseg = 104 -> m = n = 1664, a = 30 -> rank = 21; fill_entries
+        // (work = 16 * 1664 * 64 = 1_703_936), residual updates
+        // (work = 16 * 1664 * 20 = 532_480 >= 524_288), and
+        // ddgemm::matmul_df64 all exceed PARALLEL_MIN_WORK.
+        let kernel = ExpKernel { a: 30.0, nseg: 104 };
         let sve = CentrosymmSVE::<Df64, _>::new(kernel, 1e-12).unwrap();
         let block = &sve.blocks()[0];
         let (m, n) = (block.nrows(), block.ncols());
-        let entry = |i, j| block.entry(i, j);
+        assert!(
+            work_of::<Df64>(m.min(n) * KERNEL_ENTRY) >= crate::parallel::PARALLEL_MIN_WORK,
+            "fill_entries work must cross PARALLEL_MIN_WORK"
+        );
+
         let config = TSVDConfig::new(Df64::from(1e-24));
-        let serial = tsvd_aca(Exec::serial(), m, n, entry, config.clone()).unwrap();
-        let parallel = tsvd_aca(Exec::new(&pool, 4).unwrap(), m, n, entry, config).unwrap();
+        let serial = tsvd_aca(
+            Exec::serial(),
+            m,
+            n,
+            |i, j| block.entry(i, j),
+            config.clone(),
+        )
+        .unwrap();
+        assert!(
+            work_of::<Df64>(m.min(n) * serial.rank.saturating_sub(1))
+                >= crate::parallel::PARALLEL_MIN_WORK,
+            "residual work must cross PARALLEL_MIN_WORK (m={m}, n={n}, rank={})",
+            serial.rank
+        );
+        assert!(
+            crate::cost::DF64_PRODUCT_TERM * m.min(n) * serial.rank * serial.rank
+                >= crate::parallel::PARALLEL_MIN_WORK,
+            "matmul_df64 work must cross PARALLEL_MIN_WORK"
+        );
+
+        let caller = std::thread::current().id();
+        let saw_worker = AtomicBool::new(false);
+        let saw_foreign = AtomicBool::new(false);
+        let tracked_entry = |i, j| {
+            let cur = std::thread::current();
+            if cur.name().is_some_and(|name| name.starts_with("aca-t4-")) {
+                saw_worker.store(true, Ordering::Relaxed);
+            } else if cur.id() != caller {
+                saw_foreign.store(true, Ordering::Relaxed);
+            }
+            block.entry(i, j)
+        };
+        let parallel = tsvd_aca(Exec::new(&pool, 4).unwrap(), m, n, tracked_entry, config).unwrap();
+        assert!(
+            saw_worker.load(Ordering::Relaxed),
+            "tsvd_aca never dispatched entry evaluation to an aca-t4-* worker"
+        );
+        assert!(
+            !saw_foreign.load(Ordering::Relaxed),
+            "tsvd_aca evaluated entries on an unexpected thread"
+        );
         assert_eq!(serial.rank, parallel.rank);
-        assert_eq!(serial.s, parallel.s);
-        assert_eq!(serial.u, parallel.u);
-        assert_eq!(serial.v, parallel.v);
+        assert_df64_bits_eq(serial.s.as_slice(), parallel.s.as_slice(), "s");
+        assert_eq!(serial.u.shape(), parallel.u.shape());
+        assert_df64_bits_eq(serial.u.as_slice(), parallel.u.as_slice(), "u");
+        assert_eq!(serial.v.shape(), parallel.v.shape());
+        assert_df64_bits_eq(serial.v.as_slice(), parallel.v.as_slice(), "v");
     }
 }
