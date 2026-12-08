@@ -40,6 +40,24 @@ function c_spir_basis_new( &
 
 end function
 
+function c_spir_basis_new_threadpool( &
+    & statistics, beta, omega_max, epsilon, k, sve, max_size, pool, num_threads, status) &
+    bind(c, name="spir_basis_new_threadpool")
+  import :: c_double, c_int, c_ptr
+  integer(c_int), value :: statistics
+  real(c_double), value :: beta
+  real(c_double), value :: omega_max
+  real(c_double), value :: epsilon
+  type(c_ptr), value :: k
+  type(c_ptr), value :: sve
+  integer(c_int), value :: max_size
+  type(c_ptr), value :: pool
+  integer(c_int), value :: num_threads
+  type(c_ptr), value :: status
+  type(c_ptr) :: c_spir_basis_new_threadpool
+
+end function
+
 function c_spir_basis_new_from_sve_and_regularizer( &
     & statistics, beta, omega_max, epsilon, lambda, ypower, f__conv_radius, sve, &
     & regularizer_funcs, max_size, status) &
@@ -1077,6 +1095,22 @@ function c_spir_sve_result_new( &
 
 end function
 
+function c_spir_sve_result_new_threadpool( &
+    & k, epsilon, f__lmax, f__n_gauss, twork, pool, num_threads, status) &
+    bind(c, name="spir_sve_result_new_threadpool")
+  import :: c_double, c_int, c_ptr
+  type(c_ptr), value :: k
+  real(c_double), value :: epsilon
+  integer(c_int), value :: f__lmax
+  integer(c_int), value :: f__n_gauss
+  integer(c_int), value :: twork
+  type(c_ptr), value :: pool
+  integer(c_int), value :: num_threads
+  type(c_ptr), value :: status
+  type(c_ptr) :: c_spir_sve_result_new_threadpool
+
+end function
+
 function c_spir_sve_result_get_size( &
     & sve, size) &
     bind(c, name="spir_sve_result_get_size")
@@ -1150,6 +1184,42 @@ function c_spir_sve_result_from_matrix_centrosymmetric( &
   real(c_double), value :: epsilon
   type(c_ptr), value :: status
   type(c_ptr) :: c_spir_sve_result_from_matrix_centrosymmetric
+
+end function
+
+function c_spir_threadpool_new( &
+    & num_threads, status) &
+    bind(c, name="spir_threadpool_new")
+  import :: c_int, c_ptr
+  integer(c_int), value :: num_threads
+  type(c_ptr), value :: status
+  type(c_ptr) :: c_spir_threadpool_new
+
+end function
+
+subroutine c_spir_threadpool_destroy( &
+    & pool) &
+    bind(c, name="spir_threadpool_destroy")
+  import :: c_ptr
+  type(c_ptr), value :: pool
+end subroutine
+
+function c_spir_threadpool_is_assigned( &
+    & obj) &
+    bind(c, name="spir_threadpool_is_assigned")
+  import :: c_int, c_ptr
+  type(c_ptr), value :: obj
+  integer(c_int) :: c_spir_threadpool_is_assigned
+
+end function
+
+function c_spir_threadpool_get_num_threads( &
+    & pool, num_threads) &
+    bind(c, name="spir_threadpool_get_num_threads")
+  import :: c_int, c_ptr
+  type(c_ptr), value :: pool
+  type(c_ptr), value :: num_threads
+  integer(c_int) :: c_spir_threadpool_get_num_threads
 
 end function
 

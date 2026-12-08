@@ -5,9 +5,11 @@
 use std::sync::Arc;
 
 use sparse_ir::basis::FiniteTempBasis;
+use sparse_ir::threadteam::Exec;
 
 use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
 use crate::status::status_from;
+use crate::threadpool::spir_threadpool;
 use crate::types::{
     BasisType, DlrOf, KernelType, spir_basis, spir_funcs, spir_kernel, spir_sve_result,
 };
@@ -92,6 +94,112 @@ pub extern "C" fn spir_basis_is_assigned(obj: *const spir_basis) -> i32 {
     if obj.is_null() { 0 } else { 1 }
 }
 
+/// Shared implementation of `spir_basis_new` and `spir_basis_new_threadpool`.
+#[allow(clippy::too_many_arguments)]
+fn basis_new_with_exec(
+    statistics: libc::c_int,
+    beta: f64,
+    omega_max: f64,
+    epsilon: f64,
+    k: *const spir_kernel,
+    sve: *const spir_sve_result,
+    max_size: libc::c_int,
+    exec: Exec<'_>,
+) -> Result<spir_basis, StatusCode> {
+    // SAFETY: `k` and `sve` are each null or, by the C contract,
+    // aligned live handles.
+    let (kernel, sve) = unsafe {
+        let kernel = obj(k)?;
+        let sve = if sve.is_null() { None } else { Some(obj(sve)?) };
+        (kernel, sve)
+    };
+
+    check_positive_finite(beta)?;
+    check_positive_finite(omega_max)?;
+    check_positive_finite(epsilon)?;
+    check_statistics(statistics)?;
+
+    // Check that kernel's lambda matches beta * omega_max. The tolerance
+    // is scale-aware: above Lambda ~ 1e6 one ULP already exceeds 1e-10.
+    let expected_lambda = beta * omega_max;
+    if !lambda_matches(kernel.lambda(), expected_lambda) {
+        return Err(SPIR_INVALID_ARGUMENT);
+    }
+
+    let max_size_opt = (max_size >= 0).then_some(max_size as usize);
+
+    // Dispatch based on kernel type and statistics
+    match (kernel.inner(), statistics) {
+        (KernelType::Logistic(logistic), SPIR_STATISTICS_FERMIONIC) => {
+            let basis = match sve {
+                Some(sve) => FiniteTempBasis::from_sve_result(
+                    **logistic,
+                    beta,
+                    sve.inner().as_ref().clone(),
+                    Some(epsilon),
+                    max_size_opt,
+                ),
+                None => FiniteTempBasis::new_with_exec(
+                    **logistic,
+                    beta,
+                    Some(epsilon),
+                    max_size_opt,
+                    exec,
+                ),
+            }
+            .map_err(|e| status_from(&e))?;
+            Ok(spir_basis::new_logistic_fermionic(basis))
+        }
+        (KernelType::Logistic(logistic), SPIR_STATISTICS_BOSONIC) => {
+            let basis = match sve {
+                Some(sve) => FiniteTempBasis::from_sve_result(
+                    **logistic,
+                    beta,
+                    sve.inner().as_ref().clone(),
+                    Some(epsilon),
+                    max_size_opt,
+                ),
+                None => FiniteTempBasis::new_with_exec(
+                    **logistic,
+                    beta,
+                    Some(epsilon),
+                    max_size_opt,
+                    exec,
+                ),
+            }
+            .map_err(|e| status_from(&e))?;
+            Ok(spir_basis::new_logistic_bosonic(basis))
+        }
+        (KernelType::RegularizedBose(_), SPIR_STATISTICS_FERMIONIC) => {
+            // RegularizedBoseKernel is meaningful only for bosonic statistics;
+            // reject the combination at the boundary (the fermionic
+            // regularizer would panic downstream when building a DLR).
+            Err(SPIR_NOT_SUPPORTED)
+        }
+        (KernelType::RegularizedBose(reg_bose), SPIR_STATISTICS_BOSONIC) => {
+            let basis = match sve {
+                Some(sve) => FiniteTempBasis::from_sve_result(
+                    **reg_bose,
+                    beta,
+                    sve.inner().as_ref().clone(),
+                    Some(epsilon),
+                    max_size_opt,
+                ),
+                None => FiniteTempBasis::new_with_exec(
+                    **reg_bose,
+                    beta,
+                    Some(epsilon),
+                    max_size_opt,
+                    exec,
+                ),
+            }
+            .map_err(|e| status_from(&e))?;
+            Ok(spir_basis::new_regularized_bose_bosonic(basis))
+        }
+        _ => Err(SPIR_INVALID_ARGUMENT),
+    }
+}
+
 /// Create a finite temperature basis (libsparseir compatible)
 ///
 /// # Arguments
@@ -140,80 +248,75 @@ pub extern "C" fn spir_basis_new(
     status: *mut StatusCode,
 ) -> *mut spir_basis {
     let build = || {
-        // SAFETY: `k` and `sve` are each null or, by the C contract,
-        // aligned live handles.
-        let (kernel, sve) = unsafe {
-            let kernel = obj(k)?;
-            let sve = if sve.is_null() { None } else { Some(obj(sve)?) };
-            (kernel, sve)
-        };
+        basis_new_with_exec(
+            statistics,
+            beta,
+            omega_max,
+            epsilon,
+            k,
+            sve,
+            max_size,
+            Exec::serial(),
+        )
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
+}
 
-        check_positive_finite(beta)?;
-        check_positive_finite(omega_max)?;
-        check_positive_finite(epsilon)?;
-        check_statistics(statistics)?;
-
-        // Check that kernel's lambda matches beta * omega_max. The tolerance
-        // is scale-aware: above Lambda ~ 1e6 one ULP already exceeds 1e-10.
-        let expected_lambda = beta * omega_max;
-        if !lambda_matches(kernel.lambda(), expected_lambda) {
-            return Err(SPIR_INVALID_ARGUMENT);
-        }
-
-        let max_size_opt = (max_size >= 0).then_some(max_size as usize);
-
-        // Dispatch based on kernel type and statistics
-        match (kernel.inner(), statistics) {
-            (KernelType::Logistic(logistic), SPIR_STATISTICS_FERMIONIC) => {
-                let basis = match sve {
-                    Some(sve) => FiniteTempBasis::from_sve_result(
-                        **logistic,
-                        beta,
-                        sve.inner().as_ref().clone(),
-                        Some(epsilon),
-                        max_size_opt,
-                    ),
-                    None => FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt),
-                }
-                .map_err(|e| status_from(&e))?;
-                Ok(spir_basis::new_logistic_fermionic(basis))
-            }
-            (KernelType::Logistic(logistic), SPIR_STATISTICS_BOSONIC) => {
-                let basis = match sve {
-                    Some(sve) => FiniteTempBasis::from_sve_result(
-                        **logistic,
-                        beta,
-                        sve.inner().as_ref().clone(),
-                        Some(epsilon),
-                        max_size_opt,
-                    ),
-                    None => FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt),
-                }
-                .map_err(|e| status_from(&e))?;
-                Ok(spir_basis::new_logistic_bosonic(basis))
-            }
-            (KernelType::RegularizedBose(_), SPIR_STATISTICS_FERMIONIC) => {
-                // RegularizedBoseKernel is meaningful only for bosonic statistics;
-                // reject the combination at the boundary (the fermionic
-                // regularizer would panic downstream when building a DLR).
-                Err(SPIR_NOT_SUPPORTED)
-            }
-            (KernelType::RegularizedBose(reg_bose), SPIR_STATISTICS_BOSONIC) => {
-                let basis = match sve {
-                    Some(sve) => FiniteTempBasis::from_sve_result(
-                        **reg_bose,
-                        beta,
-                        sve.inner().as_ref().clone(),
-                        Some(epsilon),
-                        max_size_opt,
-                    ),
-                    None => FiniteTempBasis::new(**reg_bose, beta, Some(epsilon), max_size_opt),
-                }
-                .map_err(|e| status_from(&e))?;
-                Ok(spir_basis::new_regularized_bose_bosonic(basis))
-            }
-            _ => Err(SPIR_INVALID_ARGUMENT),
-        }
+/// Create a finite temperature basis using a caller-owned thread pool
+///
+/// Identical to `spir_basis_new`, except when `sve` is NULL the SVE computation
+/// runs its parallel regions on `pool` with up to `num_threads` threads instead
+/// of running sequentially on the calling thread. Every output value is computed
+/// by the same operations regardless of thread count, so the resulting basis is
+/// bitwise identical to `spir_basis_new`.
+///
+/// # Arguments
+/// * `statistics` - 0 for Bosonic, 1 for Fermionic
+/// * `beta` - Inverse temperature (must be > 0)
+/// * `omega_max` - Frequency cutoff (must be > 0)
+/// * `epsilon` - Accuracy target (must be > 0)
+/// * `k` - Kernel object (required; its Λ must equal beta * omega_max)
+/// * `sve` - Pre-computed SVE result (can be NULL, will compute on `pool` if needed)
+/// * `max_size` - Maximum basis size (-1 for no limit)
+/// * `pool` - Thread pool handle created by `spir_threadpool_new` (must not be NULL)
+/// * `num_threads` - Thread budget for this call (must be in `1..=1024`; budgets
+///   larger than the pool's worker count are clamped to the pool's width)
+/// * `status` - Pointer to store status code
+///
+/// # Returns
+/// * Pointer to basis object, or NULL on failure
+/// * Status code:
+///   - `SPIR_COMPUTATION_SUCCESS` (0) on success
+///   - `SPIR_INVALID_ARGUMENT` (-6) if `k` or `pool` is NULL, `num_threads` is
+///     `<= 0` or `> 1024`, or any argument validation of `spir_basis_new` fails
+///   - `SPIR_NOT_SUPPORTED` (-5) if `k` is a `RegularizedBoseKernel` and
+///     `statistics` is fermionic
+///   - `SPIR_INTERNAL_ERROR` (-7) if the SVE cannot be computed or an internal
+///     panic occurs
+///
+/// # Safety
+/// The caller must ensure `status` is a valid pointer and `pool` remains alive
+/// for the duration of the call.
+#[unsafe(no_mangle)]
+pub extern "C" fn spir_basis_new_threadpool(
+    statistics: libc::c_int,
+    beta: f64,
+    omega_max: f64,
+    epsilon: f64,
+    k: *const spir_kernel,
+    sve: *const spir_sve_result,
+    max_size: libc::c_int,
+    pool: *const spir_threadpool,
+    num_threads: libc::c_int,
+    status: *mut StatusCode,
+) -> *mut spir_basis {
+    let build = || {
+        // SAFETY: `pool` is null or, by the C contract, an aligned live
+        // threadpool handle.
+        let pool = unsafe { obj(pool)? };
+        let exec = pool.exec(num_threads)?;
+        basis_new_with_exec(statistics, beta, omega_max, epsilon, k, sve, max_size, exec)
     };
     // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
     unsafe { new_handle(status, build) }
@@ -2784,6 +2887,283 @@ mod tests {
 
         spir_basis_release(basis);
         spir_funcs_release(regularizer);
+        spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
+    }
+
+    fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+                a.to_bits(),
+                b.to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn test_basis_new_threadpool_matches_serial_bitwise() {
+        use crate::funcs::spir_funcs_eval;
+        use crate::threadpool::{spir_threadpool_destroy, spir_threadpool_new};
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let pool = spir_threadpool_new(4, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!pool.is_null());
+
+        let beta = 10.0;
+        let omega_max = 10.0;
+        let epsilon = 1e-10;
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(beta * omega_max, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        for stats in [SPIR_STATISTICS_FERMIONIC, SPIR_STATISTICS_BOSONIC] {
+            let mut status = SPIR_INTERNAL_ERROR;
+            let serial = spir_basis_new(
+                stats,
+                beta,
+                omega_max,
+                epsilon,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            );
+            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+            assert!(!serial.is_null());
+
+            let mut status = SPIR_INTERNAL_ERROR;
+            let pooled = spir_basis_new_threadpool(
+                stats,
+                beta,
+                omega_max,
+                epsilon,
+                kernel,
+                ptr::null(),
+                -1,
+                pool,
+                4,
+                &mut status,
+            );
+            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+            assert!(!pooled.is_null());
+
+            let mut serial_size = 0;
+            let mut pooled_size = 0;
+            assert_eq!(
+                spir_basis_get_size(serial, &mut serial_size),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(
+                spir_basis_get_size(pooled, &mut pooled_size),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(serial_size, pooled_size);
+            assert!(serial_size > 0);
+
+            let mut serial_svals = vec![0.0_f64; serial_size as usize];
+            let mut pooled_svals = vec![0.0_f64; pooled_size as usize];
+            assert_eq!(
+                spir_basis_get_svals(serial, serial_svals.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(
+                spir_basis_get_svals(pooled, pooled_svals.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_f64_bits_eq(
+                &serial_svals,
+                &pooled_svals,
+                &format!("basis svals stats={stats}"),
+            );
+
+            // Compare default tau sampling points bitwise.
+            let mut n_taus_s = 0;
+            let mut n_taus_p = 0;
+            assert_eq!(
+                spir_basis_get_n_default_taus(serial, &mut n_taus_s),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(
+                spir_basis_get_n_default_taus(pooled, &mut n_taus_p),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(n_taus_s, n_taus_p);
+            let mut taus_s = vec![0.0_f64; n_taus_s as usize];
+            let mut taus_p = vec![0.0_f64; n_taus_p as usize];
+            assert_eq!(
+                spir_basis_get_default_taus(serial, taus_s.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(
+                spir_basis_get_default_taus(pooled, taus_p.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_f64_bits_eq(&taus_s, &taus_p, &format!("basis taus stats={stats}"));
+
+            // Compare u(tau) and v(omega) evaluations bitwise.
+            let mut s1 = SPIR_INTERNAL_ERROR;
+            let mut s2 = SPIR_INTERNAL_ERROR;
+            let u_s = unsafe { spir_basis_get_u(serial, &mut s1) };
+            let u_p = unsafe { spir_basis_get_u(pooled, &mut s2) };
+            assert_eq!(s1, SPIR_COMPUTATION_SUCCESS);
+            assert_eq!(s2, SPIR_COMPUTATION_SUCCESS);
+            let mut eval_s = vec![0.0_f64; serial_size as usize];
+            let mut eval_p = vec![0.0_f64; pooled_size as usize];
+            for tau in [0.0, 0.25 * beta, 0.5 * beta, 0.9 * beta, beta] {
+                assert_eq!(
+                    spir_funcs_eval(u_s, tau, eval_s.as_mut_ptr()),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_eq!(
+                    spir_funcs_eval(u_p, tau, eval_p.as_mut_ptr()),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_f64_bits_eq(&eval_s, &eval_p, &format!("basis u({tau}) stats={stats}"));
+            }
+            spir_funcs_release(u_p);
+            spir_funcs_release(u_s);
+
+            let v_s = unsafe { spir_basis_get_v(serial, &mut s1) };
+            let v_p = unsafe { spir_basis_get_v(pooled, &mut s2) };
+            assert_eq!(s1, SPIR_COMPUTATION_SUCCESS);
+            assert_eq!(s2, SPIR_COMPUTATION_SUCCESS);
+            for omega in [
+                -omega_max,
+                -0.3 * omega_max,
+                0.0,
+                0.7 * omega_max,
+                omega_max,
+            ] {
+                assert_eq!(
+                    spir_funcs_eval(v_s, omega, eval_s.as_mut_ptr()),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_eq!(
+                    spir_funcs_eval(v_p, omega, eval_p.as_mut_ptr()),
+                    SPIR_COMPUTATION_SUCCESS
+                );
+                assert_f64_bits_eq(&eval_s, &eval_p, &format!("basis v({omega}) stats={stats}"));
+            }
+            spir_funcs_release(v_p);
+            spir_funcs_release(v_s);
+
+            spir_basis_release(pooled);
+            spir_basis_release(serial);
+        }
+
+        // Also test passing a precomputed SVE to spir_basis_new_threadpool.
+        let mut status = SPIR_INTERNAL_ERROR;
+        let sve = spir_sve_result_new_threadpool(kernel, 1e-6, -1, -1, -1, pool, 4, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let basis_from_sve = spir_basis_new_threadpool(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            1e-6,
+            kernel,
+            sve,
+            -1,
+            pool,
+            4,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!basis_from_sve.is_null());
+
+        spir_basis_release(basis_from_sve);
+        spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
+        spir_threadpool_destroy(pool);
+    }
+
+    #[test]
+    fn test_basis_new_threadpool_rejects_invalid_args() {
+        use crate::threadpool::{
+            MAX_THREADPOOL_THREADS, spir_threadpool_destroy, spir_threadpool_new,
+        };
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let pool = spir_threadpool_new(4, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        // Test both with sve = NULL and with precomputed sve: pool/budget must always be validated.
+        for sve_ptr in [ptr::null(), sve as *const spir_sve_result] {
+            let mut status = SPIR_COMPUTATION_SUCCESS;
+            assert!(
+                spir_basis_new_threadpool(
+                    SPIR_STATISTICS_FERMIONIC,
+                    10.0,
+                    1.0,
+                    1e-6,
+                    kernel,
+                    sve_ptr,
+                    -1,
+                    ptr::null(),
+                    4,
+                    &mut status,
+                )
+                .is_null()
+            );
+            assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+            for bad in [
+                0,
+                -1,
+                libc::c_int::MIN,
+                (MAX_THREADPOOL_THREADS as libc::c_int) + 1,
+                libc::c_int::MAX,
+            ] {
+                let mut status = SPIR_COMPUTATION_SUCCESS;
+                assert!(
+                    spir_basis_new_threadpool(
+                        SPIR_STATISTICS_FERMIONIC,
+                        10.0,
+                        1.0,
+                        1e-6,
+                        kernel,
+                        sve_ptr,
+                        -1,
+                        pool,
+                        bad,
+                        &mut status,
+                    )
+                    .is_null(),
+                    "expected NULL for num_threads={bad}"
+                );
+                assert_eq!(
+                    status, SPIR_INVALID_ARGUMENT,
+                    "expected SPIR_INVALID_ARGUMENT for num_threads={bad}"
+                );
+            }
+        }
+
+        // NULL status returns NULL without crashing.
+        assert!(
+            spir_basis_new_threadpool(
+                SPIR_STATISTICS_FERMIONIC,
+                10.0,
+                1.0,
+                1e-6,
+                kernel,
+                ptr::null(),
+                -1,
+                pool,
+                4,
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+
+        spir_threadpool_destroy(pool);
         spir_sve_result_release(sve);
         spir_kernel_release(kernel);
     }
