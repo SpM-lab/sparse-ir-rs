@@ -4,38 +4,33 @@
 
 use sparse_ir::sve::{TworkType, compute_sve};
 
+use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
 use crate::status::status_from;
 use crate::types::{spir_kernel, spir_sve_result};
 use crate::utils::checked_len;
-use crate::{
-    SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION,
-    StatusCode,
-};
+use crate::{SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION, StatusCode};
 
 /// Manual release function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sve_result_release(sve: *mut spir_sve_result) {
     if !sve.is_null() {
-        unsafe {
-            let _ = Box::from_raw(sve);
-        }
+        // SAFETY: a non-null `sve` is a handle boxed by this library and
+        // released at most once by the caller; dropping it frees the inner
+        // SVEResult.
+        drop(unsafe { Box::from_raw(sve) });
     }
 }
 
 /// Manual clone function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sve_result_clone(src: *const spir_sve_result) -> *mut spir_sve_result {
-    if src.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(std::panic::AssertUnwindSafe(|| unsafe {
-        let src_ref = &*src;
-        let cloned = (*src_ref).clone();
-        Box::into_raw(Box::new(cloned))
-    }));
-
-    result.unwrap_or(std::ptr::null_mut())
+    let result = crate::ffi_call(|| {
+        // SAFETY: `src` is null or, by the C contract, an aligned live SVE
+        // result handle.
+        let src = unsafe { obj(src) }.ok()?;
+        Some(Box::into_raw(Box::new(src.clone())))
+    });
+    result.ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
 /// Check if the SVE result pointer is non-null.
@@ -92,44 +87,24 @@ pub extern "C" fn spir_sve_result_new(
     twork: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_sve_result {
-    // Input validation
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
+    let build = || {
+        // SAFETY: `k` is null or, by the C contract, an aligned live kernel
+        // handle.
+        let kernel = unsafe { obj(k)? };
 
-    if k.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
+        // Convert twork
+        let twork_type = match twork {
+            0 => TworkType::Float64,
+            1 => TworkType::Float64X2,
+            -1 => TworkType::Auto,
+            _ => return Err(SPIR_INVALID_ARGUMENT),
+        };
 
-    // Convert twork
-    let twork_type = match twork {
-        0 => TworkType::Float64,
-        1 => TworkType::Float64X2,
-        -1 => TworkType::Auto,
-        _ => {
-            unsafe {
-                *status = SPIR_INVALID_ARGUMENT;
-            }
-            return std::ptr::null_mut();
-        }
-    };
-
-    // Catch panics to prevent unwinding across FFI boundary
-    // Force flush debug output before entering catch_unwind
-    if crate::is_debug_enabled() {
-        eprintln!(
-            "[SPARSEIR DEBUG] spir_sve_result_new: called with epsilon={}, twork={}, kernel_ptr={:p}",
-            epsilon, twork, k
-        );
-        std::io::Write::flush(&mut std::io::stderr()).ok();
-    }
-    let result = crate::ffi_call(|| unsafe {
-        let kernel = &*k;
         if crate::is_debug_enabled() {
-            eprintln!("[SPARSEIR DEBUG] spir_sve_result_new: kernel type determined");
+            eprintln!(
+                "[SPARSEIR DEBUG] spir_sve_result_new: called with epsilon={}, twork={}, kernel_ptr={:p}",
+                epsilon, twork, k
+            );
             std::io::Write::flush(&mut std::io::stderr()).ok();
         }
 
@@ -165,38 +140,10 @@ pub extern "C" fn spir_sve_result_new(
         debug_println!("spir_sve_result_new: SVE computation completed, creating wrapper");
         let sve_wrapper = spir_sve_result::new(sve_result);
         debug_println!("spir_sve_result_new: wrapper created successfully");
-        Ok(Box::into_raw(Box::new(sve_wrapper)))
-    });
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(panic_payload) => {
-            debug_eprintln!("Panic in spir_sve_result_new");
-            // Try to extract panic message if possible
-            if let Some(s) = panic_payload.downcast_ref::<String>() {
-                debug_eprintln!("Panic message: {}", s);
-            } else if let Some(s) = panic_payload.downcast_ref::<&str>() {
-                debug_eprintln!("Panic message: {}", s);
-            } else {
-                debug_eprintln!("Panic occurred but message could not be extracted");
-            }
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(sve_wrapper)
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Get the number of singular values in an SVE result
@@ -214,17 +161,13 @@ pub extern "C" fn spir_sve_result_get_size(
     sve: *const spir_sve_result,
     size: *mut libc::c_int,
 ) -> StatusCode {
-    if sve.is_null() || size.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let s = &*sve;
-        *size = s.size() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // SVE result handle and an aligned writable `c_int`.
+        let (s, size) = unsafe { (obj(sve)?, Out::new(size)?) };
+        size.write(s.size() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Truncate an SVE result based on epsilon and max_size
@@ -271,20 +214,10 @@ pub extern "C" fn spir_sve_result_truncate(
     max_size: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_sve_result {
-    // Input validation
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if sve.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let sve_ref = &*sve;
+    let build = || {
+        // SAFETY: `sve` is null or, by the C contract, an aligned live SVE
+        // result handle.
+        let sve_ref = unsafe { obj(sve)? };
 
         // Convert max_size (-1 means no limit)
         let max_size_opt = if max_size < 0 {
@@ -299,32 +232,10 @@ pub extern "C" fn spir_sve_result_truncate(
             .truncate(Some(epsilon), max_size_opt)
             .map_err(|e| status_from(&e))?;
 
-        // Wrap in C-API type
-        let sve_wrapper = spir_sve_result::new(sve_truncated);
-
-        Ok(Box::into_raw(Box::new(sve_wrapper)))
-    });
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(spir_sve_result::new(sve_truncated))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Get singular values from an SVE result
@@ -342,18 +253,20 @@ pub extern "C" fn spir_sve_result_get_svals(
     sve: *const spir_sve_result,
     svals: *mut f64,
 ) -> StatusCode {
-    if sve.is_null() || svals.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let s = &*sve;
+    status_call(|| {
+        // SAFETY: `sve` is null or, by the C contract, an aligned live SVE
+        // result handle.
+        let s = unsafe { obj(sve)? };
+        if svals.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
         let sval_slice = s.svals();
-        std::ptr::copy_nonoverlapping(sval_slice.as_ptr(), svals, sval_slice.len());
-        SPIR_COMPUTATION_SUCCESS
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        // SAFETY: `svals` is non-null (checked above), aligned, non-overlapping
+        // with the SVE result's singular values, and holds at least
+        // `spir_sve_result_get_size(sve) == sval_slice.len()` doubles (the C contract).
+        unsafe { write_slice(svals, sval_slice) };
+        Ok(())
+    })
 }
 
 /// Read and validate the `nx * ny` entries of a matrix passed to the
@@ -365,16 +278,17 @@ pub extern "C" fn spir_sve_result_get_svals(
 ///   converges on such a matrix
 ///
 /// # Safety
-/// `matrix` must be non-null and point to `nx * ny` initialized `f64`s that
-/// stay valid for `'a`.
+/// `matrix` must be non-null, aligned, and point to `nx * ny` initialized
+/// `f64`s that stay valid for `'a`.
 unsafe fn validated_kernel_matrix<'a>(
     matrix: *const f64,
     nx: usize,
     ny: usize,
 ) -> Result<&'a [f64], StatusCode> {
     let len = checked_len::<f64>(&[nx, ny]).ok_or(SPIR_INVALID_DIMENSION)?;
-    // SAFETY: `matrix` is non-null and holds `nx * ny` elements (caller
-    // contract), and `checked_len` bounds the byte size by `isize::MAX`.
+    // SAFETY: `matrix` is non-null, aligned, and holds `nx * ny` readable
+    // elements (caller contract), and `checked_len` bounds the byte size by
+    // `isize::MAX`.
     let values = unsafe { std::slice::from_raw_parts(matrix, len) };
     if values.iter().all(|x| x.is_finite()) {
         Ok(values)
@@ -392,8 +306,9 @@ unsafe fn validated_kernel_matrix<'a>(
 ///   boundaries are not strictly increasing
 ///
 /// # Safety
-/// `segments` must be non-null and point to `n_segments + 1` initialized
-/// `f64`s that stay valid for `'a`, and `n_segments` must be positive.
+/// `segments` must be non-null, aligned, and point to `n_segments + 1`
+/// initialized `f64`s that stay valid for `'a`, and `n_segments` must be
+/// positive.
 unsafe fn validated_segments<'a>(
     segments: *const f64,
     n_segments: libc::c_int,
@@ -401,8 +316,9 @@ unsafe fn validated_segments<'a>(
     // `n_segments` is positive, so neither the cast nor the `+ 1` overflows.
     let len = n_segments as usize + 1;
     checked_len::<f64>(&[len]).ok_or(SPIR_INVALID_DIMENSION)?;
-    // SAFETY: `segments` is non-null and holds `len` elements (caller
-    // contract), and `checked_len` bounds the byte size by `isize::MAX`.
+    // SAFETY: `segments` is non-null, aligned, and holds `len` readable
+    // elements (caller contract), and `checked_len` bounds the byte size by
+    // `isize::MAX`.
     let segments = unsafe { std::slice::from_raw_parts(segments, len) };
     let finite = segments.iter().all(|s| s.is_finite());
     if finite && segments.windows(2).all(|w| w[0] < w[1]) {
@@ -501,84 +417,54 @@ pub extern "C" fn spir_sve_result_from_matrix(
     use sparse_ir::gauss::legendre;
     use sparse_ir::sve::SVEResult;
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if K_high.is_null() || segments_x.is_null() || segments_y.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+    let build = || {
+        if K_high.is_null() || segments_x.is_null() || segments_y.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    if nx < 1 || ny < 1 || n_segments_x < 1 || n_segments_y < 1 || n_gauss < 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        if nx < 1 || ny < 1 || n_segments_x < 1 || n_segments_y < 1 || n_gauss < 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // epsilon >= 1 is invalid for an SVE; reject it before the SVD
-    if epsilon <= 0.0 || epsilon >= 1.0 || !epsilon.is_finite() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        // epsilon >= 1 is invalid for an SVE; reject it before the SVD
+        if epsilon <= 0.0 || epsilon >= 1.0 || !epsilon.is_finite() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // An unknown memory order is rejected, not read as row-major (#325)
-    let Ok(memory_order) = MemoryOrder::from_c_int(order) else {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    };
+        // An unknown memory order is rejected, not read as row-major (#325)
+        let memory_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
 
-    // Read and validate every array before computing anything: the SVD never
-    // converges on a NaN or an infinity (it iterated forever before the TSVD
-    // bounded its iteration). The sizes are positive (checked above).
-    // Note: n_segments_x is the number of segments (boundary points - 1),
-    // matching C++ API behavior: C++ uses segments_x[0..n_segments_x] (n_segments_x + 1 elements)
-    let (nx_u, ny_u) = (nx as usize, ny as usize);
-    let validated = (|| -> Result<_, StatusCode> {
-        // SAFETY: the pointers are non-null (checked above, `K_low` here) and
-        // hold the documented number of elements (caller contract); the sizes
-        // are positive.
-        unsafe {
-            let k_high = validated_kernel_matrix(K_high, nx_u, ny_u)?;
-            let k_low = if K_low.is_null() {
-                None
-            } else {
-                Some(validated_kernel_matrix(K_low, nx_u, ny_u)?)
-            };
-            let segs_x = validated_segments(segments_x, n_segments_x)?;
-            let segs_y = validated_segments(segments_y, n_segments_y)?;
-            Ok((k_high, k_low, segs_x, segs_y))
-        }
-    })();
-    let (k_high_slice, k_low_slice, segs_x_slice, segs_y_slice) = match validated {
-        Ok(inputs) => inputs,
-        Err(code) => {
-            unsafe {
-                *status = code;
-            }
-            return std::ptr::null_mut();
-        }
-    };
+        // Read and validate every array before computing anything: the SVD never
+        // converges on a NaN or an infinity (it iterated forever before the TSVD
+        // bounded its iteration). The sizes are positive (checked above).
+        // Note: n_segments_x is the number of segments (boundary points - 1),
+        // matching C++ API behavior: C++ uses segments_x[0..n_segments_x] (n_segments_x + 1 elements)
+        let (nx_u, ny_u) = (nx as usize, ny as usize);
+        // SAFETY: `K_high`, `segments_x`, and `segments_y` are non-null (checked
+        // above), `K_low` is checked below, all sizes are positive, and by the C
+        // contract each pointer is aligned and holds the documented number of
+        // readable doubles.
+        let (k_high_slice, k_low_slice, segs_x_slice, segs_y_slice) = unsafe {
+            (
+                validated_kernel_matrix(K_high, nx_u, ny_u)?,
+                if K_low.is_null() {
+                    None
+                } else {
+                    Some(validated_kernel_matrix(K_low, nx_u, ny_u)?)
+                },
+                validated_segments(segments_x, n_segments_x)?,
+                validated_segments(segments_y, n_segments_y)?,
+            )
+        };
 
-    // The rows and columns must be the Gauss points of the segments; check
-    // it before the SVD.
-    if !is_gauss_point_count(nx, n_segments_x, n_gauss)
-        || !is_gauss_point_count(ny, n_segments_y, n_gauss)
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        // The rows and columns must be the Gauss points of the segments; check
+        // it before the SVD.
+        if !is_gauss_point_count(nx, n_segments_x, n_gauss)
+            || !is_gauss_point_count(ny, n_segments_y, n_gauss)
+        {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    let result = crate::ffi_call(|| {
         // Reconstruct Gauss rules
         let rule_base_dd = legendre::<sparse_ir::Df64>(n_gauss as usize);
 
@@ -635,8 +521,7 @@ pub extern "C" fn spir_sve_result_from_matrix(
             )
             .map_err(|e| status_from(&e))?;
 
-            let sve_wrapper = spir_sve_result::new(sve_result);
-            Ok(Box::into_raw(Box::new(sve_wrapper)))
+            Ok(spir_sve_result::new(sve_result))
         } else {
             // Double precision path
             // Convert matrix from C array to a Mat
@@ -681,31 +566,11 @@ pub extern "C" fn spir_sve_result_from_matrix(
             )
             .map_err(|e| status_from(&e))?;
 
-            let sve_wrapper = spir_sve_result::new(sve_result);
-            Ok(Box::into_raw(Box::new(sve_wrapper)))
+            Ok(spir_sve_result::new(sve_result))
         }
-    });
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Create a SVE result from centrosymmetric discretized kernel matrices
@@ -782,103 +647,74 @@ pub extern "C" fn spir_sve_result_from_matrix_centrosymmetric(
     use sparse_ir::gauss::legendre;
     use sparse_ir::sve::SVEResult;
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if K_even_high.is_null() || K_odd_high.is_null() || segments_x.is_null() || segments_y.is_null()
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+    let build = || {
+        if K_even_high.is_null()
+            || K_odd_high.is_null()
+            || segments_x.is_null()
+            || segments_y.is_null()
+        {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    if nx < 1 || ny < 1 || n_segments_x < 1 || n_segments_y < 1 || n_gauss < 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        if nx < 1 || ny < 1 || n_segments_x < 1 || n_segments_y < 1 || n_gauss < 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // epsilon >= 1 is invalid for an SVE; reject it before the SVD
-    if epsilon <= 0.0 || epsilon >= 1.0 || !epsilon.is_finite() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        // epsilon >= 1 is invalid for an SVE; reject it before the SVD
+        if epsilon <= 0.0 || epsilon >= 1.0 || !epsilon.is_finite() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // An unknown memory order is rejected, not read as row-major (#325)
-    let Ok(memory_order) = MemoryOrder::from_c_int(order) else {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        // An unknown memory order is rejected, not read as row-major (#325)
+        let memory_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
+
+        // Determine if using DDouble precision
+        let use_ddouble = !K_even_low.is_null() && !K_odd_low.is_null();
+
+        // Read and validate every array that is used before computing anything:
+        // the SVD never converges on a NaN or an infinity (it iterated forever
+        // before the TSVD bounded its iteration). The sizes are positive (checked
+        // above).
+        // Note: n_segments_x is the number of segments (boundary points - 1),
+        // matching C++ API behavior: C++ uses segments_x[0..n_segments_x] (n_segments_x + 1 elements)
+        let (nx_u, ny_u) = (nx as usize, ny as usize);
+        // SAFETY: `K_even_high`, `K_odd_high`, `segments_x`, and `segments_y`
+        // are non-null (checked above), the low parts are read only when both
+        // are non-null, all sizes are positive, and by the C contract each
+        // pointer is aligned and holds the documented number of readable
+        // doubles.
+        let (k_even_high, k_odd_high, k_lows, segs_x_slice, segs_y_slice) = unsafe {
+            (
+                validated_kernel_matrix(K_even_high, nx_u, ny_u)?,
+                validated_kernel_matrix(K_odd_high, nx_u, ny_u)?,
+                if use_ddouble {
+                    Some((
+                        validated_kernel_matrix(K_even_low, nx_u, ny_u)?,
+                        validated_kernel_matrix(K_odd_low, nx_u, ny_u)?,
+                    ))
+                } else {
+                    None
+                },
+                validated_segments(segments_x, n_segments_x)?,
+                validated_segments(segments_y, n_segments_y)?,
+            )
+        };
+
+        // The centrosymmetric SVE mirrors [0, xmax] onto [-xmax, xmax]: both
+        // segment lists must start at 0. The core checks this too, but only
+        // after the SVD; reject it before any work.
+        if segs_x_slice[0] != 0.0 || segs_y_slice[0] != 0.0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    };
 
-    // Determine if using DDouble precision
-    let use_ddouble = !K_even_low.is_null() && !K_odd_low.is_null();
-
-    // Read and validate every array that is used before computing anything:
-    // the SVD never converges on a NaN or an infinity (it iterated forever
-    // before the TSVD bounded its iteration). The sizes are positive (checked
-    // above).
-    // Note: n_segments_x is the number of segments (boundary points - 1),
-    // matching C++ API behavior: C++ uses segments_x[0..n_segments_x] (n_segments_x + 1 elements)
-    let (nx_u, ny_u) = (nx as usize, ny as usize);
-    let validated = (|| -> Result<_, StatusCode> {
-        // SAFETY: the pointers are non-null (checked above; the low parts are
-        // read only if both are non-null) and hold the documented number of
-        // elements (caller contract); the sizes are positive.
-        unsafe {
-            let even_high = validated_kernel_matrix(K_even_high, nx_u, ny_u)?;
-            let odd_high = validated_kernel_matrix(K_odd_high, nx_u, ny_u)?;
-            let lows = if use_ddouble {
-                Some((
-                    validated_kernel_matrix(K_even_low, nx_u, ny_u)?,
-                    validated_kernel_matrix(K_odd_low, nx_u, ny_u)?,
-                ))
-            } else {
-                None
-            };
-            let segs_x = validated_segments(segments_x, n_segments_x)?;
-            let segs_y = validated_segments(segments_y, n_segments_y)?;
-            Ok((even_high, odd_high, lows, segs_x, segs_y))
+        // The rows and columns must be the Gauss points of the segments; check
+        // it before the SVD.
+        if !is_gauss_point_count(nx, n_segments_x, n_gauss)
+            || !is_gauss_point_count(ny, n_segments_y, n_gauss)
+        {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-    })();
-    let (k_even_high, k_odd_high, k_lows, segs_x_slice, segs_y_slice) = match validated {
-        Ok(inputs) => inputs,
-        Err(code) => {
-            unsafe {
-                *status = code;
-            }
-            return std::ptr::null_mut();
-        }
-    };
 
-    // The centrosymmetric SVE mirrors [0, xmax] onto [-xmax, xmax]: both
-    // segment lists must start at 0. The core checks this too, but only
-    // after the SVD; reject it before any work.
-    if segs_x_slice[0] != 0.0 || segs_y_slice[0] != 0.0 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // The rows and columns must be the Gauss points of the segments; check
-    // it before the SVD.
-    if !is_gauss_point_count(nx, n_segments_x, n_gauss)
-        || !is_gauss_point_count(ny, n_segments_y, n_gauss)
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(|| {
         // Get xmax and ymax from segments
         let xmax = segs_x_slice[segs_x_slice.len() - 1];
         let ymax = segs_y_slice[segs_y_slice.len() - 1];
@@ -997,30 +833,10 @@ pub extern "C" fn spir_sve_result_from_matrix_centrosymmetric(
             .map_err(|e| status_from(&e))?
         };
 
-        let sve_wrapper = spir_sve_result::new(sve_result);
-        Ok(Box::into_raw(Box::new(sve_wrapper)))
-    });
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(spir_sve_result::new(sve_result))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 #[cfg(test)]
@@ -2319,5 +2135,59 @@ mod tests {
              difference {worst:e}): the low parts are being narrowed before the SVD"
         );
         assert!(worst < 1e-3, "the two spectra disagree too much: {worst:e}");
+    }
+
+    #[test]
+    fn test_sve_invalid_arguments() {
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        // Null status returns null without crashing
+        assert!(spir_sve_result_new(kernel, 1e-6, -1, -1, -1, ptr::null_mut()).is_null());
+
+        // Invalid twork
+        let mut status = SPIR_INTERNAL_ERROR;
+        assert!(spir_sve_result_new(kernel, 1e-6, -1, -1, 99, &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // Null sve in truncate / getters / clone / release
+        let mut status = SPIR_INTERNAL_ERROR;
+        assert!(spir_sve_result_truncate(ptr::null(), 1e-6, -1, &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        assert!(spir_sve_result_truncate(ptr::null(), 1e-6, -1, ptr::null_mut()).is_null());
+        assert!(spir_sve_result_clone(ptr::null()).is_null());
+        spir_sve_result_release(ptr::null_mut());
+
+        let mut size = 7;
+        assert_eq!(
+            spir_sve_result_get_size(ptr::null(), &mut size),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(size, 7);
+
+        let mut sval = 7.0;
+        assert_eq!(
+            spir_sve_result_get_svals(ptr::null(), &mut sval),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(sval, 7.0);
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!sve.is_null());
+
+        assert!(spir_sve_result_truncate(sve, 1e-4, -1, ptr::null_mut()).is_null());
+        assert_eq!(
+            spir_sve_result_get_svals(sve, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+
+        let cloned = spir_sve_result_clone(sve);
+        assert!(!cloned.is_null());
+        spir_sve_result_release(cloned);
+        spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
     }
 }
