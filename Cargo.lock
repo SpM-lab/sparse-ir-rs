@@ -1721,18 +1721,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "strided-nn"
-version = "0.18.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f42043b488297573d75670086c5fa07e8130a7e037db1913b6ae2d50b184363"
-dependencies = [
- "elem-simd-math",
- "pulp",
- "strided-basic",
- "thiserror 1.0.69",
-]
-
-[[package]]
 name = "strided-perm"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2025,14 +2013,12 @@ checksum = "bff683a7f6fc99505c08119c54a7290ca0a1c47a82834433bdb2a08fb90e9667"
 dependencies = [
  "colmat",
  "cpueinsum",
- "elem-simd-math",
  "libm",
  "lru",
  "num-complex",
  "num-traits",
  "strided-basic",
  "strided-kernel",
- "strided-nn",
  "tenferro-core-ops",
  "tenferro-cpu-basic",
  "tenferro-cpu-fused",
