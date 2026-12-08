@@ -1,15 +1,18 @@
-//! Parallel execution on the rayon thread pool.
+//! Explicit parallel execution on a caller-supplied [`threadteam::Exec`].
 //!
-//! The threaded work of this crate (the SVE) goes through the functions
-//! here. Without the `parallel` feature (the default; never enabled by the
-//! C API of sparse-ir), and inside [`sequential`], it runs on the calling
-//! thread. (The SVDs of the fitters of sparse-ir go through tenferro's
-//! `CpuBackend`, which has a pool of its own, outside these functions; see
+//! All parallel regions of this crate (the SVE blocks, the ACA steps, the
+//! double-double products, and the Matsubara evaluations of `sparse-ir-basis`)
+//! go through the functions here with an explicit [`Exec`] token. The default
+//! public entry points pass [`Exec::serial`], which runs everything inline on
+//! the calling thread and never starts any thread pool. (The SVDs and
+//! eigendecompositions of the fitters and MiniPole in `sparse-ir-core` /
+//! `sparse-ir-minipole` run sequentially through tenferro 0.13's
+//! `CpuEngine::serial()` and do not build a thread pool of their own; see
 //! #344.)
-//! With the feature it runs on the current rayon pool (the global one unless
-//! the caller runs inside `ThreadPool::install`), whose size
-//! (`RAYON_NUM_THREADS`) therefore bounds the number of threads the library
-//! uses.
+//!
+//! Only plain [`Exec`] operations (`fork`) are used: `Exec::team` and `Team`
+//! are never called, so the library performs no CPU pinning or worker
+//! reservation. A caller passing a team-derived `Exec` is accepted as it is.
 //!
 //! Every job handed out here runs under the FPU state of the thread that
 //! hands it out (`crate::fpu_check::FpuContext`), so the threaded paths
@@ -19,46 +22,11 @@
 //!
 //! Each parallel region states its estimated work in `f64` operations and
 //! runs on the calling thread below the one threshold [`PARALLEL_MIN_WORK`]
-//! (or with a single thread).
+//! (or when [`Exec::is_serial`] is true).
 //!
 //! Internal to the sparse-ir crates; not part of the public API.
 
-use std::cell::Cell;
-
-thread_local! {
-    /// Whether the calling thread is inside [`sequential`]
-    static SEQUENTIAL: Cell<bool> = const { Cell::new(false) };
-}
-
-/// Run `f` with all the parallel regions it reaches on the calling thread,
-/// even with the `parallel` feature (as the C API does for every call)
-pub fn sequential<R>(f: impl FnOnce() -> R) -> R {
-    /// Restores the previous state, also when `f` panics
-    struct Restore(bool);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            SEQUENTIAL.with(|s| s.set(self.0));
-        }
-    }
-    let _restore = Restore(SEQUENTIAL.with(|s| s.replace(true)));
-    f()
-}
-
-/// Number of threads the parallel regions may use: that of the current
-/// rayon pool, or 1 without the `parallel` feature or inside [`sequential`]
-pub fn n_threads() -> usize {
-    if SEQUENTIAL.with(Cell::get) {
-        return 1;
-    }
-    #[cfg(feature = "parallel")]
-    {
-        rayon::current_num_threads()
-    }
-    #[cfg(not(feature = "parallel"))]
-    {
-        1
-    }
-}
+use threadteam::Exec;
 
 /// Parallel regions with less work than this, in `f64` operations, run on the
 /// calling thread (dispatching to the pool would cost more than it saves).
@@ -67,11 +35,6 @@ pub fn n_threads() -> usize {
 /// ones, in double-double.
 pub const PARALLEL_MIN_WORK: usize = 1 << 19;
 
-/// Whether a region of `work` `f64` operations goes to the pool
-fn on_pool(work: usize) -> bool {
-    n_threads() > 1 && work >= PARALLEL_MIN_WORK
-}
-
 /// [`for_each_chunk`] splits its work into this many chunks per thread, so
 /// that idle threads take over the chunks of slower ones (on a CPU with
 /// performance and efficiency cores, the latter would otherwise hold up the
@@ -79,66 +42,94 @@ fn on_pool(work: usize) -> bool {
 /// 10–15 % faster on 8 threads than one chunk per thread.
 const CHUNKS_PER_THREAD: usize = 4;
 
-/// Run `jobs` on the rayon pool and wait for all of them. Pool threads do not
-/// have the caller's FPU state, so every job runs under it. Without the
-/// `parallel` feature, or with a single thread, the jobs run in order on the
-/// calling thread.
-pub fn run_on_pool<'a, F: FnOnce() + Send + 'a>(jobs: impl IntoIterator<Item = F>) {
-    #[cfg(feature = "parallel")]
-    if n_threads() > 1 {
-        // Collected first: the scope closure must be `Send`, the iterator need not be.
-        let jobs: Vec<F> = jobs.into_iter().collect();
-        let fpu = crate::fpu_check::FpuContext::current();
-        rayon::scope(|scope| {
-            for job in jobs {
-                scope.spawn(move |_| fpu.run(job));
-            }
-        });
-        return;
-    }
-    for job in jobs {
-        job();
+/// Wrapper for sharing a raw base pointer across tasks that access strictly
+/// disjoint offsets of an exclusively borrowed slice.
+struct SendMutPtr<T>(*mut T);
+
+// SAFETY: only used to hand pairwise-disjoint elements or sub-slices of an
+// exclusively borrowed slice to tasks launched by `Exec::fork`, which joins
+// before the borrow ends. `T: Send` makes writing those elements from worker
+// threads sound.
+unsafe impl<T: Send> Sync for SendMutPtr<T> {}
+
+impl<T> SendMutPtr<T> {
+    /// # Safety
+    /// Caller must ensure `offset` is within the allocated object of `self.0`.
+    #[inline]
+    unsafe fn add(&self, offset: usize) -> *mut T {
+        // SAFETY: forwarded to caller's precondition.
+        unsafe { self.0.add(offset) }
     }
 }
 
 /// Run `f(start, chunk)` over contiguous chunks of `out`, where `start` is the
-/// index of `chunk[0]` in `out`; on the thread pool when `work` (in `f64`
-/// operations) is large. Each element must depend only on its own
-/// index, so the result does not depend on the chunking.
-pub fn for_each_chunk<T: Send>(out: &mut [T], work: usize, f: impl Fn(usize, &mut [T]) + Sync) {
-    if out.len() <= 1 || !on_pool(work) {
+/// index of `chunk[0]` in `out`; using `exec` when `work` (in `f64`
+/// operations) is at least [`PARALLEL_MIN_WORK`] and `exec` is not serial.
+/// Each element must depend only on its own index, so the result does not
+/// depend on the chunking.
+pub fn for_each_chunk<T: Send>(
+    exec: Exec<'_>,
+    out: &mut [T],
+    work: usize,
+    f: impl Fn(usize, &mut [T]) + Sync,
+) {
+    if out.len() <= 1 || exec.is_serial() || work < PARALLEL_MIN_WORK {
         f(0, out);
         return;
     }
+    let n_threads = exec.budget().get();
     let chunk_len = out
         .len()
-        .div_ceil(n_threads().min(out.len()) * CHUNKS_PER_THREAD);
+        .div_ceil(n_threads.min(out.len()) * CHUNKS_PER_THREAD);
+    let n_chunks = out.len().div_ceil(chunk_len);
+    let total_len = out.len();
+    let base = SendMutPtr(out.as_mut_ptr());
+    let fpu = crate::fpu_check::FpuContext::current();
     let f = &f;
-    run_on_pool(
-        out.chunks_mut(chunk_len)
-            .enumerate()
-            .map(|(c, chunk)| move || f(c * chunk_len, chunk)),
-    );
+    exec.fork(n_chunks, |c, _child| {
+        let start = c * chunk_len;
+        let len = chunk_len.min(total_len - start);
+        // SAFETY: `exec.fork(n_chunks, ..)` runs each `c in 0..n_chunks`
+        // exactly once, so the slices `start..start + len` are pairwise
+        // disjoint and contained in `0..total_len`. `out` stays exclusively
+        // borrowed for the entire `exec.fork` call, which joins before
+        // returning or unwinding.
+        let chunk = unsafe { std::slice::from_raw_parts_mut(base.add(start), len) };
+        fpu.run(|| f(start, chunk));
+    });
 }
 
-/// `[f(0), ..., f(n - 1)]`, one pool job per item when `work` (in `f64`
-/// operations, for all items) is large
+/// `[f(0, child_0), ..., f(n - 1, child_{n-1})]`, splitting `exec`'s budget
+/// across the items with [`Exec::fork`] when `work` (in `f64` operations, for
+/// all items) is at least [`PARALLEL_MIN_WORK`] and `exec` is not serial.
 ///
-/// A single large item goes to the pool too: the parallel regions inside it
-/// then start from a pool thread, which is cheaper than from outside the
-/// pool (on an M1 Pro, 3 % of a double-double SVE of a single block).
-pub fn map_on_pool<R: Send>(n: usize, work: usize, f: impl Fn(usize) -> R + Sync) -> Vec<R> {
-    if !on_pool(work) {
-        return (0..n).map(f).collect();
+/// Below the threshold or on a serial token, every item runs in order on the
+/// calling thread with [`Exec::serial`].
+pub fn map_on_pool<R: Send>(
+    exec: Exec<'_>,
+    n: usize,
+    work: usize,
+    f: impl Fn(usize, Exec<'_>) -> R + Sync,
+) -> Vec<R> {
+    if n == 0 {
+        return Vec::new();
+    }
+    if exec.is_serial() || work < PARALLEL_MIN_WORK {
+        return (0..n).map(|i| f(i, Exec::serial())).collect();
     }
     let mut slots: Vec<Option<R>> = (0..n).map(|_| None).collect();
+    let base = SendMutPtr(slots.as_mut_ptr());
+    let fpu = crate::fpu_check::FpuContext::current();
     let f = &f;
-    run_on_pool(
-        slots
-            .iter_mut()
-            .enumerate()
-            .map(|(i, slot)| move || *slot = Some(f(i))),
-    );
+    exec.fork(n, |i, child| {
+        let val = fpu.run(|| f(i, child));
+        // SAFETY: `exec.fork(n, ..)` runs each `i in 0..n` exactly once,
+        // so each task writes its own disjoint slot `slots[i]`. `slots`
+        // stays alive and exclusively owned until `exec.fork` joins.
+        unsafe {
+            *base.add(i) = Some(val);
+        }
+    });
     slots
         .into_iter()
         .map(|r| r.expect("every job has run"))
@@ -148,82 +139,96 @@ pub fn map_on_pool<R: Send>(n: usize, work: usize, f: impl Fn(usize) -> R + Sync
 #[cfg(test)]
 mod tests {
     use super::*;
+    use threadteam::Pool;
 
     /// `for_each_chunk` hands each chunk its offset in the whole slice, so
-    /// the pool result equals the one computed on the calling thread.
+    /// the pooled result equals the one computed on the calling thread.
     #[test]
     fn for_each_chunk_matches_serial() {
-        let fill = |work| {
+        let pool = Pool::builder().threads(4).build().unwrap();
+        let fill = |exec: Exec<'_>, work: usize| {
             let mut out = vec![0.0f64; 10_000];
-            for_each_chunk(&mut out, work, |start, chunk| {
+            for_each_chunk(exec, &mut out, work, |start, chunk| {
                 for (i, x) in chunk.iter_mut().enumerate() {
                     *x = ((start + i) as f64 * 0.37).sin();
                 }
             });
             out
         };
-        assert_eq!(fill(usize::MAX), fill(0));
-        assert_eq!(fill(0)[9_999], (9_999.0f64 * 0.37).sin());
+        let serial = fill(Exec::serial(), usize::MAX);
+        let below_threshold = fill(Exec::new(&pool, 4).unwrap(), 0);
+        let parallel = fill(Exec::new(&pool, 4).unwrap(), usize::MAX);
+        assert_eq!(parallel, serial);
+        assert_eq!(below_threshold, serial);
+        assert_eq!(serial[9_999], (9_999.0f64 * 0.37).sin());
     }
 
     #[test]
     fn map_on_pool_keeps_the_order() {
+        let pool = Pool::builder().threads(4).build().unwrap();
         assert_eq!(
-            map_on_pool(100, usize::MAX, |i| i * i),
+            map_on_pool(Exec::new(&pool, 4).unwrap(), 100, usize::MAX, |i, _| i * i),
             (0..100).map(|i| i * i).collect::<Vec<_>>()
         );
-        assert!(map_on_pool(0, usize::MAX, |i| i).is_empty());
-        assert_eq!(map_on_pool(3, 0, |i| i), vec![0, 1, 2]);
+        assert!(map_on_pool(Exec::new(&pool, 4).unwrap(), 0, usize::MAX, |i, _| i).is_empty());
+        assert_eq!(
+            map_on_pool(Exec::new(&pool, 4).unwrap(), 3, 0, |i, _| i),
+            vec![0, 1, 2]
+        );
     }
 
-    /// A single large item runs on a pool thread, a small one on the caller's
-    /// (a test thread, outside the pool).
-    #[cfg(feature = "parallel")]
+    /// `Exec::serial()` and a budget-1 `Exec` run strictly on the calling thread.
     #[test]
-    fn map_on_pool_sends_a_single_large_item_to_the_pool() {
-        let thread_index = |work| map_on_pool(1, work, |_| rayon::current_thread_index())[0];
-        assert_eq!(thread_index(0), None);
-        if n_threads() > 1 {
-            assert!(thread_index(usize::MAX).is_some());
-        }
-    }
+    fn serial_and_budget_one_run_on_calling_thread() {
+        let caller = std::thread::current().id();
+        let ids = map_on_pool(Exec::serial(), 16, usize::MAX, |_, _| {
+            std::thread::current().id()
+        });
+        assert!(ids.iter().all(|&id| id == caller));
 
-    /// Inside `ThreadPool::install`, the library uses that pool's threads.
-    #[cfg(feature = "parallel")]
-    #[test]
-    fn uses_the_installed_pool() {
-        let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(1)
+        let pool = Pool::builder()
+            .threads(4)
+            .thread_name(|i| format!("sve-b1-{i}"))
             .build()
             .unwrap();
-        pool.install(|| {
-            assert_eq!(n_threads(), 1);
-            let ids = map_on_pool(8, usize::MAX, |_| std::thread::current().id());
-            assert!(ids.iter().all(|id| *id == ids[0]));
+        let ids_b1 = map_on_pool(Exec::new(&pool, 1).unwrap(), 16, usize::MAX, |_, _| {
+            std::thread::current().id()
         });
+        assert!(ids_b1.iter().all(|&id| id == caller));
     }
 
-    /// Inside `sequential` everything runs on the calling thread, also with
-    /// the `parallel` feature and a large pool, and also in nested calls; the
-    /// state is restored afterwards, also after a panic.
+    /// Work submitted with a pooled `Exec` runs exclusively on that pool's
+    /// workers (never on any external or global rayon thread).
     #[test]
-    fn sequential_runs_on_the_calling_thread() {
-        let caller = std::thread::current().id();
-        let on_caller = || {
-            map_on_pool(16, usize::MAX, |_| std::thread::current().id())
-                .iter()
-                .all(|id| *id == caller)
-        };
-        sequential(|| {
-            assert_eq!(n_threads(), 1);
-            assert!(on_caller());
-            sequential(|| assert!(on_caller()));
-            assert_eq!(n_threads(), 1);
+    fn uses_only_the_supplied_pool() {
+        let pool = Pool::builder()
+            .threads(4)
+            .thread_name(|i| format!("sve-isolated-{i}"))
+            .build()
+            .unwrap();
+        let names = map_on_pool(Exec::new(&pool, 4).unwrap(), 32, usize::MAX, |_, _| {
+            std::thread::current().name().unwrap_or("").to_owned()
         });
-        let panicked = std::panic::catch_unwind(|| sequential(|| panic!("in sequential")));
-        assert!(panicked.is_err());
-        assert!(!SEQUENTIAL.with(Cell::get));
-        #[cfg(not(feature = "parallel"))]
-        assert_eq!(n_threads(), 1);
+        assert!(
+            names.iter().all(|n| n.starts_with("sve-isolated-")),
+            "unexpected worker thread names: {names:?}"
+        );
+
+        let mut chunk_names = vec![String::new(); 64];
+        for_each_chunk(
+            Exec::new(&pool, 4).unwrap(),
+            &mut chunk_names,
+            usize::MAX,
+            |_, chunk| {
+                let name = std::thread::current().name().unwrap_or("").to_owned();
+                for slot in chunk.iter_mut() {
+                    *slot = name.clone();
+                }
+            },
+        );
+        assert!(
+            chunk_names.iter().all(|n| n.starts_with("sve-isolated-")),
+            "unexpected chunk thread names: {chunk_names:?}"
+        );
     }
 }

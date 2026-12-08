@@ -480,3 +480,52 @@ fn test_sve_matches_dense_cpqr_lambda_1e4() {
 fn test_sve_matches_dense_cpqr_lambda_1e6() {
     check_sve_against_dense_cpqr_at(1e6);
 }
+
+/// `FiniteTempBasis::new_with_exec` gives bitwise-identical singular values
+/// and polynomials on `Exec::serial()`, a 1-thread `Exec`, and a 4-thread `Exec`.
+#[test]
+fn test_finite_temp_basis_new_with_exec_matches_serial() {
+    use crate::basis::FiniteTempBasis;
+    use crate::threadteam::{Exec, Pool};
+    use crate::traits::Fermionic;
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("basis-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("basis-t4-{i}"))
+        .build()
+        .unwrap();
+
+    let kernel = LogisticKernel::new(100.0).unwrap();
+    let serial = FiniteTempBasis::<_, Fermionic>::new(kernel, 10.0, Some(1e-10), None).unwrap();
+    let one = FiniteTempBasis::<_, Fermionic>::new_with_exec(
+        kernel,
+        10.0,
+        Some(1e-10),
+        None,
+        Exec::new(&pool1, 1).unwrap(),
+    )
+    .unwrap();
+    let four = FiniteTempBasis::<_, Fermionic>::new_with_exec(
+        kernel,
+        10.0,
+        Some(1e-10),
+        None,
+        Exec::new(&pool4, 4).unwrap(),
+    )
+    .unwrap();
+
+    for other in [&one, &four] {
+        assert_eq!(serial.s(), other.s());
+        for (a, b) in serial.u().polys().iter().zip(other.u().polys()) {
+            assert_eq!(a.data().as_slice(), b.data().as_slice());
+        }
+        for (a, b) in serial.v().polys().iter().zip(other.v().polys()) {
+            assert_eq!(a.data().as_slice(), b.data().as_slice());
+        }
+    }
+}

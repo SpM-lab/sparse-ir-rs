@@ -27,9 +27,8 @@ nalgebra = "0.33"
 thiserror.workspace = true
 # One-time FPU check
 once_cell.workspace = true
-# Thread pool for the parallel work of the library (see src/parallel.rs),
-# with the `parallel` feature
-rayon = { workspace = true, optional = true }
+# Explicit execution context for the parallel regions (see src/parallel.rs)
+threadteam.workspace = true
 
 [dev-dependencies]
 # High-precision arithmetic (for precision tests)
@@ -37,7 +36,6 @@ dashu-float.workspace = true
 dashu-base.workspace = true
 
 [features]
-# Run the threaded work (the SVE) on the rayon thread pool; without it
-# everything runs on the calling thread. Off by default, as in the other
-# library crates; the sparse-ir crate turns it on.
-parallel = ["dep:rayon"]
+# Kept for backwards compatibility; parallelism is now controlled at call time
+# by passing a `threadteam::Exec` (the default entry points run serially).
+parallel = []

@@ -47,8 +47,6 @@ pkg-config = "0.3"
 default = []
 # Use system BLAS (LP64) for GEMM backend by default
 system-blas = ["blas-sys"]
-# Run the threaded work of the library (the SVE) on the rayon thread pool
-# (see sparse-ir-sve/src/parallel.rs); without it everything runs on the
-# calling thread. Off by default (opt-in, e.g. through the `parallel` feature
-# of sparse-ir).
+# Kept for backwards compatibility; parallelism is now controlled at call time
+# by passing a `threadteam::Exec` (the default entry points run serially).
 parallel = ["sparse-ir-sve/parallel"]

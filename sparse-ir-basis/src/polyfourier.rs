@@ -8,8 +8,10 @@ use std::f64::consts::PI;
 
 use crate::error::Error;
 use crate::freq::MatsubaraFreq;
+use crate::parallel;
 use crate::poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
 use crate::special_functions::spherical_bessel_j;
+use crate::threadteam::Exec;
 use crate::traits::{Bosonic, Fermionic, Statistics, StatisticsType};
 
 /// Power model for asymptotic behavior
@@ -137,11 +139,41 @@ impl<S: StatisticsType> PiecewiseLegendreFT<S> {
 
     /// Evaluate at multiple Matsubara indices
     ///
+    /// Runs sequentially on the calling thread ([`Exec::serial`]). See
+    /// [`Self::evaluate_at_ns_with`] to run on a caller-supplied [`Exec`].
+    ///
     /// # Errors
     ///
     /// The error of [`Self::evaluate_at_n`] for the first invalid index
     pub fn evaluate_at_ns(&self, ns: &[i64]) -> Result<Vec<Complex64>, Error> {
-        ns.iter().map(|&n| self.evaluate_at_n(n)).collect()
+        self.evaluate_at_ns_with(ns, Exec::serial())
+    }
+
+    /// Evaluate at multiple Matsubara indices using `exec`
+    ///
+    /// Each frequency is evaluated independently with the same operations
+    /// regardless of `exec`'s thread budget, so the result is bitwise identical
+    /// across thread counts.
+    ///
+    /// # Errors
+    ///
+    /// The error of [`Self::evaluate_at_n`] for the first invalid index
+    pub fn evaluate_at_ns_with(&self, ns: &[i64], exec: Exec<'_>) -> Result<Vec<Complex64>, Error> {
+        let freqs: Vec<MatsubaraFreq<S>> = ns
+            .iter()
+            .map(|&n| MatsubaraFreq::<S>::new(n))
+            .collect::<Result<_, _>>()?;
+        let nseg = self.poly.knots().len().saturating_sub(1).max(1);
+        let polyorder = self.poly.polyorder().max(1);
+        // Rough f64-op estimate per frequency: spherical Bessel + segment contraction
+        let work = freqs
+            .len()
+            .saturating_mul(nseg)
+            .saturating_mul(polyorder)
+            .saturating_mul(68);
+        Ok(parallel::map_on_pool(exec, freqs.len(), work, |i, _| {
+            self.evaluate(&freqs[i])
+        }))
     }
 
     /// Create power model for asymptotic behavior
@@ -510,8 +542,46 @@ impl<S: StatisticsType> PiecewiseLegendreFTVector<S> {
     }
 
     /// Evaluate all polynomials at multiple Matsubara frequencies
+    ///
+    /// Runs sequentially on the calling thread ([`Exec::serial`]). See
+    /// [`Self::evaluate_at_many_with`] to run on a caller-supplied [`Exec`].
     pub fn evaluate_at_many(&self, omegas: &[MatsubaraFreq<S>]) -> Vec<Vec<Complex64>> {
-        omegas.iter().map(|omega| self.evaluate_at(omega)).collect()
+        self.evaluate_at_many_with(omegas, Exec::serial())
+    }
+
+    /// Evaluate all polynomials at multiple Matsubara frequencies using `exec`
+    ///
+    /// Each frequency is evaluated independently with the same operations
+    /// regardless of `exec`'s thread budget, so the result is bitwise identical
+    /// across thread counts.
+    pub fn evaluate_at_many_with(
+        &self,
+        omegas: &[MatsubaraFreq<S>],
+        exec: Exec<'_>,
+    ) -> Vec<Vec<Complex64>> {
+        let Some(first) = self.polyvec.first() else {
+            return vec![Vec::new(); omegas.len()];
+        };
+        if omegas.is_empty() {
+            return Vec::new();
+        }
+        let nseg = first.poly.knots().len().saturating_sub(1).max(1);
+        let polyorder = self
+            .polyvec
+            .iter()
+            .map(|p| p.poly.polyorder())
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        // Rough f64-op estimate per frequency: spherical Bessel factors plus
+        // inner contraction across all polynomials
+        let ops_per_freq = nseg
+            .saturating_mul(polyorder)
+            .saturating_mul(64usize.saturating_add(4usize.saturating_mul(self.polyvec.len())));
+        let work = omegas.len().saturating_mul(ops_per_freq);
+        parallel::map_on_pool(exec, omegas.len(), work, |i, _| {
+            self.evaluate_at(&omegas[i])
+        })
     }
 }
 

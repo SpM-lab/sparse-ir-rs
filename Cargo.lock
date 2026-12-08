@@ -1580,7 +1580,6 @@ dependencies = [
  "nalgebra",
  "num-complex",
  "num-traits",
- "rayon",
  "sparse-ir",
  "sparse-ir-core",
  "sparse-ir-dlr",
@@ -1657,9 +1656,9 @@ dependencies = [
  "num-complex",
  "num-traits",
  "once_cell",
- "rayon",
  "simba",
  "thiserror 1.0.69",
+ "threadteam",
  "xprec",
 ]
 

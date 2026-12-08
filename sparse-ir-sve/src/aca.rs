@@ -8,6 +8,7 @@
 
 use nalgebra::{ComplexField, DMatrix, RealField, SVD};
 use num_traits::{One, ToPrimitive, Zero};
+use threadteam::Exec;
 
 use crate::cost::KERNEL_ENTRY;
 use crate::error::Error;
@@ -37,7 +38,8 @@ pub(crate) trait AcaScalar: ComplexField + ToPrimitive + Copy {
     const OP_COST: usize = 1;
 
     /// `a * b`
-    fn matmul(a: &DMatrix<Self>, b: &DMatrix<Self>) -> DMatrix<Self> {
+    fn matmul(a: &DMatrix<Self>, b: &DMatrix<Self>, exec: Exec<'_>) -> DMatrix<Self> {
+        let _ = exec;
         a * b
     }
 }
@@ -50,8 +52,8 @@ impl AcaScalar for num_complex::Complex<f64> {}
 impl AcaScalar for crate::Df64 {
     const OP_COST: usize = crate::cost::DF64_OP;
 
-    fn matmul(a: &DMatrix<Self>, b: &DMatrix<Self>) -> DMatrix<Self> {
-        crate::ddgemm::matmul_df64(a, b)
+    fn matmul(a: &DMatrix<Self>, b: &DMatrix<Self>, exec: Exec<'_>) -> DMatrix<Self> {
+        crate::ddgemm::matmul_df64(a, b, exec)
     }
 }
 
@@ -86,9 +88,10 @@ struct AcaFactors<T: ComplexField> {
     trigger: Option<T::RealField>,
 }
 
-/// `out[k] = entry(index(k))` for each `k`, on the thread pool when large;
+/// `out[k] = entry(index(k))` for each `k`, on `exec` when large;
 /// [`Error::NonFiniteInput`] for the first entry that is NaN or infinite
 fn fill_entries<T, F>(
+    exec: Exec<'_>,
     out: &mut [T],
     entry: &F,
     index: impl Fn(usize) -> (usize, usize) + Sync,
@@ -97,12 +100,17 @@ where
     T: AcaScalar + Send + Sync,
     F: Fn(usize, usize) -> T + Sync,
 {
-    for_each_chunk(out, work_of::<T>(out.len() * KERNEL_ENTRY), |k0, chunk| {
-        for (dk, x) in chunk.iter_mut().enumerate() {
-            let (i, j) = index(k0 + dk);
-            *x = entry(i, j);
-        }
-    });
+    for_each_chunk(
+        exec,
+        out,
+        work_of::<T>(out.len() * KERNEL_ENTRY),
+        |k0, chunk| {
+            for (dk, x) in chunk.iter_mut().enumerate() {
+                let (i, j) = index(k0 + dk);
+                *x = entry(i, j);
+            }
+        },
+    );
     check_finite_entries(out, index)
 }
 
@@ -114,7 +122,9 @@ where
 ///
 /// # Errors
 /// The errors of [`fill_entries`]
+#[allow(clippy::too_many_arguments)]
 fn residual<T, F>(
+    mut exec: Exec<'_>,
     len: usize,
     entry: &F,
     index: impl Fn(usize) -> (usize, usize) + Sync,
@@ -128,8 +138,8 @@ where
     F: Fn(usize, usize) -> T + Sync,
 {
     let mut out = vec![T::zero(); len];
-    fill_entries(&mut out, entry, index)?;
-    for_each_chunk(&mut out, work_of::<T>(len * y.len()), |k0, out| {
+    fill_entries(exec.reborrow(), &mut out, entry, index)?;
+    for_each_chunk(exec, &mut out, work_of::<T>(len * y.len()), |k0, out| {
         for (x_s, y_s) in x.iter().zip(y) {
             let coeff = x_s[fixed];
             for (o, &y) in out.iter_mut().zip(&y_s[k0..]) {
@@ -148,6 +158,7 @@ where
 /// Only its pivot rows and columns are read, so a non-finite entry elsewhere
 /// goes unnoticed.
 fn aca<T, F>(
+    mut exec: Exec<'_>,
     m: usize,
     n: usize,
     entry: F,
@@ -180,6 +191,7 @@ where
 
         // Row residual a[j] = A[i*, j] - Σ_s u_s[i*] * v_s[j]
         let a = residual(
+            exec.reborrow(),
             n,
             &entry,
             |j| (i_star, j),
@@ -203,6 +215,7 @@ where
 
         // Column residual b[i] = A[i, j*] - Σ_s u_s[i] * v_s[j*]
         let b = residual(
+            exec.reborrow(),
             m,
             &entry,
             |i| (i, j_star),
@@ -249,12 +262,17 @@ where
             0
         };
         let mut prods: Vec<T> = vec![T::zero(); n_cross];
-        for_each_chunk(&mut prods, work_of::<T>((m + n) * n_cross), |s0, prods| {
-            for (ds, prod) in prods.iter_mut().enumerate() {
-                let s = s0 + ds;
-                *prod = dot_conj(&u_cols[s], &u_t) * dot_conj(&v_cols[s], &v_t);
-            }
-        });
+        for_each_chunk(
+            exec.reborrow(),
+            &mut prods,
+            work_of::<T>((m + n) * n_cross),
+            |s0, prods| {
+                for (ds, prod) in prods.iter_mut().enumerate() {
+                    let s = s0 + ds;
+                    *prod = dot_conj(&u_cols[s], &u_t) * dot_conj(&v_cols[s], &v_t);
+                }
+            },
+        );
         let mut cross = T::RealField::zero();
         for prod in prods {
             cross += prod.real();
@@ -349,6 +367,7 @@ fn next_pivot_row<T: ComplexField>(used: &[bool], u: Option<&Vec<T>>) -> Option<
 ///   (or any entry, on the CPQR fallback)
 /// * [`Error::DecompositionFailed`] if an SVD does not converge
 pub(crate) fn tsvd_aca<T, F>(
+    mut exec: Exec<'_>,
     m: usize,
     n: usize,
     entry: F,
@@ -364,19 +383,19 @@ where
     // the cheap norm estimate. For a RealField T, T::RealField == T, so
     // config.rtol is a valid rtol.
     let rtol_f64 = CustomNumeric::to_f64(config.rtol);
-    let decompose = |norm| -> Result<Option<_>, Error> {
-        let Some(factors) = aca(m, n, &entry, config.rtol, norm)? else {
+    let decompose = |exec: &mut Exec<'_>, norm| -> Result<Option<_>, Error> {
+        let Some(factors) = aca(exec.reborrow(), m, n, &entry, config.rtol, norm)? else {
             return Ok(None);
         };
-        let svd = recompress(factors.u, factors.v, rtol_f64)?;
+        let svd = recompress(exec.reborrow(), factors.u, factors.v, rtol_f64)?;
         Ok(Some((svd, factors.trigger)))
     };
-    let svd = match decompose(AcaNorm::SumOfSquares)? {
+    let svd = match decompose(&mut exec, AcaNorm::SumOfSquares)? {
         // The stop must also hold for the exact norm ‖A_k‖_F = ‖Σ‖_F (up to
         // the singular values below rtol, dropped in the recompression);
         // otherwise ACA stopped early and is redone with the exact norm.
         Some((svd, Some(trigger))) if trigger > config.rtol * svd.s.norm() => {
-            decompose(AcaNorm::Exact)?.map(|(svd, _)| svd)
+            decompose(&mut exec, AcaNorm::Exact)?.map(|(svd, _)| svd)
         }
         result => result.map(|(svd, _)| svd),
     };
@@ -386,7 +405,7 @@ where
         None => {
             // Column-major: element k is (k % m, k / m)
             let mut data = vec![T::zero(); m * n];
-            fill_entries(&mut data, &entry, |k| (k % m, k / m))?;
+            fill_entries(exec, &mut data, &entry, |k| (k % m, k / m))?;
             tsvd(&DMatrix::from_vec(m, n, data), config)
         }
     }
@@ -399,7 +418,12 @@ where
 ///
 /// # Errors
 /// The errors of [`try_svd_decompose`] for the small SVD
-fn recompress<T>(u_a: DMatrix<T>, v_a: DMatrix<T>, rtol: f64) -> Result<SVDResult<T>, Error>
+fn recompress<T>(
+    mut exec: Exec<'_>,
+    u_a: DMatrix<T>,
+    v_a: DMatrix<T>,
+    rtol: f64,
+) -> Result<SVDResult<T>, Error>
 where
     T: AcaScalar + RealField + ToPrimitive + CustomNumeric + Send + Sync,
 {
@@ -411,9 +435,9 @@ where
             rank: 0,
         });
     }
-    match recompress_cholesky(&u_a, &v_a, rtol)? {
+    match recompress_cholesky(exec.reborrow(), &u_a, &v_a, rtol)? {
         Some(svd) => Ok(svd),
-        None => recompress_householder(u_a, v_a, rtol),
+        None => recompress_householder(exec, u_a, v_a, rtol),
     }
 }
 
@@ -440,7 +464,51 @@ const MAX_CHOLESKY_QR_LOSS: f64 = 1e-20;
 ///
 /// # Errors
 /// The errors of [`try_svd_decompose`] for the small SVD
+/// Scale columns of `a` to unit norm (`Ũ = a D⁻¹`) and take the Cholesky
+/// factor `R` of `ŨᵀŨ`, if `κ(R)² · eps <= MAX_CHOLESKY_QR_LOSS`.
+fn cholesky_factor<T>(
+    a: &DMatrix<T>,
+    eps: f64,
+    exec: Exec<'_>,
+) -> Option<(DMatrix<T>, Vec<T>, DMatrix<T>)>
+where
+    T: AcaScalar + RealField + ToPrimitive + CustomNumeric + Send + Sync,
+{
+    let d: Vec<T> = a.column_iter().map(|c| c.norm()).collect();
+    if d.iter().any(|x| x.is_zero()) {
+        return None;
+    }
+    let mut scaled = a.clone();
+    for (mut col, &dj) in scaled.column_iter_mut().zip(&d) {
+        col /= dj;
+    }
+    let r = T::matmul(&scaled.transpose(), &scaled, exec)
+        .cholesky()?
+        .l()
+        .transpose();
+    let r_f64 = r.map(|x| CustomNumeric::to_f64(x));
+    // Where ŨᵀŨ is not numerically positive definite, the double-double
+    // Cholesky can return NaN instead of failing; an SVD of NaN never
+    // converges.
+    if !r_f64.iter().all(|x| x.is_finite()) {
+        return None;
+    }
+    // nalgebra's singular_values() with an iteration limit
+    let n = r_f64.nrows();
+    let sv = SVD::try_new_unordered(
+        r_f64,
+        false,
+        false,
+        5.0 * f64::EPSILON,
+        svd_max_sweeps(n, n),
+    )?
+    .singular_values;
+    let kappa = sv.max() / sv.min();
+    (kappa * kappa * eps <= MAX_CHOLESKY_QR_LOSS).then_some((scaled, d, r))
+}
+
 fn recompress_cholesky<T>(
+    mut exec: Exec<'_>,
     u_a: &DMatrix<T>,
     v_a: &DMatrix<T>,
     rtol: f64,
@@ -452,41 +520,10 @@ where
     if eps > MAX_CHOLESKY_QR_LOSS {
         return Ok(None);
     }
-    // Ũ = U_a D⁻¹ and the Cholesky factor R of ŨᵀŨ, if κ(R)²·ε is small.
-    let factor = |a: &DMatrix<T>| -> Option<(DMatrix<T>, Vec<T>, DMatrix<T>)> {
-        let d: Vec<T> = a.column_iter().map(|c| c.norm()).collect();
-        if d.iter().any(|x| x.is_zero()) {
-            return None;
-        }
-        let mut scaled = a.clone();
-        for (mut col, &dj) in scaled.column_iter_mut().zip(&d) {
-            col /= dj;
-        }
-        let r = T::matmul(&scaled.transpose(), &scaled)
-            .cholesky()?
-            .l()
-            .transpose();
-        let r_f64 = r.map(|x| CustomNumeric::to_f64(x));
-        // Where ŨᵀŨ is not numerically positive definite, the double-double
-        // Cholesky can return NaN instead of failing; an SVD of NaN never
-        // converges.
-        if !r_f64.iter().all(|x| x.is_finite()) {
-            return None;
-        }
-        // nalgebra's singular_values() with an iteration limit
-        let n = r_f64.nrows();
-        let sv = SVD::try_new_unordered(
-            r_f64,
-            false,
-            false,
-            5.0 * f64::EPSILON,
-            svd_max_sweeps(n, n),
-        )?
-        .singular_values;
-        let kappa = sv.max() / sv.min();
-        (kappa * kappa * eps <= MAX_CHOLESKY_QR_LOSS).then_some((scaled, d, r))
+    let Some((u_t, d_u, r_u)) = cholesky_factor(u_a, eps, exec.reborrow()) else {
+        return Ok(None);
     };
-    let (Some((u_t, d_u, r_u)), Some((v_t, d_v, r_v))) = (factor(u_a), factor(v_a)) else {
+    let Some((v_t, d_v, r_v)) = cholesky_factor(v_a, eps, exec.reborrow()) else {
         return Ok(None);
     };
 
@@ -494,7 +531,7 @@ where
     for (t, mut row) in r_v_t.row_iter_mut().enumerate() {
         row *= d_u[t] * d_v[t];
     }
-    let svd = try_svd_decompose(&T::matmul(&r_u, &r_v_t), rtol)?;
+    let svd = try_svd_decompose(&T::matmul(&r_u, &r_v_t, exec.reborrow()), rtol)?;
     // R_u and R_v are Cholesky factors of positive definite matrices, so
     // they are nonsingular; should a solve fail anyway, take the Householder
     // path.
@@ -505,9 +542,9 @@ where
         return Ok(None);
     };
     Ok(Some(SVDResult {
-        u: T::matmul(&u_t, &x_u),
+        u: T::matmul(&u_t, &x_u, exec.reborrow()),
         s: svd.s,
-        v: T::matmul(&v_t, &x_v),
+        v: T::matmul(&v_t, &x_v, exec),
         rank: svd.rank,
     }))
 }
@@ -517,6 +554,7 @@ where
 /// # Errors
 /// The errors of [`try_svd_decompose`] for the small SVD
 fn recompress_householder<T>(
+    mut exec: Exec<'_>,
     u_a: DMatrix<T>,
     v_a: DMatrix<T>,
     rtol: f64,
@@ -537,9 +575,9 @@ where
 
     // Lift back: U = Q_u Û, V = Q_v V̂.
     Ok(SVDResult {
-        u: T::matmul(&q_u, &svd.u),
+        u: T::matmul(&q_u, &svd.u, exec.reborrow()),
         s: svd.s,
-        v: T::matmul(&q_v, &svd.v),
+        v: T::matmul(&q_v, &svd.v, exec),
         rank: svd.rank,
     })
 }
@@ -556,14 +594,27 @@ mod tests {
     where
         T: AcaScalar + Send + Sync,
     {
-        aca(a.nrows(), a.ncols(), |i, j| a[(i, j)], rtol, AcaNorm::Exact)
-            .unwrap()
-            .map(|f| (f.u, f.v))
+        aca(
+            Exec::serial(),
+            a.nrows(),
+            a.ncols(),
+            |i, j| a[(i, j)],
+            rtol,
+            AcaNorm::Exact,
+        )
+        .unwrap()
+        .map(|f| (f.u, f.v))
     }
 
     /// [`tsvd_aca`] on the formed matrix `a`.
     fn tsvd_aca_dense(a: &DMatrix<f64>, config: TSVDConfig<f64>) -> Result<SVDResult<f64>, Error> {
-        tsvd_aca(a.nrows(), a.ncols(), |i, j| a[(i, j)], config)
+        tsvd_aca(
+            Exec::serial(),
+            a.nrows(),
+            a.ncols(),
+            |i, j| a[(i, j)],
+            config,
+        )
     }
 
     /// A rank-3 matrix built as an explicit sum of 3 outer products must be
@@ -676,7 +727,7 @@ mod tests {
     /// rank 0.
     #[test]
     fn tsvd_aca_of_a_zero_matrix_has_rank_zero() {
-        let svd = tsvd_aca(5, 4, |_, _| 0.0, TSVDConfig::new(1e-10)).unwrap();
+        let svd = tsvd_aca(Exec::serial(), 5, 4, |_, _| 0.0, TSVDConfig::new(1e-10)).unwrap();
         assert_eq!(svd.rank, 0);
         assert_eq!(svd.s.len(), 0);
         assert_eq!(svd.u.shape(), (5, 0));
@@ -731,6 +782,7 @@ mod tests {
         for block in sve.blocks() {
             let (m, n) = (block.nrows(), block.ncols());
             let (u_a, v_a) = aca(
+                Exec::serial(),
                 m,
                 n,
                 |i, j| block.entry(i, j),
@@ -742,12 +794,16 @@ mod tests {
             .unwrap();
             let u_f64 = u_a.map(|x| x.to_f64());
             let v_f64 = v_a.map(|x| x.to_f64());
-            assert!(recompress_cholesky(&u_f64, &v_f64, rtol).unwrap().is_none());
+            assert!(
+                recompress_cholesky(Exec::serial(), &u_f64, &v_f64, rtol)
+                    .unwrap()
+                    .is_none()
+            );
 
-            let chol = recompress_cholesky(&u_a, &v_a, rtol)
+            let chol = recompress_cholesky(Exec::serial(), &u_a, &v_a, rtol)
                 .unwrap()
                 .expect("applies in Df64");
-            let hh = recompress_householder(u_a, v_a, rtol).unwrap();
+            let hh = recompress_householder(Exec::serial(), u_a, v_a, rtol).unwrap();
             assert_eq!(chol.rank, hh.rank);
             let s0 = hh.s[0];
             let mut ds = 0.0f64;
@@ -797,22 +853,24 @@ mod tests {
 
         // The estimate stops at a pivot the exact norm would not accept,
         // missing a singular value above rtol ...
-        let fast = aca(m, n, entry, rtol, AcaNorm::SumOfSquares)
+        let fast = aca(Exec::serial(), m, n, entry, rtol, AcaNorm::SumOfSquares)
             .unwrap()
             .unwrap();
         let trigger = fast.trigger.expect("stopped by the norm test");
-        let fast = recompress(fast.u, fast.v, rtol).unwrap();
+        let fast = recompress(Exec::serial(), fast.u, fast.v, rtol).unwrap();
         assert!(
             trigger > rtol * fast.s.norm(),
             "the case no longer needs a redo"
         );
 
         // ... so the result is that of ACA with the exact norm, which has it.
-        let exact = aca(m, n, entry, rtol, AcaNorm::Exact).unwrap().unwrap();
+        let exact = aca(Exec::serial(), m, n, entry, rtol, AcaNorm::Exact)
+            .unwrap()
+            .unwrap();
         assert!(exact.trigger.is_some(), "exact-norm ACA converges");
-        let exact = recompress(exact.u, exact.v, rtol).unwrap();
+        let exact = recompress(Exec::serial(), exact.u, exact.v, rtol).unwrap();
         assert!(exact.rank > fast.rank);
-        let result = tsvd_aca(m, n, entry, TSVDConfig::new(rtol)).unwrap();
+        let result = tsvd_aca(Exec::serial(), m, n, entry, TSVDConfig::new(rtol)).unwrap();
         assert_eq!(result.rank, exact.rank);
         assert_eq!(result.s, exact.s);
         assert_eq!(result.u, exact.u);
@@ -837,13 +895,15 @@ mod tests {
             let (m, n) = (block.nrows(), block.ncols());
             let entry = |i, j| block.entry(i, j);
             let rtol_t = Df64::from(rtol);
-            let exact = aca(m, n, entry, rtol_t, AcaNorm::Exact).unwrap().unwrap();
-            let fast = aca(m, n, entry, rtol_t, AcaNorm::SumOfSquares)
+            let exact = aca(Exec::serial(), m, n, entry, rtol_t, AcaNorm::Exact)
                 .unwrap()
                 .unwrap();
-            let exact = recompress(exact.u, exact.v, rtol).unwrap();
+            let fast = aca(Exec::serial(), m, n, entry, rtol_t, AcaNorm::SumOfSquares)
+                .unwrap()
+                .unwrap();
+            let exact = recompress(Exec::serial(), exact.u, exact.v, rtol).unwrap();
             let trigger = fast.trigger.expect("stopped by the norm test");
-            let fast = recompress(fast.u, fast.v, rtol).unwrap();
+            let fast = recompress(Exec::serial(), fast.u, fast.v, rtol).unwrap();
             assert!(trigger <= rtol_t * fast.s.norm());
             let ds = (0..exact.rank.min(fast.rank))
                 .map(|l| ((exact.s[l] - fast.s[l]) / exact.s[0]).to_f64().abs())
@@ -864,6 +924,7 @@ mod tests {
         let rtol = 1e-12;
         let calls = AtomicUsize::new(0);
         let lazy = tsvd_aca(
+            Exec::serial(),
             m,
             n,
             |i, j| {
@@ -888,12 +949,12 @@ mod tests {
     fn tsvd_aca_rejects_empty_matrices_and_bad_tolerances() {
         let entry = |_: usize, _: usize| 1.0;
         assert!(matches!(
-            tsvd_aca(0, 3, entry, TSVDConfig::new(1e-10)),
+            tsvd_aca(Exec::serial(), 0, 3, entry, TSVDConfig::new(1e-10)),
             Err(Error::EmptyInput { name: "matrix" })
         ));
         for rtol in [0.0, 1.0, -1e-3, f64::NAN] {
             assert!(matches!(
-                tsvd_aca(3, 3, entry, TSVDConfig::new(rtol)),
+                tsvd_aca(Exec::serial(), 3, 3, entry, TSVDConfig::new(rtol)),
                 Err(Error::InvalidParameter { name: "rtol", .. })
             ));
         }
@@ -907,7 +968,7 @@ mod tests {
         for bad in [f64::NAN, f64::INFINITY] {
             // Row 0 is the first pivot row, read in full
             let entry = |i: usize, j: usize| if (i, j) == (0, 7) { bad } else { a[(i, j)] };
-            let err = tsvd_aca(20, 15, entry, TSVDConfig::new(1e-12)).unwrap_err();
+            let err = tsvd_aca(Exec::serial(), 20, 15, entry, TSVDConfig::new(1e-12)).unwrap_err();
             assert!(
                 matches!(&err, Error::NonFiniteInput { name: "matrix", index, .. } if index == &vec![0, 7]),
                 "{err:?}"
@@ -963,7 +1024,11 @@ mod tests {
         let m = 6;
         let rtol = 1e-30;
         let good = DMatrix::from_fn(m, 2, |i, j| d(((i + 1) as f64 * (j as f64 + 0.5)).sin()));
-        assert!(recompress_cholesky(&good, &good, rtol).unwrap().is_some());
+        assert!(
+            recompress_cholesky(Exec::serial(), &good, &good, rtol)
+                .unwrap()
+                .is_some()
+        );
 
         let mut zero_column = good.clone();
         zero_column.column_mut(1).fill(d(0.0));
@@ -982,11 +1047,13 @@ mod tests {
         ] {
             for (u_a, v_a) in [(bad.clone(), good.clone()), (good.clone(), bad.clone())] {
                 assert!(
-                    recompress_cholesky(&u_a, &v_a, rtol).unwrap().is_none(),
+                    recompress_cholesky(Exec::serial(), &u_a, &v_a, rtol)
+                        .unwrap()
+                        .is_none(),
                     "{name}"
                 );
-                let svd = recompress(u_a.clone(), v_a.clone(), rtol).unwrap();
-                let hh = recompress_householder(u_a, v_a, rtol).unwrap();
+                let svd = recompress(Exec::serial(), u_a.clone(), v_a.clone(), rtol).unwrap();
+                let hh = recompress_householder(Exec::serial(), u_a, v_a, rtol).unwrap();
                 assert_eq!(svd.s, hh.s, "{name}");
                 assert_eq!(svd.u, hh.u, "{name}");
                 assert_eq!(svd.v, hh.v, "{name}");
@@ -1041,5 +1108,27 @@ mod tests {
     fn work_counts_double_double_operations_as_f64_ones() {
         assert_eq!(work_of::<f64>(10), 10);
         assert_eq!(work_of::<Df64>(10), 160);
+    }
+
+    /// `tsvd_aca` produces bitwise-identical factors on a serial `Exec` and a
+    /// 4-thread `Exec` (exercising both residual updates and Df64 matmuls).
+    #[test]
+    fn tsvd_aca_matches_across_exec_budgets() {
+        use crate::test_kernels::ExpKernel;
+        use crate::unstable::sve::{CentrosymmSVE, SVEStrategy};
+
+        let pool = threadteam::Pool::builder().threads(4).build().unwrap();
+        let kernel = ExpKernel { a: 30.0, nseg: 16 };
+        let sve = CentrosymmSVE::<Df64, _>::new(kernel, 1e-12).unwrap();
+        let block = &sve.blocks()[0];
+        let (m, n) = (block.nrows(), block.ncols());
+        let entry = |i, j| block.entry(i, j);
+        let config = TSVDConfig::new(Df64::from(1e-24));
+        let serial = tsvd_aca(Exec::serial(), m, n, entry, config.clone()).unwrap();
+        let parallel = tsvd_aca(Exec::new(&pool, 4).unwrap(), m, n, entry, config).unwrap();
+        assert_eq!(serial.rank, parallel.rank);
+        assert_eq!(serial.s, parallel.s);
+        assert_eq!(serial.u, parallel.u);
+        assert_eq!(serial.v, parallel.v);
     }
 }

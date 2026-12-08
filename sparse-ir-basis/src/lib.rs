@@ -72,9 +72,10 @@ pub use polyfourier::{
     FermionicPiecewiseLegendreFTVector, PiecewiseLegendreFT, PiecewiseLegendreFTVector, PowerModel,
 };
 pub use sparse_ir_sve::Df64;
+pub use sparse_ir_sve::threadteam;
 pub use sve::{
     CentrosymmSVE, KernelBlock, SVEOptions, SVEResult, SVEStrategy, SamplingSVE, TworkType,
-    compute_sve, compute_sve_with,
+    compute_sve, compute_sve_with, compute_sve_with_exec,
 };
 pub use tsvd::{
     SVDResult, TSVDConfig, svd_decompose, tsvd, tsvd_df64, tsvd_df64_from_f64, tsvd_f64,

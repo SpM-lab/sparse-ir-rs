@@ -4,7 +4,7 @@
 //! in extended precision with an ACA-accelerated truncated SVD, and the
 //! numerics it is built on: Gauss–Legendre quadrature, piecewise Legendre
 //! polynomials, dense column-major containers, the error type, the FPU guard,
-//! and the parallel execution on the rayon pool.
+//! and explicit parallel execution on a caller-supplied [`threadteam::Exec`].
 //!
 //! A kernel implements [`AbstractKernel`] (its values) and [`SVEKernel`] (its
 //! domain and the discretization hints of its SVE), and either
@@ -118,7 +118,7 @@ pub mod kernel;
 mod kernelmatrix; // Kernel matrices on Gauss points
 pub mod matrix; // Column-major dense containers for internal numerics
 pub mod numeric;
-mod parallel; // Parallel execution on the rayon pool
+mod parallel; // Parallel execution on a caller-supplied threadteam::Exec
 pub mod poly;
 pub mod sve;
 mod tsvd; // High-precision truncated SVD using nalgebra
@@ -137,5 +137,9 @@ pub use kernel::{
 pub use matrix::{Mat, Mat3};
 pub use numeric::CustomNumeric;
 pub use poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
-pub use sve::{SVEOptions, SVEResult, TworkType, compute_sve, compute_sve_with, sve_residual};
+pub use sve::{
+    SVEOptions, SVEResult, TworkType, compute_sve, compute_sve_with, compute_sve_with_exec,
+    sve_residual,
+};
+pub use threadteam;
 pub use xprec::Df64;

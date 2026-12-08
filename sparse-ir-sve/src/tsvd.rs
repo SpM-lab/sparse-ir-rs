@@ -10,6 +10,7 @@ use crate::matrix::Mat;
 use crate::numeric::CustomNumeric;
 use nalgebra::{ComplexField, DMatrix, DVector, RealField};
 use num_traits::{One, ToPrimitive, Zero};
+use threadteam::Exec;
 
 /// Result of SVD decomposition
 #[derive(Debug, Clone)]
@@ -442,15 +443,16 @@ pub fn compute_svd_dtensor<T: CustomNumeric + 'static>(
     matrix: &Mat<T>,
 ) -> Result<SvdMats<T>, Error> {
     let (m, n) = *matrix.shape();
-    in_element_type::<T>(
+    in_element_type::<T, _>(
+        (),
         0.0,
-        |config| {
+        |(), config| {
             tsvd(
                 &DMatrix::from_fn(m, n, |i, j| f64::convert_from(matrix[[i, j]])),
                 config,
             )
         },
-        |config| {
+        |(), config| {
             tsvd(
                 &DMatrix::from_fn(m, n, |i, j| Df64::convert_from(matrix[[i, j]])),
                 config,
@@ -476,15 +478,21 @@ pub fn compute_svd_dtensor<T: CustomNumeric + 'static>(
 /// # Panics
 /// Panics if `T` is neither `f64` nor `Df64`
 pub(crate) fn compute_svd_aca<T: CustomNumeric + 'static>(
+    exec: Exec<'_>,
     m: usize,
     n: usize,
     entry: &(dyn Fn(usize, usize) -> T + Sync),
     rtol: f64,
 ) -> Result<SvdMats<T>, Error> {
-    in_element_type::<T>(
+    in_element_type::<T, _>(
+        exec,
         rtol,
-        |config| crate::aca::tsvd_aca(m, n, |i, j| f64::convert_from(entry(i, j)), config),
-        |config| crate::aca::tsvd_aca(m, n, |i, j| Df64::convert_from(entry(i, j)), config),
+        |exec, config| {
+            crate::aca::tsvd_aca(exec, m, n, |i, j| f64::convert_from(entry(i, j)), config)
+        },
+        |exec, config| {
+            crate::aca::tsvd_aca(exec, m, n, |i, j| Df64::convert_from(entry(i, j)), config)
+        },
     )
 }
 
@@ -494,19 +502,20 @@ pub(crate) fn compute_svd_aca<T: CustomNumeric + 'static>(
 ///
 /// # Panics
 /// Panics if `T` is neither `f64` nor `Df64`
-fn in_element_type<T: CustomNumeric + 'static>(
+fn in_element_type<T: CustomNumeric + 'static, C>(
+    ctx: C,
     rtol: f64,
-    svd_f64: impl FnOnce(TSVDConfig<f64>) -> Result<SVDResult<f64>, Error>,
-    svd_df64: impl FnOnce(TSVDConfig<Df64>) -> Result<SVDResult<Df64>, Error>,
+    svd_f64: impl FnOnce(C, TSVDConfig<f64>) -> Result<SVDResult<f64>, Error>,
+    svd_df64: impl FnOnce(C, TSVDConfig<Df64>) -> Result<SVDResult<Df64>, Error>,
 ) -> Result<SvdMats<T>, Error> {
     use std::any::TypeId;
 
     if TypeId::of::<T>() == TypeId::of::<f64>() {
         let rtol = rtol.max(2.0 * f64::EPSILON);
-        Ok(svd_result_to_mats(svd_f64(TSVDConfig::new(rtol))?))
+        Ok(svd_result_to_mats(svd_f64(ctx, TSVDConfig::new(rtol))?))
     } else if TypeId::of::<T>() == TypeId::of::<Df64>() {
         let rtol = CustomNumeric::max(Df64::from(rtol), Df64::from(2.0) * Df64::epsilon());
-        Ok(svd_result_to_mats(svd_df64(TSVDConfig::new(rtol))?))
+        Ok(svd_result_to_mats(svd_df64(ctx, TSVDConfig::new(rtol))?))
     } else {
         panic!("SVD is only implemented for f64 and Df64");
     }

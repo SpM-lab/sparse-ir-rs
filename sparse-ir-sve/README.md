@@ -20,8 +20,9 @@ on statistics or Matsubara frequencies, so it can expand other kernels as well.
   centrosymmetric kernel, which keeps the dense QR). `compute_sve_dense`
   takes the dense path in both, to check the SVE of a new kernel; like the
   truncated SVD, it is under `unstable`, outside the semver of this crate.
-- The `parallel` feature (off by default) runs the SVE on the rayon thread
-  pool.
+- `compute_sve` and `compute_sve_with` run sequentially on the calling thread
+  (`threadteam::Exec::serial()`); `compute_sve_with_exec` accepts a
+  caller-supplied `threadteam::Exec` to run the SVE in parallel.
 - The singular functions are piecewise Legendre polynomials
   (`PiecewiseLegendrePolyVector`).
 - The crate is mathematics only and defines no concrete kernel;

@@ -11,7 +11,8 @@ use crate::error::{
 use crate::kernel::{BasisKernel, KernelProperties, LogisticKernel};
 use crate::poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
 use crate::polyfourier::PiecewiseLegendreFTVector;
-use crate::sve::{SVEResult, TworkType, compute_sve};
+use crate::sve::{SVEOptions, SVEResult, TworkType, compute_sve_with_exec};
+use crate::threadteam::Exec;
 use crate::traits::{Bosonic, Fermionic, StatisticsType};
 
 // Re-export Statistics enum for C-API
@@ -332,6 +333,25 @@ where
         epsilon: Option<f64>,
         max_size: Option<usize>,
     ) -> Result<Self, Error> {
+        Self::new_with_exec(kernel, beta, epsilon, max_size, Exec::serial())
+    }
+
+    /// Create a new FiniteTempBasis, running its SVE on the caller-supplied [`Exec`]
+    ///
+    /// Pass [`Exec::serial`] to run sequentially on the calling thread, or an
+    /// [`Exec`] minted from a caller-owned [`threadteam::Pool`] to parallelize
+    /// the SVE within that token's budget.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`Self::new`].
+    pub fn new_with_exec(
+        kernel: K,
+        beta: f64,
+        epsilon: Option<f64>,
+        max_size: Option<usize>,
+        exec: Exec<'_>,
+    ) -> Result<Self, Error> {
         // Validate before the (expensive) SVE
         require_positive_finite("beta", beta)?;
         require_accuracy("epsilon", epsilon)?;
@@ -350,13 +370,11 @@ where
         // sve_result=SVEResult(kernel; ε))`): its default SVE takes no `lmax`,
         // and `part(sve_result; ε, max_size)` truncates the basis only. No
         // code was ported.
-        let sve_result = compute_sve(
-            kernel.clone(),
-            epsilon,
-            None, // cutoff
-            None, // no limit on the number of singular values
-            TworkType::Auto,
-        )?;
+        let mut options = SVEOptions::new().twork(TworkType::Auto);
+        if let Some(eps) = epsilon {
+            options = options.epsilon(eps);
+        }
+        let sve_result = compute_sve_with_exec(kernel.clone(), &options, exec)?;
 
         Self::from_sve_result(kernel, beta, sve_result, epsilon, max_size)
     }
