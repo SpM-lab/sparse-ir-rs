@@ -1,27 +1,27 @@
 //! Dense linear algebra in the conventions of NumPy, column-major.
 
 use crate::error::{Error, Result};
-use crate::fitters::common::compute_pinv_truncated;
+use crate::fitters::common::compute_pinv_truncated_with_engine;
 use num_complex::Complex;
 use sparse_ir_core::fpu_check::FpuGuard;
-use tenferro_cpu::CpuEngine;
-use tenferro_linalg::{Eig, LinalgOps, Svd};
-use tenferro_tensor::TypedTensor;
+use tenferro_linalg::{LinalgOps, Svd};
+use tenferro_tensor::{Engine, TypedTensor};
 
 type C64 = Complex<f64>;
 
 /// Singular values and `Vᴴ` (`k x m`, `k = min(n, m)`) of an `n x m` matrix,
 /// as `np.linalg.svd(a, full_matrices=False)[1:]`.
-pub(crate) fn svd_s_vh(a: &[C64], n: usize, m: usize) -> Result<(Vec<f64>, Vec<C64>)> {
+pub(crate) fn svd_s_vh(
+    a: &[C64],
+    n: usize,
+    m: usize,
+    engine: &mut dyn Engine,
+) -> Result<(Vec<f64>, Vec<C64>)> {
     let _guard = FpuGuard::new_protect_computation();
     let tensor = TypedTensor::<C64>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut engine = CpuEngine::serial();
-    let Svd { s, vh: vt, .. } =
-        tensor
-            .svd(&mut engine)
-            .map_err(|e| Error::DecompositionFailed {
-                reason: format!("the SVD of the {n} x {m} Hankel matrix failed: {e}"),
-            })?;
+    let Svd { s, vh: vt, .. } = tensor.svd(engine).map_err(|e| Error::DecompositionFailed {
+        reason: format!("the SVD of the {n} x {m} Hankel matrix failed: {e}"),
+    })?;
     let k = n.min(m);
     let ld = vt.shape()[0];
     let vt = vt.host_data()?;
@@ -37,25 +37,32 @@ pub(crate) fn svd_s_vh(a: &[C64], n: usize, m: usize) -> Result<(Vec<f64>, Vec<C
 /// Least-squares solution of `a x = b` (`a`: `n x m`, `b`: `n x d`), as
 /// `np.linalg.lstsq(a, b, rcond=-1)[0]`: singular values below machine
 /// precision relative to the largest are treated as zero.
-pub(crate) fn lstsq(a: &[C64], n: usize, m: usize, b: &[C64], d: usize) -> Result<Vec<C64>> {
+pub(crate) fn lstsq(
+    a: &[C64],
+    n: usize,
+    m: usize,
+    b: &[C64],
+    d: usize,
+    engine: &mut dyn Engine,
+) -> Result<Vec<C64>> {
     let mut x = vec![C64::new(0.0, 0.0); m * d];
     if n == 0 || m == 0 || d == 0 {
         return Ok(x);
     }
-    compute_pinv_truncated(a, n, m, f64::EPSILON)?.solve(None, b, 1, d, &mut x)?;
+    compute_pinv_truncated_with_engine(a, n, m, f64::EPSILON, engine)?
+        .solve(None, b, 1, d, &mut x)?;
     Ok(x)
 }
 
 /// Eigenvalues of an `r x r` matrix, as `np.linalg.eigvals`.
-pub(crate) fn eigvals(a: &[C64], r: usize) -> Result<Vec<C64>> {
+pub(crate) fn eigvals(a: &[C64], r: usize, engine: &mut dyn Engine) -> Result<Vec<C64>> {
     if r == 0 {
         return Ok(Vec::new());
     }
     let _guard = FpuGuard::new_protect_computation();
     let tensor = TypedTensor::<C64>::from_vec_col_major(vec![r, r], a.to_vec())?;
-    let mut engine = CpuEngine::serial();
-    let Eig { values, .. } = tensor
-        .eig(&mut engine)
+    let values = tensor
+        .eigvals(engine)
         .map_err(|e| Error::DecompositionFailed {
             reason: format!("the eigendecomposition of the {r} x {r} shift matrix failed: {e}"),
         })?;

@@ -106,6 +106,17 @@ impl ComplexToRealFitter {
         ))
     }
 
+    /// Like [`Self::condition_number`], running the lazy SVD on `engine` if not
+    /// yet cached.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64> {
+        Ok(condition_number_from_singular_values(
+            &self.stacked.pinv_with_engine(engine)?.s,
+        ))
+    }
+
     // ------------------------------------------------------------------
     // Slab kernels on column-major [pre, *, post] buffers
     // ------------------------------------------------------------------

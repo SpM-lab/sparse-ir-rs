@@ -261,6 +261,24 @@ impl<S: StatisticsType> MatsubaraSampling<S> {
         self.fitter.condition_number()
     }
 
+    /// Like [`Self::condition_number`], computing the lazy SVD on a
+    /// caller-supplied tenferro [`Engine`](tenferro_tensor::Engine) (such as a
+    /// reused `CpuEngine` or a lane from `CpuEngine::with_lanes`) if it has not
+    /// yet been cached.
+    ///
+    /// Subsequent complex [`Self::fit`] / [`Self::fit_nd`] calls reuse the
+    /// cached pseudo-inverse factors.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the singular value decomposition fails.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64> {
+        self.fitter.condition_number_with_engine(engine)
+    }
+
     /// Evaluate complex basis coefficients at sampling points
     ///
     /// # Arguments
@@ -721,6 +739,24 @@ impl<S: StatisticsType> MatsubaraSamplingPositiveOnly<S> {
     /// (the constructors reject non-finite entries)
     pub fn condition_number(&self) -> Result<f64> {
         self.fitter.condition_number()
+    }
+
+    /// Like [`Self::condition_number`], computing the lazy SVD of the stacked
+    /// real matrix on a caller-supplied tenferro [`Engine`](tenferro_tensor::Engine)
+    /// (such as a reused `CpuEngine` or a lane from `CpuEngine::with_lanes`) if
+    /// it has not yet been cached.
+    ///
+    /// Subsequent [`Self::fit`] / [`Self::fit_nd`] calls reuse the cached
+    /// pseudo-inverse factors.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the singular value decomposition fails.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64> {
+        self.fitter.condition_number_with_engine(engine)
     }
 
     /// Evaluate basis coefficients at sampling points

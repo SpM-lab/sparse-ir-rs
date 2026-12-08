@@ -738,6 +738,37 @@ impl IrDlrTransform {
         self.fitter.matrix()
     }
 
+    /// Condition number of the IR-to-DLR transformation matrix.
+    ///
+    /// Uses the SVD that [`Self::ir_to_dlr_nd`] uses (computed on first use,
+    /// then cached). Runs sequentially on the calling thread via
+    /// `tenferro_cpu::CpuEngine::serial()`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the singular value decomposition fails.
+    pub fn condition_number(&self) -> Result<f64, Error> {
+        self.fitter.condition_number()
+    }
+
+    /// Like [`Self::condition_number`], computing the lazy SVD on a
+    /// caller-supplied tenferro [`Engine`](tenferro_tensor::Engine) (such as a
+    /// reused `CpuEngine` or a lane from `CpuEngine::with_lanes`) if it has not
+    /// yet been cached.
+    ///
+    /// Subsequent [`Self::ir_to_dlr_nd`] calls reuse the cached pseudo-inverse
+    /// factors.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the singular value decomposition fails.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64, Error> {
+        self.fitter.condition_number_with_engine(engine)
+    }
+
     /// IR -> DLR along axis `dim` (least squares).
     ///
     /// The mathematical transform does not depend on the axis placement or the
@@ -1005,5 +1036,92 @@ mod tests {
             g_b_specific,
             g_b_generic
         );
+    }
+
+    #[test]
+    fn test_ir_dlr_transform_condition_number_with_engine_matches_serial() {
+        use tenferro_cpu::{BufferPool, CpuEngine, Pool};
+
+        let (m, n) = (16, 10);
+        let mat = Mat::<f64>::from_fn([m, n], |idx| {
+            let x = (idx[0] as f64 + 0.5) / m as f64;
+            let k = idx[1] as f64;
+            (std::f64::consts::PI * x * (k + 0.5)).cos() / (1.0 + 0.1 * k)
+        });
+        let gl = TypedTensor::<f64>::from_vec_col_major(
+            vec![m],
+            (0..m).map(|i| (i as f64 * 0.3).sin()).collect(),
+        )
+        .unwrap();
+
+        let tf_ref = IrDlrTransform::from_matrix(mat.clone());
+        let cond_ref = tf_ref.condition_number().unwrap();
+        let dlr_ref = tf_ref.ir_to_dlr_nd(None, &gl, 0).unwrap();
+        let dlr_ref_data = dlr_ref.host_data().unwrap();
+
+        let pool1 = Pool::builder()
+            .threads(1)
+            .thread_name(|i| format!("dlr-t1-{i}"))
+            .build()
+            .unwrap();
+        let pool4 = Pool::builder()
+            .threads(4)
+            .thread_name(|i| format!("dlr-t4-{i}"))
+            .build()
+            .unwrap();
+
+        for (label, mut engine) in [
+            ("reused-serial", CpuEngine::serial()),
+            ("1-thread", CpuEngine::new(pool1)),
+            ("4-thread", CpuEngine::new(pool4)),
+        ] {
+            let tf = IrDlrTransform::from_matrix(mat.clone());
+            assert_eq!(
+                tf.condition_number_with_engine(&mut engine)
+                    .unwrap()
+                    .to_bits(),
+                cond_ref.to_bits(),
+                "{label}"
+            );
+            let out = tf.ir_to_dlr_nd(None, &gl, 0).unwrap();
+            let got = out.host_data().unwrap();
+            assert_eq!(got.len(), dlr_ref_data.len());
+            for (i, (&a, &b)) in dlr_ref_data.iter().zip(got.iter()).enumerate() {
+                assert_eq!(a.to_bits(), b.to_bits(), "{label}[{i}]");
+            }
+        }
+
+        let caller = std::thread::current().id();
+        let lane_pool = Pool::builder()
+            .threads(4)
+            .thread_name(|i| format!("dlr-lane-{i}"))
+            .build()
+            .unwrap();
+        let mut lane_engine = CpuEngine::new(lane_pool);
+        let mut pools = [BufferPool::new(), BufferPool::new()];
+        let tf0 = IrDlrTransform::from_matrix(mat.clone());
+        let tf1 = IrDlrTransform::from_matrix(mat);
+        let tfs = [&tf0, &tf1];
+        let out = lane_engine
+            .with_lanes(&[1, 1], &mut pools, |idx, lane| {
+                let cur = std::thread::current();
+                let info = (cur.id(), cur.name().map(str::to_owned));
+                let cond = tfs[idx].condition_number_with_engine(lane).unwrap();
+                (info, cond)
+            })
+            .unwrap();
+        assert!(
+            out.iter()
+                .any(|((_, name), _)| name.as_deref().is_some_and(|n| n.starts_with("dlr-lane-"))),
+            "with_lanes never ran on a dlr-lane-* worker"
+        );
+        assert!(
+            out.iter().all(|((id, name), _)| *id == caller
+                || name.as_deref().is_some_and(|n| n.starts_with("dlr-lane-"))),
+            "with_lanes ran on an unexpected thread"
+        );
+        for (_, cond) in out {
+            assert_eq!(cond.to_bits(), cond_ref.to_bits());
+        }
     }
 }

@@ -1629,6 +1629,7 @@ dependencies = [
  "num-traits",
  "sparse-ir",
  "sparse-ir-core",
+ "tenferro-cpu",
  "tenferro-tensor",
 ]
 

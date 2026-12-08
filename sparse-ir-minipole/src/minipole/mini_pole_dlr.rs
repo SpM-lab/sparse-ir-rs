@@ -12,7 +12,8 @@ use crate::error::{ArrayRole, Error, Result};
 use crate::esprit::{ErrType, Esprit, EspritParams};
 use crate::traits::StatisticsType;
 use num_complex::Complex;
-use tenferro_tensor::{TensorScalar, TypedTensor};
+use tenferro_cpu::CpuEngine;
+use tenferro_tensor::{Engine, TensorScalar, TypedTensor};
 
 type C64 = Complex<f64>;
 
@@ -63,6 +64,10 @@ impl MiniPoleDlrParams {
 /// `al` has shape `[r, ...]` (residues along axis 0, trailing channel axes),
 /// `xl` the `r` real pole locations.
 ///
+/// Runs sequentially on the calling thread via a single reused
+/// [`tenferro_cpu::CpuEngine::serial`]. See [`mini_pole_dlr_with_engine`] to
+/// supply a caller-owned tenferro [`Engine`].
+///
 /// # Errors
 /// [`Error::ShapeMismatch`] if `al` does not have `len(xl)` rows,
 /// [`Error::InvalidParameter`] for invalid parameters, and ESPRIT errors.
@@ -71,6 +76,26 @@ pub fn mini_pole_dlr<T>(
     xl: &[f64],
     beta: f64,
     params: &MiniPoleDlrParams,
+) -> Result<MiniPoleResult>
+where
+    T: TensorScalar + Copy + Into<C64>,
+{
+    let mut engine = CpuEngine::serial();
+    mini_pole_dlr_with_engine(al, xl, beta, params, &mut engine)
+}
+
+/// Like [`mini_pole_dlr`], running ESPRIT's SVDs and eigendecompositions on a
+/// caller-supplied tenferro [`Engine`] (such as a reused
+/// [`tenferro_cpu::CpuEngine`] or a lane from `CpuEngine::with_lanes`).
+///
+/// # Errors
+/// See [`mini_pole_dlr`].
+pub fn mini_pole_dlr_with_engine<T>(
+    al: &TypedTensor<T>,
+    xl: &[f64],
+    beta: f64,
+    params: &MiniPoleDlrParams,
+    engine: &mut dyn Engine,
 ) -> Result<MiniPoleResult>
 where
     T: TensorScalar + Copy + Into<C64>,
@@ -138,7 +163,7 @@ where
         }
     }
 
-    let esprit = Esprit::new(
+    let esprit = Esprit::new_with_engine(
         &h,
         n,
         d,
@@ -149,6 +174,7 @@ where
             lfactor: params.lfactor,
             ..EspritParams::default()
         },
+        engine,
     )?;
     let keep: Vec<usize> = (0..esprit.gamma.len())
         .filter(|&j| esprit.gamma[j].norm() < 1.0)
@@ -178,12 +204,35 @@ where
 /// [`mini_pole_dlr`] of DLR coefficients: `A_l = g_l w_l` at the DLR poles
 /// `x_l`, with `w_l` the pole weights of the DLR.
 ///
+/// Runs sequentially on the calling thread via a single reused
+/// [`tenferro_cpu::CpuEngine::serial`]. See [`mini_pole_dlr_from_with_engine`]
+/// to supply a caller-owned tenferro [`Engine`].
+///
 /// # Errors
 /// See [`mini_pole_dlr`].
 pub fn mini_pole_dlr_from<S, T>(
     dlr: &DiscreteLehmannRepresentation<S>,
     g_dlr: &TypedTensor<T>,
     params: &MiniPoleDlrParams,
+) -> Result<MiniPoleResult>
+where
+    S: StatisticsType + 'static,
+    T: TensorScalar + Copy + Into<C64>,
+{
+    let mut engine = CpuEngine::serial();
+    mini_pole_dlr_from_with_engine(dlr, g_dlr, params, &mut engine)
+}
+
+/// Like [`mini_pole_dlr_from`], running ESPRIT's SVDs and eigendecompositions
+/// on a caller-supplied tenferro [`Engine`].
+///
+/// # Errors
+/// See [`mini_pole_dlr`].
+pub fn mini_pole_dlr_from_with_engine<S, T>(
+    dlr: &DiscreteLehmannRepresentation<S>,
+    g_dlr: &TypedTensor<T>,
+    params: &MiniPoleDlrParams,
+    engine: &mut dyn Engine,
 ) -> Result<MiniPoleResult>
 where
     S: StatisticsType + 'static,
@@ -211,5 +260,5 @@ where
         .map(|(i, &v)| v.into() * weights[i % r])
         .collect();
     let al = TypedTensor::from_vec_col_major(shape, al)?;
-    mini_pole_dlr(&al, dlr.poles(), dlr.beta(), params)
+    mini_pole_dlr_with_engine(&al, dlr.poles(), dlr.beta(), params, engine)
 }

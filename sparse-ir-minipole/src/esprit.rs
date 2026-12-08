@@ -10,6 +10,8 @@
 use crate::error::{Error, Result};
 use crate::linalg::{cpow, eigvals, lstsq, svd_s_vh};
 use num_complex::Complex;
+use tenferro_cpu::CpuEngine;
+use tenferro_tensor::Engine;
 
 type C64 = Complex<f64>;
 
@@ -105,10 +107,32 @@ pub struct Esprit {
 impl Esprit {
     /// ESPRIT of `h` (column-major `n x dim`).
     ///
+    /// Runs sequentially on the calling thread via a single reused
+    /// [`tenferro_cpu::CpuEngine::serial`]. See [`Self::new_with_engine`] to
+    /// supply a caller-owned tenferro [`Engine`].
+    ///
     /// # Errors
     /// [`Error::InvalidParameter`] for invalid parameters, and
     /// [`Error::DecompositionFailed`] if no controlled approximation exists.
     pub fn new(h: &[C64], n: usize, dim: usize, p: &EspritParams) -> Result<Self> {
+        let mut engine = CpuEngine::serial();
+        Self::new_with_engine(h, n, dim, p, &mut engine)
+    }
+
+    /// Like [`Self::new`], running the Hankel SVD, least-squares SVDs, and
+    /// shift-matrix eigendecomposition on a caller-supplied tenferro [`Engine`]
+    /// (such as a reused [`tenferro_cpu::CpuEngine`] or a lane from
+    /// `CpuEngine::with_lanes`).
+    ///
+    /// # Errors
+    /// The errors of [`Self::new`].
+    pub fn new_with_engine(
+        h: &[C64],
+        n: usize,
+        dim: usize,
+        p: &EspritParams,
+        engine: &mut dyn Engine,
+    ) -> Result<Self> {
         if h.len() != n * dim || dim == 0 {
             return Err(Error::InvalidParameter {
                 name: "h_k",
@@ -178,7 +202,7 @@ impl Esprit {
                     }
                 }
             }
-            match svd_s_vh(&hm, rows, cols) {
+            match svd_s_vh(&hm, rows, cols, engine) {
                 Ok(f) => break f,
                 Err(e) if l <= 1 => return Err(e),
                 Err(_) => l -= 1,
@@ -216,8 +240,8 @@ impl Esprit {
                     w1t[j + l * i] = vh[i + k * (j + 1)];
                 }
             }
-            let f = lstsq(&w0t, l, m, &w1t, m)?;
-            out.gamma = eigvals(&f, m)?;
+            let f = lstsq(&w0t, l, m, &w1t, m, engine)?;
+            out.gamma = eigvals(&f, m, engine)?;
             out.m = m;
             // omega = lstsq(V, h), V[i, j] = γ_j^i.
             let mut v = vec![C64::new(0.0, 0.0); n * m];
@@ -226,7 +250,7 @@ impl Esprit {
                     v[i + n * j] = cpow(g, i as f64);
                 }
             }
-            out.omega = lstsq(&v, n, m, &h, dim)?;
+            out.omega = lstsq(&v, n, m, &h, dim, engine)?;
             // cal_err
             let approx = out.get_value(&x_k);
             let (mut err_max, mut err_ave) = (0.0_f64, 0.0_f64);

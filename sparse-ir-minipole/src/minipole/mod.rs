@@ -102,8 +102,11 @@ mod quad;
 
 pub use crate::esprit::{ErrType, Esprit, EspritParams};
 pub use con_map::{ConMap, ConMapGapless, ConMapGeneric};
-pub use mini_pole::{MiniPoleParams, N0, Plane, mini_pole};
-pub use mini_pole_dlr::{MiniPoleDlrParams, mini_pole_dlr, mini_pole_dlr_from};
+pub use mini_pole::{MiniPoleParams, N0, Plane, mini_pole, mini_pole_with_exec};
+pub use mini_pole_dlr::{
+    MiniPoleDlrParams, mini_pole_dlr, mini_pole_dlr_from, mini_pole_dlr_from_with_engine,
+    mini_pole_dlr_with_engine,
+};
 
 use crate::error::Result;
 use num_complex::Complex;

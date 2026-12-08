@@ -591,15 +591,39 @@ impl SvdScalar for Complex<f64> {
 /// Thin SVD of a contiguous column-major `n x m` matrix, returned as
 /// pseudo-inverse factors.
 ///
+/// Runs sequentially on the calling thread via [`tenferro_cpu::CpuEngine::serial`].
+/// See [`compute_pinv_with_engine`] to supply a reusable tenferro [`tenferro_tensor::Engine`].
+///
 /// # Errors
 /// Propagates tenferro errors (for example a non-converging SVD).
 #[doc(hidden)]
 pub fn compute_pinv<T: SvdScalar>(a: &[T], n: usize, m: usize) -> Result<PinvFactors<T>> {
-    compute_pinv_impl(a, n, m, None, || sampling_matrix((n, m)))
+    let mut engine = tenferro_cpu::CpuEngine::serial();
+    compute_pinv_impl(a, n, m, None, || sampling_matrix((n, m)), &mut engine)
+}
+
+/// Like [`compute_pinv`], running the SVD on a caller-supplied tenferro
+/// [`tenferro_tensor::Engine`] (such as a reused [`tenferro_cpu::CpuEngine`] or
+/// a lane from `CpuEngine::with_lanes`) instead of constructing a fresh engine.
+///
+/// # Errors
+/// Propagates tenferro errors (for example a non-converging SVD).
+#[doc(hidden)]
+pub fn compute_pinv_with_engine<T: SvdScalar>(
+    a: &[T],
+    n: usize,
+    m: usize,
+    engine: &mut dyn tenferro_tensor::Engine,
+) -> Result<PinvFactors<T>> {
+    compute_pinv_impl(a, n, m, None, || sampling_matrix((n, m)), engine)
 }
 
 /// Like [`compute_pinv`], but keeps only singular values `s_l > rtol * s_0`
 /// (truncated-SVD regularization).
+///
+/// Runs sequentially on the calling thread via [`tenferro_cpu::CpuEngine::serial`].
+/// See [`compute_pinv_truncated_with_engine`] to supply a reusable tenferro
+/// [`tenferro_tensor::Engine`].
 ///
 /// # Errors
 /// [`Error::DecompositionFailed`] if the SVD fails.
@@ -610,7 +634,24 @@ pub fn compute_pinv_truncated<T: SvdScalar>(
     m: usize,
     rtol: f64,
 ) -> Result<PinvFactors<T>> {
-    compute_pinv_impl(a, n, m, Some(rtol), || sampling_matrix((n, m)))
+    let mut engine = tenferro_cpu::CpuEngine::serial();
+    compute_pinv_impl(a, n, m, Some(rtol), || sampling_matrix((n, m)), &mut engine)
+}
+
+/// Like [`compute_pinv_truncated`], running the SVD on a caller-supplied
+/// tenferro [`tenferro_tensor::Engine`].
+///
+/// # Errors
+/// [`Error::DecompositionFailed`] if the SVD fails.
+#[doc(hidden)]
+pub fn compute_pinv_truncated_with_engine<T: SvdScalar>(
+    a: &[T],
+    n: usize,
+    m: usize,
+    rtol: f64,
+    engine: &mut dyn tenferro_tensor::Engine,
+) -> Result<PinvFactors<T>> {
+    compute_pinv_impl(a, n, m, Some(rtol), || sampling_matrix((n, m)), engine)
 }
 
 /// Name of a `rows × cols` sampling matrix in an error
@@ -657,7 +698,20 @@ pub(crate) fn compute_pinv_of<T: SvdScalar>(
     m: usize,
     name: impl FnOnce() -> String,
 ) -> Result<PinvFactors<T>> {
-    compute_pinv_impl(a, n, m, None, name)
+    let mut engine = tenferro_cpu::CpuEngine::serial();
+    compute_pinv_impl(a, n, m, None, name, &mut engine)
+}
+
+/// Like [`compute_pinv_of`], running the SVD on a caller-supplied tenferro
+/// [`tenferro_tensor::Engine`].
+pub(crate) fn compute_pinv_of_with_engine<T: SvdScalar>(
+    a: &[T],
+    n: usize,
+    m: usize,
+    name: impl FnOnce() -> String,
+    engine: &mut dyn tenferro_tensor::Engine,
+) -> Result<PinvFactors<T>> {
+    compute_pinv_impl(a, n, m, None, name, engine)
 }
 
 fn compute_pinv_impl<T: SvdScalar>(
@@ -666,8 +720,8 @@ fn compute_pinv_impl<T: SvdScalar>(
     m: usize,
     rtol: Option<f64>,
     name: impl FnOnce() -> String,
+    engine: &mut dyn tenferro_tensor::Engine,
 ) -> Result<PinvFactors<T>> {
-    use tenferro_cpu::CpuEngine;
     use tenferro_linalg::{LinalgOps, Svd};
 
     // Protect FPU state during SVD computation (required for Intel Fortran compatibility)
@@ -685,8 +739,7 @@ fn compute_pinv_impl<T: SvdScalar>(
         });
     }
     let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut engine = CpuEngine::serial();
-    let Svd { u, s, vh: vt } = match tensor.svd(&mut engine) {
+    let Svd { u, s, vh: vt } = match tensor.svd(engine) {
         Ok(f) => f,
         Err(e) => return Err(svd_failed(name(), e)),
     };
@@ -730,10 +783,29 @@ fn compute_pinv_impl<T: SvdScalar>(
 
 /// Singular values of a contiguous column-major `n x m` matrix, descending.
 ///
+/// Runs sequentially on the calling thread via [`tenferro_cpu::CpuEngine::serial`].
+/// See [`singular_values_with_engine`] to supply a reusable tenferro
+/// [`tenferro_tensor::Engine`].
+///
 /// # Errors
 /// Propagates tenferro errors.
 pub fn singular_values<T: SvdScalar>(a: &[T], n: usize, m: usize) -> Result<Vec<f64>> {
-    use tenferro_cpu::CpuEngine;
+    let mut engine = tenferro_cpu::CpuEngine::serial();
+    singular_values_with_engine(a, n, m, &mut engine)
+}
+
+/// Like [`singular_values`], running the SVD on a caller-supplied tenferro
+/// [`tenferro_tensor::Engine`] (such as a reused [`tenferro_cpu::CpuEngine`] or
+/// a lane from `CpuEngine::with_lanes`).
+///
+/// # Errors
+/// Propagates tenferro errors.
+pub fn singular_values_with_engine<T: SvdScalar>(
+    a: &[T],
+    n: usize,
+    m: usize,
+    engine: &mut dyn tenferro_tensor::Engine,
+) -> Result<Vec<f64>> {
     use tenferro_linalg::LinalgOps;
 
     let _guard = FpuGuard::new_protect_computation();
@@ -741,9 +813,8 @@ pub fn singular_values<T: SvdScalar>(a: &[T], n: usize, m: usize) -> Result<Vec<
         return Ok(Vec::new());
     }
     let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut engine = CpuEngine::serial();
     let s = tensor
-        .svdvals(&mut engine)
+        .svdvals(engine)
         .map_err(|e| svd_failed(sampling_matrix((n, m)), e))?;
     Ok(s.host_data()?.iter().map(|&v| T::real_part(v)).collect())
 }

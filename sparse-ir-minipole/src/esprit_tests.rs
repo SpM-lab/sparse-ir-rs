@@ -193,3 +193,124 @@ fn invalid_input_is_rejected() {
     let e = Esprit::new(&[c(0.0, 0.0); 20], 20, 1, &p).unwrap();
     assert!(e.gamma.is_empty() && e.err_max == 0.0);
 }
+
+fn assert_esprit_bits_eq(lhs: &Esprit, rhs: &Esprit, ctx: &str) {
+    assert_eq!(lhs.m, rhs.m, "{ctx}: m mismatch");
+    assert_eq!(lhs.s.len(), rhs.s.len(), "{ctx}: s length mismatch");
+    for (i, (&a, &b)) in lhs.s.iter().zip(&rhs.s).enumerate() {
+        assert_eq!(a.to_bits(), b.to_bits(), "{ctx}: s[{i}] mismatch");
+    }
+    assert_eq!(
+        lhs.gamma.len(),
+        rhs.gamma.len(),
+        "{ctx}: gamma length mismatch"
+    );
+    for (i, (&a, &b)) in lhs.gamma.iter().zip(&rhs.gamma).enumerate() {
+        assert_eq!(
+            (a.re.to_bits(), a.im.to_bits()),
+            (b.re.to_bits(), b.im.to_bits()),
+            "{ctx}: gamma[{i}] mismatch: {a:?} != {b:?}"
+        );
+    }
+    assert_eq!(
+        lhs.omega.len(),
+        rhs.omega.len(),
+        "{ctx}: omega length mismatch"
+    );
+    for (i, (&a, &b)) in lhs.omega.iter().zip(&rhs.omega).enumerate() {
+        assert_eq!(
+            (a.re.to_bits(), a.im.to_bits()),
+            (b.re.to_bits(), b.im.to_bits()),
+            "{ctx}: omega[{i}] mismatch: {a:?} != {b:?}"
+        );
+    }
+    assert_eq!(
+        lhs.sigma.to_bits(),
+        rhs.sigma.to_bits(),
+        "{ctx}: sigma mismatch"
+    );
+    assert_eq!(
+        lhs.err_max.to_bits(),
+        rhs.err_max.to_bits(),
+        "{ctx}: err_max mismatch"
+    );
+    assert_eq!(
+        lhs.err_ave.to_bits(),
+        rhs.err_ave.to_bits(),
+        "{ctx}: err_ave mismatch"
+    );
+}
+
+#[test]
+fn esprit_with_engine_matches_serial_bitwise() {
+    use tenferro_cpu::{BufferPool, CpuEngine, Pool};
+
+    let nodes = test_nodes();
+    let amps = vec![c(1.0, 0.0), c(-0.5, 0.2), c(0.0, 0.3)];
+    let h = signal(&nodes, &amps, 60);
+    let p = EspritParams {
+        err: Some(1e-10),
+        ..EspritParams::default()
+    };
+
+    let reference = Esprit::new(&h, 60, 1, &p).unwrap();
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("esprit-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("esprit-t4-{i}"))
+        .build()
+        .unwrap();
+
+    for (label, mut engine) in [
+        ("reused-serial", CpuEngine::serial()),
+        ("1-thread", CpuEngine::new(pool1)),
+        ("4-thread", CpuEngine::new(pool4)),
+    ] {
+        let got = Esprit::new_with_engine(&h, 60, 1, &p, &mut engine).unwrap();
+        assert_esprit_bits_eq(&reference, &got, label);
+    }
+
+    // Concurrent lanes via `CpuEngine::with_lanes` (`BorrowedCpuEngine`).
+    let caller = std::thread::current().id();
+    let lane_pool = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("esprit-lane-{i}"))
+        .build()
+        .unwrap();
+    let mut lane_engine = CpuEngine::new(lane_pool);
+    let mut pools = [
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+    ];
+    let out = lane_engine
+        .with_lanes(&[1, 1, 1, 1], &mut pools, |_idx, lane| {
+            let cur = std::thread::current();
+            let info = (cur.id(), cur.name().map(str::to_owned));
+            let res = Esprit::new_with_engine(&h, 60, 1, &p, lane).unwrap();
+            (info, res)
+        })
+        .unwrap();
+    assert!(
+        out.iter().any(|((_, name), _)| name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("esprit-lane-"))),
+        "CpuEngine::with_lanes never ran ESPRIT on an esprit-lane-* worker"
+    );
+    assert!(
+        out.iter().all(|((id, name), _)| *id == caller
+            || name
+                .as_deref()
+                .is_some_and(|n| n.starts_with("esprit-lane-"))),
+        "CpuEngine::with_lanes ran on an unexpected thread"
+    );
+    for (idx, (_, got)) in out.iter().enumerate() {
+        assert_esprit_bits_eq(&reference, got, &format!("lane[{idx}]"));
+    }
+}

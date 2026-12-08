@@ -638,3 +638,283 @@ fn test_matmul_non_square() {
     assert!((c.get(&[0, 0]).unwrap() - 50.0).abs() < 1e-10);
     assert!((c.get(&[1, 0]).unwrap() - 122.0).abs() < 1e-10);
 }
+
+fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+            a.to_bits(),
+            b.to_bits()
+        );
+    }
+}
+
+fn assert_c64_bits_eq(lhs: &[Complex<f64>], rhs: &[Complex<f64>], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            (a.re.to_bits(), a.im.to_bits()),
+            (b.re.to_bits(), b.im.to_bits()),
+            "{ctx}[{i}]: {a:?} != {b:?}"
+        );
+    }
+}
+
+/// Fitter SVDs (`compute_pinv*`, `singular_values*`, `RealMatrixFitter`,
+/// `ComplexMatrixFitter`, `ComplexToRealFitter`, and the sampling wrappers)
+/// give bitwise-identical results across the default serial entry point, a
+/// reused `CpuEngine::serial()`, a 1-thread `CpuEngine`, a 4-thread
+/// `CpuEngine`, and concurrent `CpuEngine::with_lanes` lanes (whose work runs
+/// on the supplied pool's worker threads).
+#[test]
+fn test_fitter_svd_with_engine_matches_serial_bitwise() {
+    use super::common::{
+        compute_pinv, compute_pinv_truncated, compute_pinv_truncated_with_engine,
+        compute_pinv_with_engine, singular_values, singular_values_with_engine,
+    };
+    use crate::freq::FermionicFreq;
+    use crate::{Fermionic, MatsubaraSampling, MatsubaraSamplingPositiveOnly, TauSampling};
+    use tenferro_cpu::{BufferPool, CpuEngine, Pool};
+
+    let (n, m) = (24, 12);
+    let real_mat = Mat::<f64>::from_fn([n, m], |idx| {
+        let x = (idx[0] as f64 + 0.5) / n as f64;
+        let k = idx[1] as f64;
+        (std::f64::consts::PI * x * (k + 0.5)).cos() / (1.0 + 0.1 * k)
+    });
+    let cplx_mat = Mat::<Complex<f64>>::from_fn([n, m], |idx| {
+        let x = (idx[0] as f64 + 0.5) / n as f64;
+        let k = idx[1] as f64;
+        let phase = 2.0 * std::f64::consts::PI * x * (k + 0.25);
+        Complex::new(phase.cos(), phase.sin()) / (1.0 + 0.1 * k)
+    });
+
+    // Reference outputs via the default serial entry points.
+    let sv_real_ref = singular_values(real_mat.as_slice(), n, m).unwrap();
+    let sv_cplx_ref = singular_values(cplx_mat.as_slice(), n, m).unwrap();
+    let pinv_real_ref = compute_pinv(real_mat.as_slice(), n, m).unwrap();
+    let pinv_cplx_ref = compute_pinv_truncated(cplx_mat.as_slice(), n, m, 1e-12).unwrap();
+
+    let real_vals: Vec<f64> = (0..n).map(|i| (i as f64 * 0.37).sin()).collect();
+    let cplx_vals: Vec<Complex<f64>> = (0..n)
+        .map(|i| Complex::new((i as f64 * 0.37).sin(), (i as f64 * 0.21).cos()))
+        .collect();
+    let tau_pts: Vec<f64> = (0..n).map(|i| (i as f64 + 0.5) / n as f64).collect();
+    let freqs_full: Vec<FermionicFreq> = (0..n as i64)
+        .map(|i| FermionicFreq::new(2 * (i - (n as i64) / 2) + 1).unwrap())
+        .collect();
+    let freqs_pos: Vec<FermionicFreq> = (0..n as i64)
+        .map(|i| FermionicFreq::new(2 * i + 1).unwrap())
+        .collect();
+
+    let tau_ref =
+        TauSampling::<Fermionic>::from_matrix(tau_pts.clone(), &real_mat.clone().into_typed())
+            .unwrap();
+    let tau_cond_ref = tau_ref.condition_number().unwrap();
+    let tau_fit_ref = tau_ref.fit(&real_vals).unwrap();
+
+    let matsu_ref = MatsubaraSampling::<Fermionic>::from_matrix(
+        freqs_full.clone(),
+        &cplx_mat.clone().into_typed(),
+    )
+    .unwrap();
+    let matsu_cond_ref = matsu_ref.condition_number().unwrap();
+    let matsu_fit_ref = matsu_ref.fit(&cplx_vals).unwrap();
+
+    let pos_ref = MatsubaraSamplingPositiveOnly::<Fermionic>::from_matrix(
+        freqs_pos.clone(),
+        &cplx_mat.clone().into_typed(),
+    )
+    .unwrap();
+    let pos_cond_ref = pos_ref.condition_number().unwrap();
+    let pos_fit_ref = pos_ref.fit(&cplx_vals).unwrap();
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("fit-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("fit-t4-{i}"))
+        .build()
+        .unwrap();
+
+    let engines: [(&str, CpuEngine); 3] = [
+        ("reused-serial", CpuEngine::serial()),
+        ("1-thread", CpuEngine::new(pool1)),
+        ("4-thread", CpuEngine::new(pool4)),
+    ];
+
+    for (label, mut engine) in engines {
+        let sv_real = singular_values_with_engine(real_mat.as_slice(), n, m, &mut engine).unwrap();
+        let sv_cplx = singular_values_with_engine(cplx_mat.as_slice(), n, m, &mut engine).unwrap();
+        assert_f64_bits_eq(&sv_real_ref, &sv_real, &format!("sv_real {label}"));
+        assert_f64_bits_eq(&sv_cplx_ref, &sv_cplx, &format!("sv_cplx {label}"));
+
+        let pinv_real = compute_pinv_with_engine(real_mat.as_slice(), n, m, &mut engine).unwrap();
+        assert_f64_bits_eq(
+            &pinv_real_ref.s,
+            &pinv_real.s,
+            &format!("pinv_real.s {label}"),
+        );
+        assert_f64_bits_eq(
+            &pinv_real_ref.uh,
+            &pinv_real.uh,
+            &format!("pinv_real.uh {label}"),
+        );
+        assert_f64_bits_eq(
+            &pinv_real_ref.v_scaled,
+            &pinv_real.v_scaled,
+            &format!("pinv_real.v_scaled {label}"),
+        );
+
+        let pinv_cplx =
+            compute_pinv_truncated_with_engine(cplx_mat.as_slice(), n, m, 1e-12, &mut engine)
+                .unwrap();
+        assert_f64_bits_eq(
+            &pinv_cplx_ref.s,
+            &pinv_cplx.s,
+            &format!("pinv_cplx.s {label}"),
+        );
+        assert_c64_bits_eq(
+            &pinv_cplx_ref.uh,
+            &pinv_cplx.uh,
+            &format!("pinv_cplx.uh {label}"),
+        );
+        assert_c64_bits_eq(
+            &pinv_cplx_ref.v_scaled,
+            &pinv_cplx.v_scaled,
+            &format!("pinv_cplx.v_scaled {label}"),
+        );
+
+        let tau =
+            TauSampling::<Fermionic>::from_matrix(tau_pts.clone(), &real_mat.clone().into_typed())
+                .unwrap();
+        assert_eq!(
+            tau.condition_number_with_engine(&mut engine)
+                .unwrap()
+                .to_bits(),
+            tau_cond_ref.to_bits(),
+            "tau condition_number {label}"
+        );
+        assert_f64_bits_eq(
+            &tau_fit_ref,
+            &tau.fit(&real_vals).unwrap(),
+            &format!("tau fit {label}"),
+        );
+
+        let matsu = MatsubaraSampling::<Fermionic>::from_matrix(
+            freqs_full.clone(),
+            &cplx_mat.clone().into_typed(),
+        )
+        .unwrap();
+        assert_eq!(
+            matsu
+                .condition_number_with_engine(&mut engine)
+                .unwrap()
+                .to_bits(),
+            matsu_cond_ref.to_bits(),
+            "matsu condition_number {label}"
+        );
+        assert_c64_bits_eq(
+            &matsu_fit_ref,
+            &matsu.fit(&cplx_vals).unwrap(),
+            &format!("matsu fit {label}"),
+        );
+
+        let pos = MatsubaraSamplingPositiveOnly::<Fermionic>::from_matrix(
+            freqs_pos.clone(),
+            &cplx_mat.clone().into_typed(),
+        )
+        .unwrap();
+        assert_eq!(
+            pos.condition_number_with_engine(&mut engine)
+                .unwrap()
+                .to_bits(),
+            pos_cond_ref.to_bits(),
+            "pos condition_number {label}"
+        );
+        assert_f64_bits_eq(
+            &pos_fit_ref,
+            &pos.fit(&cplx_vals).unwrap(),
+            &format!("pos fit {label}"),
+        );
+    }
+
+    // Concurrent lanes via `CpuEngine::with_lanes` (tenferro 0.13's
+    // `BorrowedCpuEngine`): runs all 4 fitter SVDs simultaneously on the
+    // caller's 4-thread pool and produces bitwise-identical results.
+    let caller = std::thread::current().id();
+    let lane_pool = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("fit-lane-{i}"))
+        .build()
+        .unwrap();
+    let mut lane_engine = CpuEngine::new(lane_pool);
+    let mut pools = [
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+    ];
+    let tau_lane =
+        TauSampling::<Fermionic>::from_matrix(tau_pts, &real_mat.clone().into_typed()).unwrap();
+    let matsu_lane =
+        MatsubaraSampling::<Fermionic>::from_matrix(freqs_full, &cplx_mat.clone().into_typed())
+            .unwrap();
+    let pos_lane = MatsubaraSamplingPositiveOnly::<Fermionic>::from_matrix(
+        freqs_pos,
+        &cplx_mat.clone().into_typed(),
+    )
+    .unwrap();
+
+    let lane_out = lane_engine
+        .with_lanes(&[1, 1, 1, 1], &mut pools, |idx, lane| {
+            let cur = std::thread::current();
+            let thread_info = (cur.id(), cur.name().map(str::to_owned));
+            let val = match idx {
+                0 => tau_lane.condition_number_with_engine(lane).unwrap(),
+                1 => matsu_lane.condition_number_with_engine(lane).unwrap(),
+                2 => pos_lane.condition_number_with_engine(lane).unwrap(),
+                3 => singular_values_with_engine(real_mat.as_slice(), n, m, lane).unwrap()[0],
+                _ => unreachable!(),
+            };
+            (thread_info, val)
+        })
+        .unwrap();
+
+    assert!(
+        lane_out
+            .iter()
+            .any(|((_, name), _)| name.as_deref().is_some_and(|n| n.starts_with("fit-lane-"))),
+        "CpuEngine::with_lanes never ran a fitter SVD on a fit-lane-* worker"
+    );
+    assert!(
+        lane_out.iter().all(|((id, name), _)| *id == caller
+            || name.as_deref().is_some_and(|n| n.starts_with("fit-lane-"))),
+        "CpuEngine::with_lanes ran on an unexpected thread: {lane_out:?}"
+    );
+    assert_eq!(lane_out[0].1.to_bits(), tau_cond_ref.to_bits());
+    assert_eq!(lane_out[1].1.to_bits(), matsu_cond_ref.to_bits());
+    assert_eq!(lane_out[2].1.to_bits(), pos_cond_ref.to_bits());
+    assert_eq!(lane_out[3].1.to_bits(), sv_real_ref[0].to_bits());
+    assert_f64_bits_eq(
+        &tau_fit_ref,
+        &tau_lane.fit(&real_vals).unwrap(),
+        "tau lane fit",
+    );
+    assert_c64_bits_eq(
+        &matsu_fit_ref,
+        &matsu_lane.fit(&cplx_vals).unwrap(),
+        "matsu lane fit",
+    );
+    assert_f64_bits_eq(
+        &pos_fit_ref,
+        &pos_lane.fit(&cplx_vals).unwrap(),
+        "pos lane fit",
+    );
+}

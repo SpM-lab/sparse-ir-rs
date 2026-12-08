@@ -10,8 +10,11 @@ use super::{MiniPoleResult, assemble};
 use crate::error::{ArrayRole, Error, Result};
 use crate::esprit::{ErrType, Esprit, EspritParams, linspace};
 use crate::linalg::lstsq;
+use crate::threadteam::Exec;
 use num_complex::Complex;
+use sparse_ir_core::parallel;
 use std::f64::consts::PI;
+use tenferro_cpu::CpuEngine;
 use tenferro_tensor::TypedTensor;
 
 type C64 = Complex<f64>;
@@ -89,11 +92,64 @@ impl MiniPoleParams {
     }
 }
 
+/// Estimated `f64`-equivalent work of one complex Hankel SVD in [`Esprit`].
+pub(crate) fn esprit_svd_work(n: usize, dim: usize, lfactor: f64) -> usize {
+    let l = (lfactor * (n as f64 - 1.0)) as usize;
+    let rows = dim.saturating_mul(n.saturating_sub(l));
+    let cols = l.saturating_add(1);
+    let k = rows.min(cols);
+    // Complex SVD multiply-add equivalent (4 f64 ops per complex mul-add),
+    // matching `tlinalg::svd::estimate_work::<Complex64>`.
+    4usize
+        .saturating_mul(rows)
+        .saturating_mul(cols)
+        .saturating_mul(k)
+}
+
+/// Estimated total `f64`-equivalent work of the first-stage per-component
+/// ESPRIT decompositions in [`mini_pole_with_exec`].
+pub(crate) fn first_esprits_work(nw: usize, d: usize, is_auto: bool) -> usize {
+    let per_component = if is_auto {
+        esprit_svd_work(nw, 1, 0.4).saturating_add(esprit_svd_work(nw, 1, 0.5))
+    } else {
+        esprit_svd_work(nw, 1, 0.4)
+    };
+    d.saturating_mul(per_component)
+}
+
+/// Estimated `f64`-equivalent work of one contour-integral row `k` across
+/// `n_tasks` independent integrals (each evaluating `integrals_per_task`
+/// oscillatory quadratures of `m_terms` exponential/pole terms over `span`).
+fn moment_row_work(
+    n_tasks: usize,
+    k: usize,
+    span: f64,
+    m_terms: usize,
+    integrals_per_task: usize,
+) -> usize {
+    let panels_0 = (((k + 1) as f64 * span / PI).ceil() as usize).max(1);
+    // `oscillatory` evaluates at least `panels_0` and `2 * panels_0` panels
+    // of 32 Gauss-Legendre nodes (`96 * panels_0` points), with ~40 f64 ops
+    // per exponential/pole term.
+    let ops_per_integral = 96usize
+        .saturating_mul(panels_0)
+        .saturating_mul(m_terms.max(1))
+        .saturating_mul(40);
+    n_tasks
+        .saturating_mul(integrals_per_task)
+        .saturating_mul(ops_per_integral)
+}
+
 /// Minimal pole representation of Matsubara data.
 ///
 /// `g_w` has shape `[n_w]` or `[n_w, n_orb, n_orb]`, `w` the corresponding
 /// finite, increasing, uniformly spaced non-negative Matsubara frequencies
 /// `ω_n` (real).
+///
+/// Runs sequentially on the calling thread ([`Exec::serial`]). See
+/// [`mini_pole_with_exec`] to run the independent first-stage ESPRIT
+/// decompositions and multi-channel contour integrals on a caller-supplied
+/// [`Exec`].
 ///
 /// # Errors
 /// [`Error::ShapeMismatch`] for inconsistent shapes,
@@ -103,6 +159,35 @@ pub fn mini_pole(
     g_w: &TypedTensor<C64>,
     w: &[f64],
     params: &MiniPoleParams,
+) -> Result<MiniPoleResult> {
+    mini_pole_with_exec(g_w, w, params, Exec::serial())
+}
+
+/// Like [`mini_pole`], running independent first-stage per-component (and
+/// `N0::Auto` dual-`lfactor`) ESPRIT decompositions and multi-channel contour
+/// integrals on the caller-supplied [`Exec`].
+///
+/// Each task runs the same sequential operations under the calling thread's
+/// FPU state, so results are bitwise identical across [`Exec::serial`],
+/// 1-thread `Exec`, and multi-thread `Exec`.
+///
+/// # Errors
+/// The errors of [`mini_pole`].
+pub fn mini_pole_with_exec(
+    g_w: &TypedTensor<C64>,
+    w: &[f64],
+    params: &MiniPoleParams,
+    exec: Exec<'_>,
+) -> Result<MiniPoleResult> {
+    mini_pole_with_exec_inner(g_w, w, params, exec, &|| {})
+}
+
+pub(crate) fn mini_pole_with_exec_inner(
+    g_w: &TypedTensor<C64>,
+    w: &[f64],
+    params: &MiniPoleParams,
+    mut exec: Exec<'_>,
+    on_task: &(impl Fn() + Sync),
 ) -> Result<MiniPoleResult> {
     let shape = g_w.shape().to_vec();
     let nw = w.len();
@@ -176,30 +261,41 @@ pub fn mini_pole(
         .plane
         .unwrap_or(if params.symmetry { Plane::W } else { Plane::Z });
 
-    // First ESPRIT on each component.
-    let first = |lfactor: f64| -> Result<Vec<Esprit>> {
-        (0..d)
-            .map(|c| {
-                Esprit::new(
-                    &g[nw * c..nw * (c + 1)],
-                    nw,
-                    1,
-                    &EspritParams {
-                        x_min: w[0],
-                        x_max: w[nw - 1],
-                        err: Some(params.err),
-                        err_type: params.err_type,
-                        lfactor,
-                        ..EspritParams::default()
-                    },
-                )
-            })
-            .collect()
+    // First ESPRIT on each component (and for `N0::Auto`, both `lfactor = 0.4`
+    // and `lfactor = 0.5`, which are independent).
+    let is_auto = matches!(params.n0, N0::Auto { .. });
+    let n_first_tasks = if is_auto { 2 * d } else { d };
+    let first_work = first_esprits_work(nw, d, is_auto);
+    let first_results: Vec<Result<Esprit>> =
+        parallel::map_on_pool(exec.reborrow(), n_first_tasks, first_work, |idx, _| {
+            on_task();
+            let (c, lfactor) = if idx < d { (idx, 0.4) } else { (idx - d, 0.5) };
+            let mut task_engine = CpuEngine::serial();
+            Esprit::new_with_engine(
+                &g[nw * c..nw * (c + 1)],
+                nw,
+                1,
+                &EspritParams {
+                    x_min: w[0],
+                    x_max: w[nw - 1],
+                    err: Some(params.err),
+                    err_type: params.err_type,
+                    lfactor,
+                    ..EspritParams::default()
+                },
+                &mut task_engine,
+            )
+        });
+    let mut first_all = first_results.into_iter().collect::<Result<Vec<_>>>()?;
+    let p_o2 = if is_auto {
+        Some(first_all.split_off(d))
+    } else {
+        None
     };
-    let p_o = first(0.4)?;
+    let p_o = first_all;
     let (n0, err_max) = match params.n0 {
         N0::Auto { shift } => {
-            let p_o2 = first(0.5)?;
+            let p_o2 = p_o2.expect("p_o2 computed for N0::Auto");
             let w_cont = linspace(w[0], w[nw - 1], 10 * nw - 9);
             let err_max = p_o
                 .iter()
@@ -247,6 +343,7 @@ pub fn mini_pole(
         });
     }
     let head = |c: usize, x: f64| p_o[c].get_value_indiv(x, 0);
+    let avg_m = p_o.iter().map(|p| p.m).sum::<usize>() / d.max(1);
     let cutoff = err_max;
     let qerr = 0.01 * cutoff;
 
@@ -259,19 +356,27 @@ pub fn mini_pole(
             dw_h: 0.5 * (w[nw - 1] - w[n0]),
         };
         let (w_m, dw_h) = (generic.w_m, generic.dw_h);
-        let (h, nk) = moments(params.k_max, d, cutoff, |k, c| {
-            let f = |x: f64| head(c, w_m + dw_h * x.sin());
-            let v = oscillatory(&f, -0.5 * PI, 0.5 * PI, (k + 1) as f64, k & 1 == 0, qerr);
-            if k & 1 == 0 {
-                v * C64::new(0.0, 1.0 / PI)
-            } else {
-                v / PI
-            }
-        });
+        let (h, nk) = moments_with_exec(
+            params.k_max,
+            d,
+            cutoff,
+            exec.reborrow(),
+            |k| moment_row_work(d, k, PI, avg_m, 1),
+            |k, c| {
+                on_task();
+                let f = |x: f64| head(c, w_m + dw_h * x.sin());
+                let v = oscillatory(&f, -0.5 * PI, 0.5 * PI, (k + 1) as f64, k & 1 == 0, qerr);
+                if k & 1 == 0 {
+                    v * C64::new(0.0, 1.0 / PI)
+                } else {
+                    v / PI
+                }
+            },
+        );
         (&generic, h, nk)
     } else {
         // Complex poles for the data in [iω_max, i∞).
-        let sub = mini_pole(
+        let sub = mini_pole_with_exec_inner(
             g_w,
             w,
             &MiniPoleParams {
@@ -281,6 +386,8 @@ pub fn mini_pole(
                 include_n0: false,
                 ..params.clone()
             },
+            exec.reborrow(),
+            on_task,
         )?;
         constant = sub.constant.clone();
         let sub_loc = sub.pole_location.clone();
@@ -317,33 +424,58 @@ pub fn mini_pole(
         let sym_hk = |c: usize, k: usize| -> C64 {
             sym(&|x| head(c, x), k, ha, hb) + sym(&|x| tail(c, x), k, ta, tb)
         };
+        let m_gapless = avg_m.saturating_add(r_sub);
         let (h, nk) = if params.g_symmetric {
-            moments(params.k_max, d, cutoff, |k, c| sym_hk(c, k))
+            moments_with_exec(
+                params.k_max,
+                d,
+                cutoff,
+                exec.reborrow(),
+                |k| moment_row_work(d, k, 0.5 * PI, m_gapless, 2),
+                |k, c| {
+                    on_task();
+                    sym_hk(c, k)
+                },
+            )
         } else {
+            let pairs: Vec<(usize, usize)> = (0..n_orb)
+                .flat_map(|i| (i..n_orb).map(move |j| (i, j)))
+                .collect();
             moments_rows(params.k_max, d, cutoff, |k| {
                 let mut row = vec![C64::new(0.0, 0.0); d];
-                for i in 0..n_orb {
-                    for j in i..n_orb {
-                        // Channel of G_ij in the column-major layout.
-                        let c1 = i + n_orb * j;
-                        let c2 = j + n_orb * i;
-                        if i == j {
-                            row[c1] = sym_hk(c1, k);
+                let eval_pair = |pair_idx: usize| {
+                    on_task();
+                    let (i, j) = pairs[pair_idx];
+                    let c1 = i + n_orb * j;
+                    let c2 = j + n_orb * i;
+                    if i == j {
+                        let v = sym_hk(c1, k);
+                        (c1, v, c2, v)
+                    } else {
+                        let h1 = raw_int(&|x| head(c1, x), k, ha, hb)
+                            + raw_int(&|x| tail(c1, x), k, ta, tb);
+                        let h2 = raw_int(&|x| head(c2, x), k, ha, hb)
+                            + raw_int(&|x| tail(c2, x), k, ta, tb);
+                        let (v1, v2) = if k & 1 == 0 {
+                            let f = C64::new(0.0, 1.0 / PI);
+                            (f * (h1 - h2.conj()), f * (h2 - h1.conj()))
                         } else {
-                            let h1 = raw_int(&|x| head(c1, x), k, ha, hb)
-                                + raw_int(&|x| tail(c1, x), k, ta, tb);
-                            let h2 = raw_int(&|x| head(c2, x), k, ha, hb)
-                                + raw_int(&|x| tail(c2, x), k, ta, tb);
-                            if k & 1 == 0 {
-                                let f = C64::new(0.0, 1.0 / PI);
-                                row[c1] = f * (h1 - h2.conj());
-                                row[c2] = f * (h2 - h1.conj());
-                            } else {
-                                row[c1] = (h1 + h2.conj()) / PI;
-                                row[c2] = (h2 + h1.conj()) / PI;
-                            }
-                        }
+                            ((h1 + h2.conj()) / PI, (h2 + h1.conj()) / PI)
+                        };
+                        (c1, v1, c2, v2)
                     }
+                };
+                let pair_vals: Vec<_> = if pairs.len() <= 1 {
+                    (0..pairs.len()).map(eval_pair).collect()
+                } else {
+                    let row_work = moment_row_work(pairs.len(), k, 0.5 * PI, m_gapless, 4);
+                    parallel::map_on_pool(exec.reborrow(), pairs.len(), row_work, |pair_idx, _| {
+                        eval_pair(pair_idx)
+                    })
+                };
+                for (c1, v1, c2, v2) in pair_vals {
+                    row[c1] = v1;
+                    row[c2] = v2;
                 }
                 row
             })
@@ -351,8 +483,10 @@ pub fn mini_pole(
         (&gapless, h, nk)
     };
 
-    // find_poles: second ESPRIT on the contour integrals.
-    let esprit = Esprit::new(
+    // find_poles: second ESPRIT on the contour integrals (reusing one serial
+    // CpuEngine across the second ESPRIT and any Plane::Z least-squares fit).
+    let mut engine = CpuEngine::serial();
+    let esprit = Esprit::new_with_engine(
         &h,
         nk,
         d,
@@ -366,6 +500,7 @@ pub fn mini_pole(
             lfactor: 0.5,
             ..EspritParams::default()
         },
+        &mut engine,
     )?;
     let keep: Vec<usize> = (0..esprit.gamma.len())
         .filter(|&j| esprit.gamma[j].norm() < 1.0)
@@ -427,7 +562,7 @@ pub fn mini_pole(
                 b[i + nr * c] = v - constant[c];
             }
         }
-        weight = lstsq(&a, nr, r, &b, d)?;
+        weight = lstsq(&a, nr, r, &b, d, &mut engine)?;
     }
     // Discard poles with negligible weights.
     let keep: Vec<usize> = (0..r)
@@ -456,20 +591,28 @@ pub fn mini_pole(
 
 /// Rows `h_k` for `k = 0, 1, …` until two successive rows are below
 /// `cutoff` in every component, at most `k_max` rows; column-major `K x d`.
-fn moments(
+fn moments_with_exec(
     k_max: usize,
     d: usize,
     cutoff: f64,
-    f: impl Fn(usize, usize) -> C64,
+    mut exec: Exec<'_>,
+    row_work: impl Fn(usize) -> usize,
+    f: impl Fn(usize, usize) -> C64 + Sync,
 ) -> (Vec<C64>, usize) {
-    moments_rows(k_max, d, cutoff, |k| (0..d).map(|c| f(k, c)).collect())
+    moments_rows(k_max, d, cutoff, |k| {
+        if d <= 1 {
+            (0..d).map(|c| f(k, c)).collect()
+        } else {
+            parallel::map_on_pool(exec.reborrow(), d, row_work(k), |c, _| f(k, c))
+        }
+    })
 }
 
 fn moments_rows(
     k_max: usize,
     d: usize,
     cutoff: f64,
-    f: impl Fn(usize) -> Vec<C64>,
+    mut f: impl FnMut(usize) -> Vec<C64>,
 ) -> (Vec<C64>, usize) {
     let mut rows: Vec<Vec<C64>> = Vec::new();
     for k in 0..k_max {

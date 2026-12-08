@@ -15,6 +15,8 @@ use sparse_ir_core::{basis_trait, error, fitters, traits};
 #[allow(unused_imports)]
 use sparse_ir_dlr::dlr;
 
+pub use sparse_ir_core::{Engine, threadteam};
+
 pub mod esprit; // Matrix ESPRIT (port of esprit.py)
 mod linalg; // Dense linear algebra in NumPy conventions
 pub mod minipole; // Minimal pole method (port of mini_pole*.py)

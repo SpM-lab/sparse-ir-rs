@@ -12,7 +12,9 @@ mod complex;
 mod complex_to_real;
 mod real;
 
-pub use common::{FitScalar, InplaceFitter, SvdScalar, singular_values};
+pub use common::{
+    FitScalar, InplaceFitter, SvdScalar, singular_values, singular_values_with_engine,
+};
 pub(crate) use complex::ComplexMatrixFitter;
 pub(crate) use complex_to_real::ComplexToRealFitter;
 #[doc(hidden)]

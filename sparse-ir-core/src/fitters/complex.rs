@@ -8,7 +8,8 @@
 
 use super::common::{
     AxisSplit, InplaceFitter, PinvFactors, complex_to_stacked, compute_pinv, compute_pinv_of,
-    condition_number_from_singular_values, run_alloc, run_to, stacked_to_complex,
+    compute_pinv_of_with_engine, compute_pinv_with_engine, condition_number_from_singular_values,
+    run_alloc, run_to, stacked_to_complex,
 };
 use super::real::check_vec_len;
 use crate::Matrix;
@@ -67,6 +68,33 @@ impl StackedMatrix {
                         cols = self.m,
                     )
                 })
+            })
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    /// Like [`Self::pinv`], running the lazy SVD on `engine` if not yet cached.
+    pub fn pinv_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<&PinvFactors<f64>> {
+        self.pinv
+            .get_or_init(|| {
+                compute_pinv_of_with_engine(
+                    &self.a,
+                    2 * self.n,
+                    self.m,
+                    || {
+                        format!(
+                            "{} x {cols} real matrix stacked from the {} x {cols} \
+                             complex sampling matrix",
+                            2 * self.n,
+                            self.n,
+                            cols = self.m,
+                        )
+                    },
+                    engine,
+                )
             })
             .as_ref()
             .map_err(Clone::clone)
@@ -233,9 +261,32 @@ impl ComplexMatrixFitter {
         Ok(condition_number_from_singular_values(&self.pinv()?.s))
     }
 
+    /// Like [`Self::condition_number`], running the lazy SVD on `engine` if not
+    /// yet cached.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64> {
+        Ok(condition_number_from_singular_values(
+            &self.pinv_with_engine(engine)?.s,
+        ))
+    }
+
     fn pinv(&self) -> Result<&PinvFactors<C64>> {
         self.pinv
             .get_or_init(|| compute_pinv(&self.a, self.n_points, self.basis_size))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn pinv_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<&PinvFactors<C64>> {
+        self.pinv
+            .get_or_init(|| {
+                compute_pinv_with_engine(&self.a, self.n_points, self.basis_size, engine)
+            })
             .as_ref()
             .map_err(Clone::clone)
     }

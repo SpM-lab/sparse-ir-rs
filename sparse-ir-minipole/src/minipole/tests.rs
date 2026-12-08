@@ -317,3 +317,348 @@ fn invalid_parameters_are_rejected() {
     };
     assert!(mini_pole(&g, &w, &sym).is_err());
 }
+
+fn assert_c64_bits_eq(lhs: &[C64], rhs: &[C64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs).enumerate() {
+        assert_eq!(
+            (a.re.to_bits(), a.im.to_bits()),
+            (b.re.to_bits(), b.im.to_bits()),
+            "{ctx}[{i}]: {a:?} != {b:?}"
+        );
+    }
+}
+
+fn assert_minipole_bits_eq(lhs: &MiniPoleResult, rhs: &MiniPoleResult, ctx: &str) {
+    assert_c64_bits_eq(
+        &lhs.pole_location,
+        &rhs.pole_location,
+        &format!("{ctx}: pole_location"),
+    );
+    assert_eq!(
+        lhs.pole_weight.shape(),
+        rhs.pole_weight.shape(),
+        "{ctx}: pole_weight shape"
+    );
+    assert_c64_bits_eq(
+        lhs.pole_weight.host_data().unwrap(),
+        rhs.pole_weight.host_data().unwrap(),
+        &format!("{ctx}: pole_weight"),
+    );
+    assert_c64_bits_eq(&lhs.constant, &rhs.constant, &format!("{ctx}: constant"));
+    assert_eq!(lhs.h_k.shape(), rhs.h_k.shape(), "{ctx}: h_k shape");
+    assert_c64_bits_eq(
+        lhs.h_k.host_data().unwrap(),
+        rhs.h_k.host_data().unwrap(),
+        &format!("{ctx}: h_k"),
+    );
+    assert_eq!(lhs.n0, rhs.n0, "{ctx}: n0");
+    assert_eq!(
+        lhs.err_max.map(f64::to_bits),
+        rhs.err_max.map(f64::to_bits),
+        "{ctx}: err_max"
+    );
+    assert_eq!(lhs.esprit.m, rhs.esprit.m, "{ctx}: esprit.m");
+    assert_eq!(
+        lhs.esprit.s.len(),
+        rhs.esprit.s.len(),
+        "{ctx}: esprit.s len"
+    );
+    for (i, (&a, &b)) in lhs.esprit.s.iter().zip(&rhs.esprit.s).enumerate() {
+        assert_eq!(a.to_bits(), b.to_bits(), "{ctx}: esprit.s[{i}]");
+    }
+    assert_c64_bits_eq(
+        &lhs.esprit.gamma,
+        &rhs.esprit.gamma,
+        &format!("{ctx}: esprit.gamma"),
+    );
+    assert_c64_bits_eq(
+        &lhs.esprit.omega,
+        &rhs.esprit.omega,
+        &format!("{ctx}: esprit.omega"),
+    );
+    assert_eq!(
+        lhs.esprit.sigma.to_bits(),
+        rhs.esprit.sigma.to_bits(),
+        "{ctx}: esprit.sigma"
+    );
+    assert_eq!(
+        lhs.esprit.err_max.to_bits(),
+        rhs.esprit.err_max.to_bits(),
+        "{ctx}: esprit.err_max"
+    );
+    assert_eq!(
+        lhs.esprit.err_ave.to_bits(),
+        rhs.esprit.err_ave.to_bits(),
+        "{ctx}: esprit.err_ave"
+    );
+}
+
+/// 2x2 matrix-valued fermionic Matsubara data on `nw` uniform frequencies.
+fn matsubara_matrix_data(beta: f64, nw: usize) -> (Vec<f64>, TypedTensor<C64>) {
+    let xs = [-0.6, 0.2, 0.75];
+    let res: [[C64; 4]; 3] = [
+        [c(0.5, 0.0), c(0.1, -0.2), c(0.1, 0.2), c(0.2, 0.0)],
+        [c(0.3, 0.0), c(0.0, 0.0), c(0.0, 0.0), c(0.6, 0.0)],
+        [c(0.2, 0.0), c(-0.1, 0.1), c(-0.1, -0.1), c(0.2, 0.0)],
+    ];
+    let w: Vec<f64> = (0..nw)
+        .map(|n| (2.0 * n as f64 + 1.0) * PI / beta)
+        .collect();
+    let mut g = vec![c(0.0, 0.0); nw * 4];
+    for (i, &wi) in w.iter().enumerate() {
+        let z = c(0.0, wi);
+        for ch in 0..4 {
+            g[i + nw * ch] = (0..3).map(|j| res[j][ch] / (z - xs[j])).sum();
+        }
+    }
+    (
+        w,
+        TypedTensor::from_vec_col_major(vec![nw, 2, 2], g).unwrap(),
+    )
+}
+
+/// `mini_pole_with_exec` gives bitwise-identical results under `Exec::serial()`,
+/// a 1-thread `Exec`, and a 4-thread `Exec` across both non-symmetric and
+/// symmetric (both `g_symmetric = false` and `g_symmetric = true`) paths, with
+/// work above `PARALLEL_MIN_WORK`.
+#[test]
+fn test_mini_pole_with_exec_matches_serial_bitwise() {
+    use crate::minipole::mini_pole::first_esprits_work;
+    use crate::threadteam::{Exec, Pool};
+    use sparse_ir_core::parallel::PARALLEL_MIN_WORK;
+
+    let nw = 80;
+    let d = 4;
+    assert!(
+        first_esprits_work(nw, d, true) >= PARALLEL_MIN_WORK,
+        "first_esprits_work({nw}, {d}, true) = {} must reach PARALLEL_MIN_WORK ({PARALLEL_MIN_WORK})",
+        first_esprits_work(nw, d, true)
+    );
+
+    let (w, g) = matsubara_matrix_data(40.0, nw);
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("mp-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("mp-t4-{i}"))
+        .build()
+        .unwrap();
+
+    let cases = [
+        ("generic", MiniPoleParams::new(1e-7)),
+        (
+            "symmetry-nonsym-g",
+            MiniPoleParams {
+                symmetry: true,
+                g_symmetric: false,
+                ..MiniPoleParams::new(1e-7)
+            },
+        ),
+        (
+            "symmetry-sym-g",
+            MiniPoleParams {
+                symmetry: true,
+                g_symmetric: true,
+                ..MiniPoleParams::new(1e-7)
+            },
+        ),
+    ];
+
+    for (label, params) in cases {
+        let serial = mini_pole(&g, &w, &params).unwrap();
+        let one = mini_pole_with_exec(&g, &w, &params, Exec::new(&pool1, 1).unwrap()).unwrap();
+        let four = mini_pole_with_exec(&g, &w, &params, Exec::new(&pool4, 4).unwrap()).unwrap();
+        assert_minipole_bits_eq(&serial, &one, &format!("{label} 1-thread"));
+        assert_minipole_bits_eq(&serial, &four, &format!("{label} 4-thread"));
+    }
+}
+
+/// Default `mini_pole` and 1-thread `Exec` run strictly on the calling thread,
+/// while 4-thread `mini_pole_with_exec` actually dispatches tasks onto worker
+/// threads of the supplied pool (and never touches any foreign thread).
+#[test]
+fn test_mini_pole_with_exec_uses_supplied_pool() {
+    use crate::minipole::mini_pole::{first_esprits_work, mini_pole_with_exec_inner};
+    use crate::threadteam::{Exec, Pool};
+    use sparse_ir_core::parallel::PARALLEL_MIN_WORK;
+    use std::sync::{Arc, Mutex};
+
+    let nw = 80;
+    let d = 4;
+    assert!(
+        first_esprits_work(nw, d, true) >= PARALLEL_MIN_WORK,
+        "first_esprits_work({nw}, {d}, true) = {} must reach PARALLEL_MIN_WORK ({PARALLEL_MIN_WORK})",
+        first_esprits_work(nw, d, true)
+    );
+
+    let (w, g) = matsubara_matrix_data(40.0, nw);
+    let params = MiniPoleParams::new(1e-7);
+    let caller = std::thread::current().id();
+
+    let record = |seen: &Arc<Mutex<Vec<(std::thread::ThreadId, Option<String>)>>>| {
+        let cur = std::thread::current();
+        seen.lock()
+            .unwrap()
+            .push((cur.id(), cur.name().map(str::to_owned)));
+    };
+
+    // Serial token runs strictly on the calling thread.
+    let seen_serial = Arc::new(Mutex::new(Vec::new()));
+    let serial =
+        mini_pole_with_exec_inner(&g, &w, &params, Exec::serial(), &|| record(&seen_serial))
+            .unwrap();
+    let serial_records = seen_serial.lock().unwrap();
+    assert!(!serial_records.is_empty());
+    assert!(
+        serial_records.iter().all(|(id, _)| *id == caller),
+        "Exec::serial ran outside calling thread"
+    );
+
+    // Budget-1 token also runs strictly on the calling thread.
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("mp-iso-b1-{i}"))
+        .build()
+        .unwrap();
+    let seen_b1 = Arc::new(Mutex::new(Vec::new()));
+    let one = mini_pole_with_exec_inner(&g, &w, &params, Exec::new(&pool1, 1).unwrap(), &|| {
+        record(&seen_b1)
+    })
+    .unwrap();
+    assert_minipole_bits_eq(&serial, &one, "pool isolation 1-thread");
+    let b1_records = seen_b1.lock().unwrap();
+    assert!(!b1_records.is_empty());
+    assert!(
+        b1_records.iter().all(|(id, _)| *id == caller),
+        "1-thread Exec ran outside calling thread"
+    );
+
+    // 4-thread token must actually dispatch tasks onto `mp-iso-*` workers and
+    // never onto any foreign pool thread.
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("mp-iso-{i}"))
+        .build()
+        .unwrap();
+    let seen_pool = Arc::new(Mutex::new(Vec::new()));
+    let four = mini_pole_with_exec_inner(&g, &w, &params, Exec::new(&pool4, 4).unwrap(), &|| {
+        record(&seen_pool)
+    })
+    .unwrap();
+    assert_minipole_bits_eq(&serial, &four, "pool isolation 4-thread");
+    let pool_records = seen_pool.lock().unwrap();
+    assert!(!pool_records.is_empty());
+    assert!(
+        pool_records
+            .iter()
+            .any(|(_, name)| name.as_deref().is_some_and(|n| n.starts_with("mp-iso-"))),
+        "mini_pole_with_exec never dispatched work to a mp-iso-* worker"
+    );
+    assert!(
+        pool_records
+            .iter()
+            .all(|(id, name)| *id == caller
+                || name.as_deref().is_some_and(|n| n.starts_with("mp-iso-"))),
+        "mini_pole_with_exec ran on an unexpected thread"
+    );
+}
+
+/// `mini_pole_dlr_with_engine` and `mini_pole_dlr_from_with_engine` match the
+/// default serial entry points bitwise across reused serial, 1-thread,
+/// 4-thread, and `CpuEngine::with_lanes` engines (verifying lane dispatch onto
+/// the supplied pool's worker threads).
+#[test]
+fn test_mini_pole_dlr_with_engine_matches_serial_bitwise() {
+    use tenferro_cpu::{BufferPool, CpuEngine, Pool};
+
+    let (beta, wmax) = (50.0, 2.0);
+    let dlr = DiscreteLehmannRepresentation::<Fermionic>::new(beta, wmax, 1e-12).unwrap();
+    let spec = spectrum(wmax);
+    let g = dlr_coeffs(&dlr, &spec);
+    let params = MiniPoleDlrParams::new(5, 1e-8);
+
+    let ref_from = mini_pole_dlr_from(&dlr, &g, &params).unwrap();
+
+    // Build explicit residue tensor `al` for `mini_pole_dlr` as well.
+    let r = dlr.poles().len();
+    let weights = dlr.pole_weights();
+    let al_data: Vec<C64> = g
+        .host_data()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| v * weights[i % r])
+        .collect();
+    let al = TypedTensor::from_vec_col_major(vec![r], al_data).unwrap();
+    let ref_direct = mini_pole_dlr(&al, dlr.poles(), beta, &params).unwrap();
+    assert_minipole_bits_eq(&ref_from, &ref_direct, "from vs direct serial");
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("mpdlr-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("mpdlr-t4-{i}"))
+        .build()
+        .unwrap();
+
+    for (label, mut engine) in [
+        ("reused-serial", CpuEngine::serial()),
+        ("1-thread", CpuEngine::new(pool1)),
+        ("4-thread", CpuEngine::new(pool4)),
+    ] {
+        let got_from = mini_pole_dlr_from_with_engine(&dlr, &g, &params, &mut engine).unwrap();
+        let got_direct =
+            mini_pole_dlr_with_engine(&al, dlr.poles(), beta, &params, &mut engine).unwrap();
+        assert_minipole_bits_eq(&ref_from, &got_from, &format!("from {label}"));
+        assert_minipole_bits_eq(&ref_direct, &got_direct, &format!("direct {label}"));
+    }
+
+    let caller = std::thread::current().id();
+    let lane_pool = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("mpdlr-lane-{i}"))
+        .build()
+        .unwrap();
+    let mut lane_engine = CpuEngine::new(lane_pool);
+    let mut pools = [
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+        BufferPool::new(),
+    ];
+    let out = lane_engine
+        .with_lanes(&[1, 1, 1, 1], &mut pools, |idx, lane| {
+            let cur = std::thread::current();
+            let info = (cur.id(), cur.name().map(str::to_owned));
+            let res = if idx % 2 == 0 {
+                mini_pole_dlr_from_with_engine(&dlr, &g, &params, lane).unwrap()
+            } else {
+                mini_pole_dlr_with_engine(&al, dlr.poles(), beta, &params, lane).unwrap()
+            };
+            (info, res)
+        })
+        .unwrap();
+    assert!(
+        out.iter().any(|((_, name), _)| name
+            .as_deref()
+            .is_some_and(|n| n.starts_with("mpdlr-lane-"))),
+        "CpuEngine::with_lanes never ran mini_pole_dlr on a mpdlr-lane-* worker"
+    );
+    assert!(
+        out.iter().all(|((id, name), _)| *id == caller
+            || name
+                .as_deref()
+                .is_some_and(|n| n.starts_with("mpdlr-lane-"))),
+        "CpuEngine::with_lanes ran on an unexpected thread"
+    );
+    for (idx, (_, got)) in out.iter().enumerate() {
+        assert_minipole_bits_eq(&ref_from, got, &format!("lane[{idx}]"));
+    }
+}
