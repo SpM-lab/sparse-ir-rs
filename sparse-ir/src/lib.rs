@@ -12,10 +12,10 @@
 
 pub use sparse_ir_core::debug_warn;
 pub use sparse_ir_core::{
-    ArrayRole, Basis, Bosonic, BosonicFreq, DynRank, Error, ErrorKind, Fermionic, FermionicFreq,
-    InplaceFitter, Matrix, MatsubaraFreq, MatsubaraSampling, MatsubaraSamplingPositiveOnly, Rank,
-    Result, Statistics, StatisticsMarker, StatisticsType, TauSampling, TensorScalar, TypedTensor,
-    TypedTensorView, TypedTensorViewMut, is_debug_enabled,
+    ArrayRole, Basis, Bosonic, BosonicFreq, DynRank, Engine, Error, ErrorKind, Fermionic,
+    FermionicFreq, InplaceFitter, Matrix, MatsubaraFreq, MatsubaraSampling,
+    MatsubaraSamplingPositiveOnly, Rank, Result, Statistics, StatisticsMarker, StatisticsType,
+    TauSampling, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut, is_debug_enabled,
 };
 pub use sparse_ir_core::{
     basis_trait, error, fitters, fpu_check, freq, gemm, matrix, matsubara_sampling, sampling,

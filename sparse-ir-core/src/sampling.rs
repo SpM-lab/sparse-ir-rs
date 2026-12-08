@@ -353,6 +353,23 @@ where
         self.fitter.condition_number()
     }
 
+    /// Like [`Self::condition_number`], computing the lazy SVD on a
+    /// caller-supplied tenferro [`Engine`](tenferro_tensor::Engine) (such as a
+    /// reused `CpuEngine` or a lane from `CpuEngine::with_lanes`) if it has not
+    /// yet been cached.
+    ///
+    /// Subsequent [`Self::fit`] calls reuse the cached pseudo-inverse factors.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the singular value decomposition fails.
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64, Error> {
+        self.fitter.condition_number_with_engine(engine)
+    }
+
     // ========================================================================
     // 1D functions (real and complex)
     // ========================================================================

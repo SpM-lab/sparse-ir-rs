@@ -24,3 +24,4 @@ num-traits.workspace = true
 [dev-dependencies]
 # The doc examples use the whole library
 sparse-ir = { path = "../sparse-ir" }
+tenferro-cpu.workspace = true

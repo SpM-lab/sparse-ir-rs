@@ -7,8 +7,8 @@
 //! a real `[2 pre, n, post]` tensor).
 
 use super::common::{
-    FitScalar, InplaceFitter, PinvFactors, compute_pinv, condition_number_from_singular_values,
-    run_alloc, run_to,
+    FitScalar, InplaceFitter, PinvFactors, compute_pinv, compute_pinv_with_engine,
+    condition_number_from_singular_values, run_alloc, run_to,
 };
 use crate::Matrix;
 use crate::error::Result;
@@ -104,9 +104,37 @@ impl RealMatrixFitter {
         Ok(condition_number_from_singular_values(&self.pinv()?.s))
     }
 
+    /// Like [`Self::condition_number`], computing the lazy SVD on a
+    /// caller-supplied tenferro [`tenferro_tensor::Engine`] if it has not yet
+    /// been cached.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::DecompositionFailed`] if the SVD fails
+    pub fn condition_number_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<f64> {
+        Ok(condition_number_from_singular_values(
+            &self.pinv_with_engine(engine)?.s,
+        ))
+    }
+
     fn pinv(&self) -> Result<&PinvFactors<f64>> {
         self.pinv
             .get_or_init(|| compute_pinv(&self.a, self.n_points, self.basis_size))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
+
+    fn pinv_with_engine(
+        &self,
+        engine: &mut dyn tenferro_tensor::Engine,
+    ) -> Result<&PinvFactors<f64>> {
+        self.pinv
+            .get_or_init(|| {
+                compute_pinv_with_engine(&self.a, self.n_points, self.basis_size, engine)
+            })
             .as_ref()
             .map_err(Clone::clone)
     }

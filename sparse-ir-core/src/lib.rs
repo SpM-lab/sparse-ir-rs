@@ -52,7 +52,7 @@ pub use traits::{Bosonic, Fermionic, Statistics, StatisticsMarker, StatisticsTyp
 // Re-export external dependencies for convenience
 pub use sparse_ir_sve::threadteam;
 pub use tenferro_tensor::{
-    DynRank, Rank, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut,
+    DynRank, Engine, Rank, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut,
 };
 
 /// Dense column-major host matrix used by the public API.
