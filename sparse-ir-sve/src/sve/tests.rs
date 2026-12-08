@@ -2,7 +2,10 @@
 
 use super::types::safe_epsilon;
 use super::utils::{extend_to_full_domain, merge_results};
-use super::{SVEOptions, SVEResult, TworkType, compute_sve, compute_sve_with, sve_residual};
+use super::{
+    SVEOptions, SVEResult, TworkType, compute_sve, compute_sve_with, compute_sve_with_exec,
+    sve_residual,
+};
 
 /// [`compute_sve_with`] over the full domain, with the arguments of
 /// [`compute_sve`]
@@ -1163,46 +1166,214 @@ fn test_cutoff_from_epsilon_keeps_what_an_expansion_uses() {
     }
 }
 
-/// The SVE runs on the current rayon pool (its blocks, the ACA steps and the
-/// double-double products), but each value is computed by the same
-/// operations whatever the threading: the result on four threads is bitwise
-/// that on one, in f64 and Df64, with and without centrosymmetry.
-#[cfg(feature = "parallel")]
+fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+            a.to_bits(),
+            b.to_bits()
+        );
+    }
+}
+
+fn assert_sve_bits_eq(lhs: &SVEResult, rhs: &SVEResult, ctx: &str) {
+    assert_f64_bits_eq(&lhs.s, &rhs.s, &format!("{ctx}: s"));
+    assert_eq!(
+        lhs.u.polys().len(),
+        rhs.u.polys().len(),
+        "{ctx}: u poly count mismatch"
+    );
+    for (idx, (p, q)) in lhs.u.polys().iter().zip(rhs.u.polys()).enumerate() {
+        assert_f64_bits_eq(
+            p.data.as_slice(),
+            q.data.as_slice(),
+            &format!("{ctx}: u[{idx}]"),
+        );
+    }
+    assert_eq!(
+        lhs.v.polys().len(),
+        rhs.v.polys().len(),
+        "{ctx}: v poly count mismatch"
+    );
+    for (idx, (p, q)) in lhs.v.polys().iter().zip(rhs.v.polys()).enumerate() {
+        assert_f64_bits_eq(
+            p.data.as_slice(),
+            q.data.as_slice(),
+            &format!("{ctx}: v[{idx}]"),
+        );
+    }
+}
+
+/// The SVE runs on the caller-supplied `threadteam::Exec` (its blocks, the ACA
+/// steps and the double-double products), and each value is computed by the
+/// same operations whatever the threading: the result on a 4-thread `Exec` is
+/// bitwise identical to a 1-thread `Exec` and to `Exec::serial()`, in f64 and
+/// Df64, with and without centrosymmetry.
 #[test]
 fn test_sve_does_not_depend_on_the_number_of_threads() {
-    let pool = |n| {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(n)
-            .build()
-            .unwrap()
-    };
-    let (one, four) = (pool(1), pool(4));
-    let run = |eps: f64, twork: TworkType, general: bool| {
-        let kernel = ExpKernel { a: 30.0, nseg: 8 };
-        let sve = || {
-            if general {
-                compute_sve_full_domain(kernel, Some(eps), None, None, twork).unwrap()
-            } else {
-                compute_sve(kernel, Some(eps), None, None, twork).unwrap()
-            }
-        };
-        (one.install(sve), four.install(sve))
-    };
-    for (eps, twork, general) in [
+    use threadteam::{Exec, Pool};
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("sve-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("sve-t4-{i}"))
+        .build()
+        .unwrap();
+    for (eps, twork, full_domain) in [
         (1e-6, TworkType::Float64, false),
         (1e-10, TworkType::Float64X2, false),
         (1e-6, TworkType::Float64, true),
+        (1e-10, TworkType::Float64X2, true),
     ] {
-        let (a, b) = run(eps, twork, general);
-        assert_eq!(a.s, b.s, "{twork:?}, general = {general}");
-        for (p, q) in a.u.polys().iter().zip(b.u.polys()) {
-            assert_eq!(
-                p.data.as_slice(),
-                q.data.as_slice(),
-                "{twork:?}, general = {general}"
+        let kernel = ExpKernel { a: 30.0, nseg: 8 };
+        let options = SVEOptions::new()
+            .epsilon(eps)
+            .twork(twork)
+            .full_domain(full_domain);
+        let serial = compute_sve_with(kernel, &options).unwrap();
+        let one = compute_sve_with_exec(kernel, &options, Exec::new(&pool1, 1).unwrap()).unwrap();
+        let four = compute_sve_with_exec(kernel, &options, Exec::new(&pool4, 4).unwrap()).unwrap();
+        for (label, other) in [("1-thread", &one), ("4-thread", &four)] {
+            assert_sve_bits_eq(
+                &serial,
+                other,
+                &format!("ExpKernel {label}, {twork:?}, full_domain = {full_domain}"),
             );
         }
     }
+
+    // Non-centrosymmetric kernel exercises the full-domain ACA path in Df64.
+    let tilted = TiltedExpKernel(ExpKernel { a: 30.0, nseg: 8 });
+    let options = SVEOptions::new().epsilon(1e-10).twork(TworkType::Float64X2);
+    let serial = compute_sve_with(tilted, &options).unwrap();
+    let one = compute_sve_with_exec(tilted, &options, Exec::new(&pool1, 1).unwrap()).unwrap();
+    let four = compute_sve_with_exec(tilted, &options, Exec::new(&pool4, 4).unwrap()).unwrap();
+    for (label, other) in [("1-thread", &one), ("4-thread", &four)] {
+        assert_sve_bits_eq(
+            &serial,
+            other,
+            &format!("TiltedExpKernel {label}, Float64X2"),
+        );
+    }
+}
+
+/// `compute_sve_with` (default) runs strictly on the calling thread, and
+/// `compute_sve_with_exec` evaluates the kernel on workers of the supplied
+/// `Pool` (and never on any external or global rayon pool).
+#[test]
+fn test_sve_respects_supplied_exec_pool() {
+    use crate::{ReducedKernel, SegmentHints};
+    use std::sync::{Arc, Mutex};
+    use threadteam::{Exec, Pool};
+
+    type ThreadRecords = Arc<Mutex<Vec<(std::thread::ThreadId, Option<String>)>>>;
+
+    #[derive(Clone)]
+    struct TrackingKernel {
+        inner: ExpKernel,
+        seen: ThreadRecords,
+    }
+
+    impl AbstractKernel for TrackingKernel {
+        fn compute<T: CustomNumeric + Copy + std::fmt::Debug>(&self, x: T, y: T) -> T {
+            let cur = std::thread::current();
+            self.seen
+                .lock()
+                .unwrap()
+                .push((cur.id(), cur.name().map(str::to_owned)));
+            self.inner.compute(x, y)
+        }
+    }
+
+    impl ReducedKernel for TrackingKernel {
+        fn compute_reduced<T: CustomNumeric + Copy + std::fmt::Debug>(
+            &self,
+            x: T,
+            y: T,
+            symmetry: SymmetryType,
+        ) -> T {
+            let cur = std::thread::current();
+            self.seen
+                .lock()
+                .unwrap()
+                .push((cur.id(), cur.name().map(str::to_owned)));
+            self.inner.compute_reduced(x, y, symmetry)
+        }
+    }
+
+    impl SVEKernel for TrackingKernel {
+        type SVEHintsType<T>
+            = SegmentHints
+        where
+            T: Copy + std::fmt::Debug + Send + Sync + CustomNumeric + 'static;
+
+        fn xmax(&self) -> f64 {
+            self.inner.xmax()
+        }
+
+        fn ymax(&self) -> f64 {
+            self.inner.ymax()
+        }
+
+        fn sve_hints<T>(&self, epsilon: f64) -> SegmentHints
+        where
+            T: Copy + std::fmt::Debug + Send + Sync + CustomNumeric + 'static,
+        {
+            self.inner.sve_hints::<T>(epsilon)
+        }
+    }
+
+    let caller = std::thread::current().id();
+    let options = SVEOptions::new().epsilon(1e-10).twork(TworkType::Float64X2);
+
+    // Default `compute_sve_with` runs strictly on the calling thread.
+    let seen_serial = Arc::new(Mutex::new(Vec::new()));
+    let k_serial = TrackingKernel {
+        inner: ExpKernel { a: 20.0, nseg: 8 },
+        seen: Arc::clone(&seen_serial),
+    };
+    let sve_serial = compute_sve_with(k_serial, &options).unwrap();
+    let serial_records = seen_serial.lock().unwrap();
+    assert!(!serial_records.is_empty());
+    assert!(
+        serial_records.iter().all(|(id, _)| *id == caller),
+        "default compute_sve_with ran outside calling thread"
+    );
+
+    // `compute_sve_with_exec` runs only on the caller or the supplied pool's
+    // workers, and must actually dispatch work onto a `sve-iso-*` worker.
+    let pool = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("sve-iso-{i}"))
+        .build()
+        .unwrap();
+    let seen_pool = Arc::new(Mutex::new(Vec::new()));
+    let k_pool = TrackingKernel {
+        inner: ExpKernel { a: 20.0, nseg: 8 },
+        seen: Arc::clone(&seen_pool),
+    };
+    let sve_pool = compute_sve_with_exec(k_pool, &options, Exec::new(&pool, 4).unwrap()).unwrap();
+    assert_sve_bits_eq(&sve_serial, &sve_pool, "pool isolation");
+    let pool_records = seen_pool.lock().unwrap();
+    assert!(!pool_records.is_empty());
+    assert!(
+        pool_records
+            .iter()
+            .any(|(_, name)| name.as_deref().is_some_and(|n| n.starts_with("sve-iso-"))),
+        "compute_sve_with_exec never dispatched work to a sve-iso-* worker"
+    );
+    assert!(
+        pool_records.iter().all(|(id, name)| *id == caller
+            || name.as_deref().is_some_and(|n| n.starts_with("sve-iso-"))),
+        "compute_sve_with_exec ran on an unexpected thread"
+    );
 }
 
 /// Deviations of an SVE from a reference: `(max relative error of s_l,

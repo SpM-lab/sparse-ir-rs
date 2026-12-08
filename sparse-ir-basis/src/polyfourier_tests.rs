@@ -1145,3 +1145,79 @@ const PINNED_BOSONIC: [&[i64]; 3] = [
     &[0, 2, 4, 6, 10],
     &[-12, -10, -6, -4, -2, 0, 2, 4, 6, 10, 12],
 ];
+
+fn assert_c64_bits_eq(lhs: &[Complex64], rhs: &[Complex64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            (a.re.to_bits(), a.im.to_bits()),
+            (b.re.to_bits(), b.im.to_bits()),
+            "{ctx}[{i}]: {a:?} != {b:?}"
+        );
+    }
+}
+
+/// `evaluate_at_many_with` and `evaluate_at_ns_with` produce bitwise-identical
+/// results under `Exec::serial()`, a 1-thread `Exec`, and a 4-thread `Exec`.
+#[test]
+fn test_polyfourier_exec_matches_serial() {
+    use crate::parallel::PARALLEL_MIN_WORK;
+    use crate::threadteam::{Exec, Pool};
+
+    let kernel = LogisticKernel::new(100.0).unwrap();
+    let basis = FiniteTempBasis::<_, Fermionic>::new(kernel, 10.0, Some(1e-10), None).unwrap();
+    let uhat = basis.uhat();
+
+    // 400 fermionic frequencies (large enough to exceed PARALLEL_MIN_WORK)
+    let ns: Vec<i64> = (-200..200).map(|k| 2 * k + 1).collect();
+    let freqs: Vec<FermionicFreq> = ns.iter().map(|&n| FermionicFreq::new(n).unwrap()).collect();
+
+    let nseg = uhat[0].get_poly().knots().len().saturating_sub(1).max(1);
+    let polyorder = uhat[0].get_poly().polyorder().max(1);
+    assert!(
+        ns.len() * nseg * polyorder * 68 >= PARALLEL_MIN_WORK,
+        "evaluate_at_ns_with work must cross PARALLEL_MIN_WORK"
+    );
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("ft-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("ft-t4-{i}"))
+        .build()
+        .unwrap();
+
+    let serial_many = uhat.evaluate_at_many(&freqs);
+    let one_many = uhat.evaluate_at_many_with(&freqs, Exec::new(&pool1, 1).unwrap());
+    let four_many = uhat.evaluate_at_many_with(&freqs, Exec::new(&pool4, 4).unwrap());
+    for (label, other_many) in [("1-thread", &one_many), ("4-thread", &four_many)] {
+        assert_eq!(
+            serial_many.len(),
+            other_many.len(),
+            "evaluate_at_many_with {label}: outer length mismatch"
+        );
+        for (i, (a, b)) in serial_many.iter().zip(other_many.iter()).enumerate() {
+            assert_c64_bits_eq(a, b, &format!("evaluate_at_many_with {label}[{i}]"));
+        }
+    }
+
+    let serial_ns = uhat[0].evaluate_at_ns(&ns).unwrap();
+    let one_ns = uhat[0]
+        .evaluate_at_ns_with(&ns, Exec::new(&pool1, 1).unwrap())
+        .unwrap();
+    let four_ns = uhat[0]
+        .evaluate_at_ns_with(&ns, Exec::new(&pool4, 4).unwrap())
+        .unwrap();
+    assert_c64_bits_eq(&serial_ns, &one_ns, "evaluate_at_ns_with 1-thread");
+    assert_c64_bits_eq(&serial_ns, &four_ns, "evaluate_at_ns_with 4-thread");
+
+    // Invalid parity still returns InvalidMatsubaraIndex
+    assert!(
+        uhat[0]
+            .evaluate_at_ns_with(&[1, 2, 3], Exec::new(&pool4, 4).unwrap())
+            .is_err()
+    );
+}

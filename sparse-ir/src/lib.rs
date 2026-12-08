@@ -43,11 +43,11 @@ pub use sparse_ir_basis::{
     PiecewiseLegendrePolyVector, PowerModel, ReducedKernel, RegularizedBoseKernel,
     RegularizedBoseSVEHints, Rule, SVDResult, SVEHints, SVEKernel, SVEOptions, SVEResult,
     SVEStrategy, SamplingSVE, SegmentHints, SymmetryType, TSVDConfig, TworkType,
-    compute_logistic_kernel, compute_sve, compute_sve_with, legendre, matrix_from_gauss,
-    matrix_from_gauss_noncentrosymmetric, matrix_from_gauss_with_segments, svd_decompose,
-    tsvd_df64, tsvd_df64_from_f64, tsvd_f64,
+    compute_logistic_kernel, compute_sve, compute_sve_with, compute_sve_with_exec, legendre,
+    matrix_from_gauss, matrix_from_gauss_noncentrosymmetric, matrix_from_gauss_with_segments,
+    svd_decompose, tsvd_df64, tsvd_df64_from_f64, tsvd_f64,
 };
 pub use sparse_ir_basis::{
     basis, gauss, hints, ir_dlr, kernel, kernelmatrix, numeric, poly, polyfourier,
-    special_functions, sve, tsvd,
+    special_functions, sve, threadteam, tsvd,
 };

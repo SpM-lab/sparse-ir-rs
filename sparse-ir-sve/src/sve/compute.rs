@@ -6,6 +6,7 @@ use crate::fpu_check::FpuGuard;
 use crate::kernel::{AbstractKernel, ExpandableKernel, SVEKernel};
 use crate::matrix::Mat;
 use crate::numeric::CustomNumeric;
+use threadteam::Exec;
 
 use super::result::SVEResult;
 use super::strategy::{NonCentrosymmSVE, SVEStrategy};
@@ -207,7 +208,9 @@ impl SVEOptions {
     }
 }
 
-/// The SVE of `kernel` with `options`
+/// The SVE of `kernel` with `options`, running sequentially on the calling
+/// thread ([`Exec::serial`]). See [`compute_sve_with_exec`] to run on a
+/// caller-supplied [`Exec`].
 ///
 /// A centrosymmetric kernel ([`ReducedKernel`]) is block-diagonalized into
 /// its even and odd reduced kernels, whose singular functions have definite
@@ -257,6 +260,26 @@ pub fn compute_sve_with<K: ExpandableKernel>(
     kernel: K,
     options: &SVEOptions,
 ) -> Result<SVEResult, Error> {
+    compute_sve_with_exec(kernel, options, Exec::serial())
+}
+
+/// [`compute_sve_with`] running its parallel regions on the caller-supplied
+/// [`Exec`]
+///
+/// Pass [`Exec::serial`] to run on the calling thread, or [`Exec::new`] from a
+/// caller-owned [`threadteam::Pool`] to parallelize the block SVDs, ACA steps,
+/// and double-double products within the token's thread budget. Every output
+/// value is computed by the same operations regardless of the thread budget,
+/// so the result is bitwise identical across thread counts.
+///
+/// # Errors
+///
+/// The errors of [`compute_sve_with`].
+pub fn compute_sve_with_exec<K: ExpandableKernel>(
+    kernel: K,
+    options: &SVEOptions,
+    exec: Exec<'_>,
+) -> Result<SVEResult, Error> {
     let (cutoff, resolve) = match options.cutoff {
         Cutoff::Default => (None, Resolve::Full),
         Cutoff::Relative(cutoff) => (Some(cutoff), Resolve::Full),
@@ -272,6 +295,7 @@ pub fn compute_sve_with<K: ExpandableKernel>(
             max_num_svals,
             twork,
             resolve,
+            exec,
         )
     } else {
         compute_sve_impl(
@@ -281,6 +305,7 @@ pub fn compute_sve_with<K: ExpandableKernel>(
             max_num_svals,
             twork,
             resolve,
+            exec,
         )
     }
 }
@@ -350,6 +375,7 @@ where
         max_num_svals,
         twork,
         Resolve::Full,
+        Exec::serial(),
     )
 }
 
@@ -427,8 +453,8 @@ where
     }
 }
 
-/// The SVE of [`compute_sve`] and [`compute_sve_with`] by the strategy
-/// `sve`
+/// The SVE of [`compute_sve`], [`compute_sve_with`], and [`compute_sve_with_exec`]
+/// by the strategy `sve`
 fn compute_sve_impl<S: StrategyOf>(
     sve: S,
     epsilon: Option<f64>,
@@ -436,6 +462,7 @@ fn compute_sve_impl<S: StrategyOf>(
     max_num_svals: Option<usize>,
     twork: TworkType,
     resolve: Resolve,
+    exec: Exec<'_>,
 ) -> Result<SVEResult, Error> {
     check_sve_parameters(epsilon, cutoff, max_num_svals)?;
 
@@ -456,6 +483,7 @@ fn compute_sve_impl<S: StrategyOf>(
             max_num_svals,
             resolve,
             aca,
+            exec,
         ),
         TworkType::Float64X2 => compute_sve_with_precision::<crate::Df64>(
             sve.strategy(safe_epsilon)?,
@@ -464,6 +492,7 @@ fn compute_sve_impl<S: StrategyOf>(
             max_num_svals,
             resolve,
             aca,
+            exec,
         ),
         _ => panic!("Invalid TworkType: {:?}", twork_actual),
     };
@@ -482,6 +511,7 @@ fn compute_sve_with_precision<T>(
     max_num_svals: Option<usize>,
     resolve: Resolve,
     aca: bool,
+    exec: Exec<'_>,
 ) -> Result<SVEResult, Error>
 where
     T: CustomNumeric + Send + Sync + Clone + 'static,
@@ -522,7 +552,7 @@ where
             .iter()
             .map(|m| m.shape().0 * m.shape().1 * entry_work)
             .sum();
-        crate::parallel::map_on_pool(matrices.len(), work, |b| {
+        crate::parallel::map_on_pool(exec, matrices.len(), work, |b, _child| {
             crate::tsvd::compute_svd_dtensor(&matrices[b])
         })
     } else {
@@ -534,9 +564,10 @@ where
             .iter()
             .map(|block| block.nrows() * block.ncols() * entry_work)
             .sum();
-        crate::parallel::map_on_pool(blocks.len(), work, |b| {
+        crate::parallel::map_on_pool(exec, blocks.len(), work, |b, child| {
             let block = &blocks[b];
             crate::tsvd::compute_svd_aca(
+                child,
                 block.nrows(),
                 block.ncols(),
                 &|i, j| block.entry(i, j),

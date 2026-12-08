@@ -13,18 +13,18 @@
 
 use crate::Df64;
 use nalgebra::DMatrix;
+use threadteam::Exec;
 
 /// Output rows accumulated together; the accumulators (2 × 8 bytes each) and
 /// the block of `a` rows stay in cache.
 const ROW_BLOCK: usize = 256;
 
-/// `a · b` in double-double precision, computed on the thread pool for large
-/// products.
+/// `a · b` in double-double precision, computed on `exec` for large products.
 ///
 /// Each output entry is accumulated over the inner index in order by the same
 /// operations whatever the threading, so the result does not depend on the
 /// number of threads.
-pub(crate) fn matmul_df64(a: &DMatrix<Df64>, b: &DMatrix<Df64>) -> DMatrix<Df64> {
+pub(crate) fn matmul_df64(a: &DMatrix<Df64>, b: &DMatrix<Df64>, exec: Exec<'_>) -> DMatrix<Df64> {
     let (m, k) = a.shape();
     assert_eq!(k, b.nrows(), "matmul_df64: inner dimensions differ");
     let n = b.ncols();
@@ -35,6 +35,7 @@ pub(crate) fn matmul_df64(a: &DMatrix<Df64>, b: &DMatrix<Df64>) -> DMatrix<Df64>
     let (a_hi, a_lo): (Vec<f64>, Vec<f64>) = a.iter().map(|x| (x.hi(), x.lo())).unzip();
     let mut cols: Vec<&mut [Df64]> = out.chunks_mut(m).collect();
     crate::parallel::for_each_chunk(
+        exec,
         &mut cols,
         crate::cost::DF64_PRODUCT_TERM * m * k * n,
         |j0, chunk| {
@@ -108,7 +109,7 @@ mod tests {
         ] {
             let a = ratio_matrix(m, k, 0.25);
             let b = ratio_matrix(k, n, -0.5);
-            let c = matmul_df64(&a, &b);
+            let c = matmul_df64(&a, &b, Exec::serial());
             let reference = &a * &b;
             let abs_a = a.map(|x| x.hi().abs());
             let abs_b = b.map(|x| x.hi().abs());
@@ -130,27 +131,52 @@ mod tests {
     fn handles_empty_dimensions() {
         let a = ratio_matrix(4, 0, 0.0);
         let b = ratio_matrix(0, 3, 0.0);
-        let c = matmul_df64(&a, &b);
+        let c = matmul_df64(&a, &b, Exec::serial());
         assert_eq!(c.shape(), (4, 3));
         assert!(c.iter().all(|x| x.hi() == 0.0 && x.lo() == 0.0));
         assert_eq!(
-            matmul_df64(&ratio_matrix(0, 2, 0.0), &ratio_matrix(2, 3, 0.0)).shape(),
+            matmul_df64(
+                &ratio_matrix(0, 2, 0.0),
+                &ratio_matrix(2, 3, 0.0),
+                Exec::serial()
+            )
+            .shape(),
             (0, 3)
         );
     }
 
-    /// Large products are split over the columns on the thread pool; each
-    /// column must equal the product of `a` with that column alone (computed
-    /// on the calling thread).
+    fn assert_df64_bits_eq(lhs: &[Df64], rhs: &[Df64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                (a.hi().to_bits(), a.lo().to_bits()),
+                (b.hi().to_bits(), b.lo().to_bits()),
+                "{ctx}[{i}]: {a:?} != {b:?}"
+            );
+        }
+    }
+
+    /// Large products are split over the columns on `exec`; the parallel
+    /// result must be bitwise identical to the serial product and to each
+    /// single-column product.
     #[test]
-    fn pooled_product_matches_column_by_column() {
+    fn pooled_product_matches_serial_and_column_by_column() {
         let (m, k, n) = (300, 97, 70);
+        assert!(crate::cost::DF64_PRODUCT_TERM * m * k * n >= crate::parallel::PARALLEL_MIN_WORK);
         let a = ratio_matrix(m, k, 0.25);
         let b = ratio_matrix(k, n, -0.5);
-        let c = matmul_df64(&a, &b);
+        let c_serial = matmul_df64(&a, &b, Exec::serial());
+        let pool = threadteam::Pool::builder().threads(4).build().unwrap();
+        let c_par = matmul_df64(&a, &b, Exec::new(&pool, 4).unwrap());
+        assert_eq!(c_par.shape(), c_serial.shape());
+        assert_df64_bits_eq(c_par.as_slice(), c_serial.as_slice(), "c_par vs c_serial");
         for j in 0..n {
-            let c_j = matmul_df64(&a, &b.columns(j, 1).into_owned());
-            assert_eq!(c.column(j), c_j.column(0), "column {j}");
+            let c_j = matmul_df64(&a, &b.columns(j, 1).into_owned(), Exec::serial());
+            assert_df64_bits_eq(
+                c_par.column(j).as_slice(),
+                c_j.column(0).as_slice(),
+                &format!("column {j}"),
+            );
         }
     }
 }

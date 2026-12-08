@@ -35,7 +35,7 @@ pub mod matrix; // Column-major dense containers for internal numerics
 pub use sparse_ir_sve::mat; // `mat!`, at its path before the split
 pub mod matsubara_sampling; // Sparse sampling in Matsubara frequencies
 #[doc(hidden)]
-pub use sparse_ir_sve::unstable::parallel; // Parallel execution on the rayon pool (internal)
+pub use sparse_ir_sve::unstable::parallel; // Parallel execution on threadteam::Exec (internal)
 pub mod sampling; // Sparse sampling in imaginary time
 pub mod taufuncs; // Imaginary time τ normalization utilities
 pub mod traits;
@@ -50,6 +50,7 @@ pub use sampling::TauSampling;
 pub use traits::{Bosonic, Fermionic, Statistics, StatisticsMarker, StatisticsType};
 
 // Re-export external dependencies for convenience
+pub use sparse_ir_sve::threadteam;
 pub use tenferro_tensor::{
     DynRank, Rank, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut,
 };

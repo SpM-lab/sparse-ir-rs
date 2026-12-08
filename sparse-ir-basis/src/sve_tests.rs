@@ -480,3 +480,83 @@ fn test_sve_matches_dense_cpqr_lambda_1e4() {
 fn test_sve_matches_dense_cpqr_lambda_1e6() {
     check_sve_against_dense_cpqr_at(1e6);
 }
+
+fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+    assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+    for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+        assert_eq!(
+            a.to_bits(),
+            b.to_bits(),
+            "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+            a.to_bits(),
+            b.to_bits()
+        );
+    }
+}
+
+/// `FiniteTempBasis::new_with_exec` gives bitwise-identical singular values
+/// and polynomials on `Exec::serial()`, a 1-thread `Exec`, and a 4-thread `Exec`.
+#[test]
+fn test_finite_temp_basis_new_with_exec_matches_serial() {
+    use crate::basis::FiniteTempBasis;
+    use crate::threadteam::{Exec, Pool};
+    use crate::traits::Fermionic;
+
+    let pool1 = Pool::builder()
+        .threads(1)
+        .thread_name(|i| format!("basis-t1-{i}"))
+        .build()
+        .unwrap();
+    let pool4 = Pool::builder()
+        .threads(4)
+        .thread_name(|i| format!("basis-t4-{i}"))
+        .build()
+        .unwrap();
+
+    let kernel = LogisticKernel::new(100.0).unwrap();
+    let serial = FiniteTempBasis::<_, Fermionic>::new(kernel, 10.0, Some(1e-10), None).unwrap();
+    let one = FiniteTempBasis::<_, Fermionic>::new_with_exec(
+        kernel,
+        10.0,
+        Some(1e-10),
+        None,
+        Exec::new(&pool1, 1).unwrap(),
+    )
+    .unwrap();
+    let four = FiniteTempBasis::<_, Fermionic>::new_with_exec(
+        kernel,
+        10.0,
+        Some(1e-10),
+        None,
+        Exec::new(&pool4, 4).unwrap(),
+    )
+    .unwrap();
+
+    for (label, other) in [("1-thread", &one), ("4-thread", &four)] {
+        assert_f64_bits_eq(serial.s(), other.s(), &format!("{label}: s"));
+        assert_eq!(
+            serial.u().polys().len(),
+            other.u().polys().len(),
+            "{label}: u poly count mismatch"
+        );
+        for (idx, (a, b)) in serial.u().polys().iter().zip(other.u().polys()).enumerate() {
+            assert_f64_bits_eq(
+                a.data().as_slice(),
+                b.data().as_slice(),
+                &format!("{label}: u[{idx}]"),
+            );
+        }
+        assert_eq!(
+            serial.v().polys().len(),
+            other.v().polys().len(),
+            "{label}: v poly count mismatch"
+        );
+        for (idx, (a, b)) in serial.v().polys().iter().zip(other.v().polys()).enumerate() {
+            assert_f64_bits_eq(
+                a.data().as_slice(),
+                b.data().as_slice(),
+                &format!("{label}: v[{idx}]"),
+            );
+        }
+    }
+}

@@ -36,7 +36,7 @@ pub mod fpu_check {
     pub use crate::fpu_check::*;
 }
 
-/// Parallel execution on the rayon pool
+/// Parallel execution on a caller-supplied `threadteam::Exec`
 pub mod parallel {
     pub use crate::parallel::*;
 }

@@ -1531,6 +1531,7 @@ dependencies = [
  "once_cell",
  "simba",
  "thiserror 1.0.69",
+ "threadteam",
  "xprec",
 ]
 

@@ -38,16 +38,6 @@ jobs:
         cd libsparseir && git submodule update --init --jobs 4 || true
     - name: Build
       run: cargo build -p sparse-ir-capi --release --features bundled-libm
-    - name: Check that the C library is built without the parallel feature
-      # The `parallel` feature of sparse-ir (a rayon thread pool for the SVE,
-      # off by default) must stay out of the C library.
-      run: |
-        for crate in sparse-ir-core sparse-ir-sve; do
-          if cargo tree -p sparse-ir-capi -e features -i $crate | grep "$crate feature \"parallel\""; then
-            echo "sparse-ir-capi enables the parallel feature of $crate" >&2
-            exit 1
-          fi
-        done
     - name: Run tests
       run: cargo test -p sparse-ir-capi --release
     - name: Check that bundled-libm leaves no math function to the system libm

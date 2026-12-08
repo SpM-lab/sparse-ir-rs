@@ -29,8 +29,8 @@ paths (`sparse_ir::basis`, `sparse_ir::dlr`, ...):
   piecewise Legendre polynomials (`poly.rs`), Legendre collocation
   (`interpolation1d.rs`), column-major containers (`matrix.rs`), its error
   type (`error.rs`), FPU state handling (`fpu_check.rs`) and the parallel
-  execution on the rayon pool (`parallel.rs`, with the `parallel` feature,
-  which the one of `sparse-ir-core` turns on). Mathematics only: it defines
+  execution on a caller-supplied `threadteam::Exec` (`parallel.rs`).
+  Mathematics only: it defines
   no concrete kernel and knows nothing of statistics or Matsubara
   frequencies; its tests use kernels of their own (`test_kernels.rs`).
   Depends on no other crate of the workspace. What the other crates build
