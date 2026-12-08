@@ -2,35 +2,62 @@
 //!
 //! This module provides C-compatible functions for working with basis functions.
 
-use crate::types::spir_funcs;
-use crate::utils::MemoryOrder;
-use sparse_ir::traits::Statistics;
+use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
+use crate::status::status_from;
+use crate::types::{FuncsType, spir_funcs};
+use crate::utils::{MemoryOrder, validate_dims};
+use crate::{
+    SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION, SPIR_NOT_SUPPORTED,
+};
+use sparse_ir::traits::{Bosonic, Fermionic, Statistics};
 use std::sync::Arc;
+
+/// Flatten a `result_matrix[func][point]` batch evaluation into row-major
+/// (`[point][func]`) or column-major (`[func][point]`) order.
+fn flatten_batch_matrix<T: Copy>(
+    result_matrix: &[Vec<T>],
+    n_points: usize,
+    order: MemoryOrder,
+) -> Vec<T> {
+    let mut flat = Vec::with_capacity(result_matrix.len() * n_points);
+    match order {
+        MemoryOrder::RowMajor => {
+            for i in 0..n_points {
+                for row in result_matrix {
+                    flat.push(row[i]);
+                }
+            }
+        }
+        MemoryOrder::ColumnMajor => {
+            for row in result_matrix {
+                flat.extend_from_slice(&row[..n_points]);
+            }
+        }
+    }
+    flat
+}
 
 /// Manual release function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_funcs_release(funcs: *mut spir_funcs) {
     if !funcs.is_null() {
-        unsafe {
-            let _ = Box::from_raw(funcs);
-        }
+        // SAFETY: a non-null `funcs` is a handle boxed by this library and
+        // released at most once by the caller; dropping it frees the inner
+        // FuncsType.
+        drop(unsafe { Box::from_raw(funcs) });
     }
 }
 
 /// Manual clone function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_funcs_clone(src: *const spir_funcs) -> *mut spir_funcs {
-    if src.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(std::panic::AssertUnwindSafe(|| unsafe {
-        let src_ref = &*src;
-        let cloned = (*src_ref).clone();
-        Box::into_raw(Box::new(cloned))
-    }));
-
-    result.unwrap_or(std::ptr::null_mut())
+    let result = crate::ffi_call(|| {
+        // SAFETY: `src` is null or, by the C contract, an aligned live funcs
+        // handle.
+        let src = unsafe { obj(src) }.ok()?;
+        Some(Box::into_raw(Box::new(src.clone())))
+    });
+    result.ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
 /// Check if the funcs pointer is non-null.
@@ -67,38 +94,17 @@ pub extern "C" fn spir_funcs_deriv(
     n: libc::c_int,
     status: *mut crate::StatusCode,
 ) -> *mut spir_funcs {
-    use crate::status::status_from;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if funcs.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+    let build = || {
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle.
+        let funcs_ref = unsafe { obj(funcs)? };
+        if n < 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
-
-    if n < 0 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(|| -> Result<*mut spir_funcs, crate::StatusCode> {
-        // SAFETY: `funcs` is non-null (checked above) and points to a valid
-        // spir_funcs, as the caller guarantees.
-        let funcs_ref = unsafe { &*funcs };
-        let inner = funcs_ref.inner_type();
 
         // Only PolyVector types support derivatives
-        match inner {
-            crate::types::FuncsType::PolyVector(poly_funcs) => {
+        match funcs_ref.inner_type() {
+            FuncsType::PolyVector(poly_funcs) => {
                 // Apply deriv to each polynomial in the vector
                 let deriv_polyvec: Vec<_> = poly_funcs
                     .poly
@@ -125,25 +131,14 @@ pub extern "C" fn spir_funcs_deriv(
                         spir_funcs::from_v(deriv_arc, funcs_ref.beta)
                     }
                 };
-                Ok(Box::into_raw(Box::new(deriv_funcs)))
+                Ok(deriv_funcs)
             }
-            // FT vectors don't support derivatives in the current implementation
-            crate::types::FuncsType::FTVector(_) => Err(SPIR_NOT_SUPPORTED),
-            // Other types don't support derivatives
+            // FT vectors and other types don't support derivatives
             _ => Err(SPIR_NOT_SUPPORTED),
         }
-    });
-
-    let (ptr, code) = match result {
-        Ok(Ok(ptr)) => (ptr, SPIR_COMPUTATION_SUCCESS),
-        Ok(Err(code)) => (std::ptr::null_mut(), code),
-        Err(_) => (std::ptr::null_mut(), SPIR_INTERNAL_ERROR),
     };
-    // SAFETY: `status` is non-null (checked on entry) and caller-provided.
-    unsafe {
-        *status = code;
-    }
-    ptr
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Create a spir_funcs object from piecewise Legendre polynomial coefficients
@@ -191,136 +186,61 @@ pub extern "C" fn spir_funcs_from_piecewise_legendre(
     _order: libc::c_int,
     status: *mut crate::StatusCode,
 ) -> *mut spir_funcs {
-    use crate::status::status_from;
-    use crate::utils::validate_dims;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT,
-        SPIR_INVALID_DIMENSION,
-    };
     use sparse_ir::poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
-    use std::sync::Arc;
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if segments.is_null() || coeffs.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+    let build = || {
+        if segments.is_null() || coeffs.is_null() || n_segments < 1 || nfuncs < 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    if n_segments < 1 || nfuncs < 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
+        // Validate both array sizes before either array is read (#245). The knot
+        // count `n_segments + 1` must fit in the `c_int` that
+        // `spir_funcs_get_n_knots` reports; the coefficient count
+        // `n_segments * nfuncs` need not, and is computed in `usize`.
+        let n_knots =
+            validate_dims::<f64>(&[n_segments.checked_add(1).ok_or(SPIR_INVALID_DIMENSION)?])?[0];
+        let dims = validate_dims::<f64>(&[n_segments, nfuncs])?;
+        let (n_segments_usize, nfuncs_usize) = (dims[0], dims[1]);
 
-    // Validate both array sizes before either array is read (#245). The knot
-    // count `n_segments + 1` must fit in the `c_int` that
-    // `spir_funcs_get_n_knots` reports; the coefficient count
-    // `n_segments * nfuncs` need not, and is computed in `usize`.
-    let sizes = n_segments
-        .checked_add(1)
-        .ok_or(SPIR_INVALID_DIMENSION)
-        .and_then(|n_knots| validate_dims::<f64>(&[n_knots]))
-        .and_then(|knots_dims| {
-            let dims = validate_dims::<f64>(&[n_segments, nfuncs])?;
-            Ok((dims[0], dims[1], knots_dims[0]))
-        });
-    let (n_segments_usize, nfuncs_usize, n_knots) = match sizes {
-        Ok(sizes) => sizes,
-        Err(code) => {
-            // SAFETY: `status` is non-null (checked above) and caller-provided.
-            unsafe {
-                *status = code;
-            }
-            return std::ptr::null_mut();
-        }
-    };
-
-    let result = crate::ffi_call(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `segments` is non-null (checked above) and `validate_dims`
-        // proved that `n_knots` f64 are addressable; the caller guarantees that
-        // `segments` holds `n_segments + 1` elements.
-        let segments_slice = unsafe { std::slice::from_raw_parts(segments, n_knots) };
+        // SAFETY: `segments` and `coeffs` are non-null (checked above),
+        // `validate_dims` proved that both lengths are addressable, and the
+        // caller guarantees `segments` holds `n_knots` and `coeffs` holds
+        // `n_segments * nfuncs` readable doubles.
+        let (segments_slice, coeffs_slice) = unsafe {
+            (
+                std::slice::from_raw_parts(segments, n_knots),
+                std::slice::from_raw_parts(coeffs, n_segments_usize * nfuncs_usize),
+            )
+        };
         let knots = segments_slice.to_vec();
 
         // Create coefficient matrix: data is (nfuncs, n_segments)
-        // Each column represents one segment's coefficients
-        let mut data = sparse_ir::matrix::Mat::<f64>::zeros([nfuncs_usize, n_segments_usize]);
-
-        // Copy coefficients from C array
         // Layout: coeffs[seg * nfuncs + deg]
-        // SAFETY: `coeffs` is non-null (checked above) and `validate_dims`
-        // proved that `n_segments * nfuncs` f64 are addressable; the caller
-        // guarantees that `coeffs` holds that many elements.
-        let coeffs_slice =
-            unsafe { std::slice::from_raw_parts(coeffs, n_segments_usize * nfuncs_usize) };
+        let mut data = sparse_ir::matrix::Mat::<f64>::zeros([nfuncs_usize, n_segments_usize]);
         for seg in 0..n_segments_usize {
             for deg in 0..nfuncs_usize {
                 data[[deg, seg]] = coeffs_slice[seg * nfuncs_usize + deg];
             }
         }
 
-        // Note: knots.len() is guaranteed to be n_segments + 1 because knots is created
-        // from segments_slice which has (n_segments + 1) elements
-
         // Create PiecewiseLegendrePoly (l=-1 means not specified). It checks
         // the knots: finite, strictly increasing, and segment lengths that are
         // normal doubles.
-        let poly = match PiecewiseLegendrePoly::new(data, knots, -1, None, 0) {
-            Ok(p) => p,
-            Err(e) => {
-                unsafe {
-                    *status = status_from(&e);
-                }
-                return std::ptr::null_mut();
-            }
-        };
+        let poly =
+            PiecewiseLegendrePoly::new(data, knots, -1, None, 0).map_err(|e| status_from(&e))?;
 
         // Create PiecewiseLegendrePolyVector (single function: neither empty
         // nor inconsistent, but any error is reported through status_from)
-        let polyvec = match PiecewiseLegendrePolyVector::new(vec![poly]) {
-            Ok(pv) => pv,
-            Err(e) => {
-                unsafe {
-                    *status = status_from(&e);
-                }
-                return std::ptr::null_mut();
-            }
-        };
+        let polyvec = PiecewiseLegendrePolyVector::new(vec![poly]).map_err(|e| status_from(&e))?;
         let poly_arc = Arc::new(polyvec);
 
         // Create spir_funcs with Omega domain (generic continuous function)
         // Note: order parameter is currently unused, so we default to Omega domain
         // Use beta=1.0 as default (not used for Omega domain functions)
-        let funcs = spir_funcs::from_v(poly_arc, 1.0);
-        Box::into_raw(Box::new(funcs))
-    }));
-
-    match result {
-        Ok(ptr) => {
-            // If ptr is null, status was already set to an error value inside catch_unwind
-            // (e.g., SPIR_INVALID_ARGUMENT for non-monotonic segments)
-            // Don't overwrite the error status in that case
-            if ptr.is_null() {
-                return std::ptr::null_mut();
-            }
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(spir_funcs::from_v(poly_arc, 1.0))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Extract a subset of functions by indices
@@ -357,28 +277,23 @@ pub extern "C" fn spir_funcs_get_slice(
     indices: *const i32,
     status: *mut crate::StatusCode,
 ) -> *mut spir_funcs {
-    use crate::{SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT};
-
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    // An empty selection is rejected for every function type: the τ/ω
-    // containers cannot be empty, and all types must agree (#269).
-    if funcs.is_null() || indices.is_null() || nslice < 1 {
-        // SAFETY: `status` is non-null (checked above) and caller-provided.
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+    let build = || {
+        // An empty selection is rejected for every function type: the τ/ω
+        // containers cannot be empty, and all types must agree (#269).
+        if indices.is_null() || nslice < 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle; `indices` is non-null with `nslice >= 1` (checked above) and
+        // holds `nslice` readable i32s.
+        let (funcs_ref, indices_slice) = unsafe {
+            (
+                obj(funcs)?,
+                std::slice::from_raw_parts(indices, nslice as usize),
+            )
+        };
 
-    let result = crate::ffi_call(|| {
-        // SAFETY: `funcs` and `indices` are non-null (checked above); the
-        // caller guarantees a live handle and `nslice` >= 1 readable indices.
-        let funcs_ref = unsafe { &*funcs };
         let size = funcs_ref.size();
-        let indices_slice = unsafe { std::slice::from_raw_parts(indices, nslice as usize) };
 
         // Validate every index before building anything: in range and not
         // repeated (libsparseir rejects repeated indices as well).
@@ -395,22 +310,12 @@ pub extern "C" fn spir_funcs_get_slice(
         }
 
         // The indices are valid, so a missing slice is an internal inconsistency.
-        let sliced_funcs = funcs_ref
+        funcs_ref
             .get_slice(&rust_indices)
-            .ok_or(SPIR_INTERNAL_ERROR)?;
-        Ok(Box::into_raw(Box::new(sliced_funcs)))
-    });
-
-    let (ptr, code) = match result {
-        Ok(Ok(ptr)) => (ptr, SPIR_COMPUTATION_SUCCESS),
-        Ok(Err(code)) => (std::ptr::null_mut(), code),
-        Err(_) => (std::ptr::null_mut(), SPIR_INTERNAL_ERROR),
+            .ok_or(SPIR_INTERNAL_ERROR)
     };
-    // SAFETY: `status` is non-null (checked on entry) and caller-provided.
-    unsafe {
-        *status = code;
-    }
-    ptr
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Gets the number of basis functions
@@ -426,19 +331,13 @@ pub extern "C" fn spir_funcs_get_size(
     funcs: *const spir_funcs,
     size: *mut libc::c_int,
 ) -> crate::StatusCode {
-    use crate::{SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT};
-
-    if funcs.is_null() || size.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        *size = f.size() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // funcs handle and an aligned writable `c_int`.
+        let (f, size) = unsafe { (obj(funcs)?, Out::new(size)?) };
+        size.write(f.size() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Gets the number of knots for continuous functions
@@ -454,26 +353,14 @@ pub extern "C" fn spir_funcs_get_n_knots(
     funcs: *const spir_funcs,
     n_knots: *mut libc::c_int,
 ) -> crate::StatusCode {
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-
-    if funcs.is_null() || n_knots.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        match f.knots() {
-            Some(knots) => {
-                *n_knots = knots.len() as libc::c_int;
-                SPIR_COMPUTATION_SUCCESS
-            }
-            None => SPIR_NOT_SUPPORTED,
-        }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // funcs handle and an aligned writable `c_int`.
+        let (f, n_knots) = unsafe { (obj(funcs)?, Out::new(n_knots)?) };
+        let knots = f.knots().ok_or(SPIR_NOT_SUPPORTED)?;
+        n_knots.write(knots.len() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Gets the knot positions for continuous functions
@@ -492,26 +379,20 @@ pub extern "C" fn spir_funcs_get_knots(
     funcs: *const spir_funcs,
     knots: *mut f64,
 ) -> crate::StatusCode {
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-
-    if funcs.is_null() || knots.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        match f.knots() {
-            Some(knot_vec) => {
-                std::ptr::copy_nonoverlapping(knot_vec.as_ptr(), knots, knot_vec.len());
-                SPIR_COMPUTATION_SUCCESS
-            }
-            None => SPIR_NOT_SUPPORTED,
+    status_call(|| {
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle.
+        let f = unsafe { obj(funcs)? };
+        if knots.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        let knot_vec = f.knots().ok_or(SPIR_NOT_SUPPORTED)?;
+        // SAFETY: `knots` is non-null (checked above), aligned, non-overlapping
+        // with `knot_vec`, and holds at least `spir_funcs_get_n_knots(funcs)`
+        // doubles (the C contract).
+        unsafe { write_slice(knots, &knot_vec) };
+        Ok(())
+    })
 }
 
 /// Evaluate functions at a single point (continuous functions only)
@@ -547,30 +428,23 @@ pub extern "C" fn spir_funcs_eval(
     x: f64,
     out: *mut f64,
 ) -> crate::StatusCode {
-    use crate::status::status_from;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-
-    if funcs.is_null() || out.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    // SAFETY: `funcs` and `out` are non-null (checked above); the caller
-    // guarantees a live handle and room for `spir_funcs_get_size(funcs)` values.
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        match f.eval_continuous(x) {
-            Some(Ok(values)) => {
-                std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-                SPIR_COMPUTATION_SUCCESS
-            }
-            Some(Err(e)) => status_from(&e),
-            None => SPIR_NOT_SUPPORTED,
+    status_call(|| {
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle.
+        let f = unsafe { obj(funcs)? };
+        if out.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        let values = f
+            .eval_continuous(x)
+            .ok_or(SPIR_NOT_SUPPORTED)?
+            .map_err(|e| status_from(&e))?;
+        // SAFETY: `out` is non-null (checked above), aligned, non-overlapping
+        // with the newly allocated `values`, and holds at least
+        // `spir_funcs_get_size(funcs) == values.len()` doubles (the C contract).
+        unsafe { write_slice(out, &values) };
+        Ok(())
+    })
 }
 
 /// Evaluate functions at a single Matsubara frequency
@@ -598,30 +472,23 @@ pub extern "C" fn spir_funcs_eval_matsu(
     n: i64,
     out: *mut num_complex::Complex64,
 ) -> crate::StatusCode {
-    use crate::status::status_from;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-
-    if funcs.is_null() || out.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    // SAFETY: `funcs` and `out` are non-null (checked above); the caller
-    // guarantees a live handle and room for `spir_funcs_get_size(funcs)` values.
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        match f.eval_matsubara(n) {
-            Some(Ok(values)) => {
-                std::ptr::copy_nonoverlapping(values.as_ptr(), out, values.len());
-                SPIR_COMPUTATION_SUCCESS
-            }
-            Some(Err(e)) => status_from(&e),
-            None => SPIR_NOT_SUPPORTED,
+    status_call(|| {
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle.
+        let f = unsafe { obj(funcs)? };
+        if out.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        let values = f
+            .eval_matsubara(n)
+            .ok_or(SPIR_NOT_SUPPORTED)?
+            .map_err(|e| status_from(&e))?;
+        // SAFETY: `out` is non-null (checked above), aligned, non-overlapping
+        // with the newly allocated `values`, and holds at least
+        // `spir_funcs_get_size(funcs) == values.len()` complex values (the C contract).
+        unsafe { write_slice(out, &values) };
+        Ok(())
+    })
 }
 
 /// Batch evaluate functions at multiple points (continuous functions only)
@@ -658,60 +525,36 @@ pub extern "C" fn spir_funcs_batch_eval(
     xs: *const f64,
     out: *mut f64,
 ) -> crate::StatusCode {
-    use crate::status::status_from;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
+    status_call(|| {
+        if xs.is_null() || out.is_null() || num_points <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        // Reject an unknown order: every value but 0 used to mean column-major (#266).
+        let order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
 
-    if funcs.is_null() || xs.is_null() || out.is_null() || num_points <= 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-    // Reject an unknown order: every value but 0 used to mean column-major (#266).
-    let Ok(order) = MemoryOrder::from_c_int(order) else {
-        return SPIR_INVALID_ARGUMENT;
-    };
-
-    // SAFETY: the pointers are non-null and `num_points` > 0 (checked above);
-    // the caller guarantees a live handle, `num_points` readable points and
-    // room for `num_points * spir_funcs_get_size(funcs)` values.
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        let xs_slice = std::slice::from_raw_parts(xs, num_points as usize);
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle; `xs` is non-null with `num_points > 0` (checked above) and
+        // holds `num_points` readable doubles.
+        let (f, xs_slice) = unsafe {
+            (
+                obj(funcs)?,
+                std::slice::from_raw_parts(xs, num_points as usize),
+            )
+        };
 
         // The core checks every point before evaluating any; nothing is
         // written to `out` on an error.
-        match f.batch_eval_continuous(xs_slice) {
-            Some(Ok(result_matrix)) => {
-                // result_matrix is Vec<Vec<f64>> where outer index is function, inner is point
-                let n_funcs = result_matrix.len();
-                let n_points = num_points as usize;
-
-                match order {
-                    MemoryOrder::RowMajor => {
-                        // Row-major: out[point][func]
-                        for i in 0..n_points {
-                            for j in 0..n_funcs {
-                                *out.add(i * n_funcs + j) = result_matrix[j][i];
-                            }
-                        }
-                    }
-                    MemoryOrder::ColumnMajor => {
-                        // Column-major: out[func][point]
-                        for j in 0..n_funcs {
-                            for i in 0..n_points {
-                                *out.add(j * n_points + i) = result_matrix[j][i];
-                            }
-                        }
-                    }
-                }
-                SPIR_COMPUTATION_SUCCESS
-            }
-            Some(Err(e)) => status_from(&e),
-            None => SPIR_NOT_SUPPORTED,
-        }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        let result_matrix = f
+            .batch_eval_continuous(xs_slice)
+            .ok_or(SPIR_NOT_SUPPORTED)?
+            .map_err(|e| status_from(&e))?;
+        let flat = flatten_batch_matrix(&result_matrix, num_points as usize, order);
+        // SAFETY: `out` is non-null (checked above), aligned, non-overlapping
+        // with the newly allocated `flat`, and holds at least
+        // `num_points * spir_funcs_get_size(funcs) == flat.len()` doubles (the C contract).
+        unsafe { write_slice(out, &flat) };
+        Ok(())
+    })
 }
 
 /// Batch evaluate functions at multiple Matsubara frequencies
@@ -747,60 +590,37 @@ pub extern "C" fn spir_funcs_batch_eval_matsu(
     ns: *const i64,
     out: *mut num_complex::Complex64,
 ) -> crate::StatusCode {
-    use crate::status::status_from;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
+    status_call(|| {
+        if ns.is_null() || out.is_null() || num_freqs <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        // Reject an unknown order: every value but 0 used to mean column-major (#266).
+        let order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
 
-    if funcs.is_null() || ns.is_null() || out.is_null() || num_freqs <= 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-    // Reject an unknown order: every value but 0 used to mean column-major (#266).
-    let Ok(order) = MemoryOrder::from_c_int(order) else {
-        return SPIR_INVALID_ARGUMENT;
-    };
-
-    // SAFETY: the pointers are non-null and `num_freqs` > 0 (checked above);
-    // the caller guarantees a live handle, `num_freqs` readable indices and
-    // room for `num_freqs * spir_funcs_get_size(funcs)` values.
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*funcs;
-        let ns_slice = std::slice::from_raw_parts(ns, num_freqs as usize);
+        // SAFETY: `funcs` is null or, by the C contract, an aligned live funcs
+        // handle; `ns` is non-null with `num_freqs > 0` (checked above) and
+        // holds `num_freqs` readable i64s.
+        let (f, ns_slice) = unsafe {
+            (
+                obj(funcs)?,
+                std::slice::from_raw_parts(ns, num_freqs as usize),
+            )
+        };
 
         // The first invalid index decides the error, and nothing is written
         // to `out` unless every index is valid.
-        match f.batch_eval_matsubara(ns_slice) {
-            Some(Ok(result_matrix)) => {
-                // result_matrix is Vec<Vec<Complex64>> where outer index is function, inner is freq
-                let n_funcs = result_matrix.len();
-                let n_freqs = num_freqs as usize;
-
-                match order {
-                    MemoryOrder::RowMajor => {
-                        // Row-major: out[freq][func]
-                        for i in 0..n_freqs {
-                            for j in 0..n_funcs {
-                                *out.add(i * n_funcs + j) = result_matrix[j][i];
-                            }
-                        }
-                    }
-                    MemoryOrder::ColumnMajor => {
-                        // Column-major: out[func][freq]
-                        for j in 0..n_funcs {
-                            for i in 0..n_freqs {
-                                *out.add(j * n_freqs + i) = result_matrix[j][i];
-                            }
-                        }
-                    }
-                }
-                SPIR_COMPUTATION_SUCCESS
-            }
-            Some(Err(e)) => status_from(&e),
-            None => SPIR_NOT_SUPPORTED,
-        }
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        let result_matrix = f
+            .batch_eval_matsubara(ns_slice)
+            .ok_or(SPIR_NOT_SUPPORTED)?
+            .map_err(|e| status_from(&e))?;
+        let flat = flatten_batch_matrix(&result_matrix, num_freqs as usize, order);
+        // SAFETY: `out` is non-null (checked above), aligned, non-overlapping
+        // with the newly allocated `flat`, and holds at least
+        // `num_freqs * spir_funcs_get_size(funcs) == flat.len()` complex values
+        // (the C contract).
+        unsafe { write_slice(out, &flat) };
+        Ok(())
+    })
 }
 
 /// Get default Matsubara sampling points from a Matsubara-space spir_funcs
@@ -862,80 +682,64 @@ pub extern "C" fn spir_uhat_get_default_matsus(
     points: *mut i64,
     n_points_total: *mut libc::c_int,
 ) -> crate::StatusCode {
-    use crate::status::status_from;
-    use crate::types::FuncsType;
-    use crate::{
-        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    };
-    use sparse_ir::traits::{Bosonic, Fermionic};
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // funcs handle and an aligned writable `c_int`.
+        let (f, n_out) = unsafe { (obj(uhat)?, Out::new(n_points_total)?) };
+        if basis_size < 0 || points_capacity < 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
 
-    if uhat.is_null() || n_points_total.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    if basis_size < 0 || points_capacity < 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(|| unsafe {
-        let f = &*uhat;
-        let inner = f.inner_type();
-
-        let points_vec: Vec<i64> = match inner {
+        let points_vec: Vec<i64> = match f.inner_type() {
             FuncsType::FTVector(ft_funcs) => {
                 let l_usize = basis_size as usize;
 
-                // Handle Fermionic case
                 if let Some(ref ft_fermionic) = ft_funcs.ft_fermionic {
                     let matsubara_points =
-                        match sparse_ir::basis::default_matsubara_sampling_points_from_uhat::<
-                            Fermionic,
-                        >(ft_fermionic, l_usize, fence, positive_only)
-                        {
-                            Ok(points) => points,
-                            Err(e) => return status_from(&e),
-                        };
+                        sparse_ir::basis::default_matsubara_sampling_points_from_uhat::<Fermionic>(
+                            ft_fermionic,
+                            l_usize,
+                            fence,
+                            positive_only,
+                        )
+                        .map_err(|e| status_from(&e))?;
                     matsubara_points
                         .iter()
                         .map(|freq| freq.into_i64())
                         .collect()
-                }
-                // Handle Bosonic case
-                else if let Some(ref ft_bosonic) = ft_funcs.ft_bosonic {
+                } else if let Some(ref ft_bosonic) = ft_funcs.ft_bosonic {
                     let matsubara_points =
-                        match sparse_ir::basis::default_matsubara_sampling_points_from_uhat::<Bosonic>(
+                        sparse_ir::basis::default_matsubara_sampling_points_from_uhat::<Bosonic>(
                             ft_bosonic,
                             l_usize,
                             fence,
                             positive_only,
-                        ) {
-                            Ok(points) => points,
-                            Err(e) => return status_from(&e),
-                        };
+                        )
+                        .map_err(|e| status_from(&e))?;
                     matsubara_points
                         .iter()
                         .map(|freq| freq.into_i64())
                         .collect()
                 } else {
-                    return SPIR_INVALID_ARGUMENT;
+                    return Err(SPIR_INVALID_ARGUMENT);
                 }
             }
-            _ => return SPIR_NOT_SUPPORTED,
+            _ => return Err(SPIR_NOT_SUPPORTED),
         };
 
-        *n_points_total = points_vec.len() as libc::c_int;
+        n_out.write(points_vec.len() as libc::c_int);
         if points.is_null() {
-            return SPIR_COMPUTATION_SUCCESS;
+            return Ok(());
         }
         if points_vec.len() > points_capacity as usize {
-            return SPIR_INVALID_ARGUMENT;
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-
-        std::ptr::copy_nonoverlapping(points_vec.as_ptr(), points, points_vec.len());
-        SPIR_COMPUTATION_SUCCESS
-    });
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `points_vec`, and valid for
+        // writes of `points_capacity >= points_vec.len()` elements (checked just above).
+        unsafe { write_slice(points, &points_vec) };
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -1610,5 +1414,499 @@ mod tests {
             spir_basis_release(basis);
             spir_kernel_release(kernel);
         }
+    }
+
+    /// The status of each invalid argument, and that a failing call leaves
+    /// the caller's buffers alone
+    #[test]
+    fn test_funcs_invalid_arguments() {
+        use crate::basis::{
+            spir_basis_get_size, spir_basis_get_u, spir_basis_get_uhat, spir_basis_new,
+            spir_basis_release,
+        };
+        use crate::kernel::{spir_kernel_release, spir_logistic_kernel_new};
+        use crate::{SPIR_ORDER_ROW_MAJOR, SPIR_STATISTICS_FERMIONIC};
+        use num_complex::Complex64;
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let basis = spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            10.0,
+            1.0,
+            1e-6,
+            kernel,
+            ptr::null(),
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let u_funcs = unsafe { spir_basis_get_u(basis, &mut status) };
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let uhat_funcs = unsafe { spir_basis_get_uhat(basis, &mut status) };
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut size = 0;
+        assert_eq!(
+            spir_basis_get_size(basis, &mut size),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let mut n_knots = 0;
+        assert_eq!(
+            spir_funcs_get_n_knots(u_funcs, &mut n_knots),
+            SPIR_COMPUTATION_SUCCESS
+        );
+
+        // Lifecycle helpers with NULL
+        assert_eq!(spir_funcs_is_assigned(ptr::null()), 0);
+        assert!(spir_funcs_clone(ptr::null()).is_null());
+        spir_funcs_release(ptr::null_mut());
+
+        // spir_funcs_deriv
+        assert!(spir_funcs_deriv(u_funcs, 1, ptr::null_mut()).is_null());
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_deriv(ptr::null(), 1, &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_deriv(u_funcs, -1, &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_deriv(uhat_funcs, 1, &mut status).is_null());
+        assert_eq!(status, SPIR_NOT_SUPPORTED);
+
+        // spir_funcs_from_piecewise_legendre
+        let segs_ok = [-1.0, 1.0];
+        let segs_nan = [-1.0, f64::NAN];
+        let coeffs_ok = [1.0];
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_ok.as_ptr(),
+                1,
+                coeffs_ok.as_ptr(),
+                1,
+                0,
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                ptr::null(),
+                1,
+                coeffs_ok.as_ptr(),
+                1,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_ok.as_ptr(),
+                1,
+                ptr::null(),
+                1,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_ok.as_ptr(),
+                0,
+                coeffs_ok.as_ptr(),
+                1,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_ok.as_ptr(),
+                1,
+                coeffs_ok.as_ptr(),
+                0,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_ok.as_ptr(),
+                libc::c_int::MAX,
+                coeffs_ok.as_ptr(),
+                1,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_DIMENSION);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_funcs_from_piecewise_legendre(
+                segs_nan.as_ptr(),
+                1,
+                coeffs_ok.as_ptr(),
+                1,
+                0,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // spir_funcs_get_slice
+        let idx_ok = [0_i32];
+        let idx_dup = [0_i32, 0];
+        let idx_oor = [size];
+        assert!(spir_funcs_get_slice(u_funcs, 1, idx_ok.as_ptr(), ptr::null_mut()).is_null());
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_get_slice(ptr::null(), 1, idx_ok.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_get_slice(u_funcs, 1, ptr::null(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_get_slice(u_funcs, 0, idx_ok.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_get_slice(u_funcs, 2, idx_dup.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_funcs_get_slice(u_funcs, 1, idx_oor.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // Introspection getters leave outputs untouched on error
+        let mut out_int = 7;
+        let mut knot_buf = vec![-1.0; n_knots as usize];
+        assert_eq!(
+            spir_funcs_get_size(ptr::null(), &mut out_int),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_size(u_funcs, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_n_knots(ptr::null(), &mut out_int),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_n_knots(u_funcs, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_n_knots(uhat_funcs, &mut out_int),
+            SPIR_NOT_SUPPORTED
+        );
+        assert_eq!(
+            spir_funcs_get_knots(ptr::null(), knot_buf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_knots(u_funcs, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_get_knots(uhat_funcs, knot_buf.as_mut_ptr()),
+            SPIR_NOT_SUPPORTED
+        );
+        assert_eq!(out_int, 7);
+        assert!(knot_buf.iter().all(|&x| x == -1.0));
+
+        // Single-point and batch evaluation leave output buffers untouched on error
+        let mut fbuf = vec![-1.0; (size as usize) * 2];
+        let mut zbuf = vec![Complex64::new(-1.0, -2.0); (size as usize) * 2];
+        let xs_ok = [0.5, 1.0];
+        let xs_nan = [0.5, f64::NAN];
+        let ns_ok = [1_i64, 3];
+        let ns_bad = [1_i64, 2]; // even frequency invalid for fermionic uhat
+
+        assert_eq!(
+            spir_funcs_eval(ptr::null(), 0.5, fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval(u_funcs, 0.5, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval(u_funcs, f64::NAN, fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval(u_funcs, 100.0, fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval(uhat_funcs, 0.5, fbuf.as_mut_ptr()),
+            SPIR_NOT_SUPPORTED
+        );
+
+        assert_eq!(
+            spir_funcs_eval_matsu(ptr::null(), 1, zbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval_matsu(uhat_funcs, 1, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval_matsu(uhat_funcs, 2, zbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_eval_matsu(u_funcs, 1, zbuf.as_mut_ptr()),
+            SPIR_NOT_SUPPORTED
+        );
+
+        assert_eq!(
+            spir_funcs_batch_eval(
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                xs_ok.as_ptr(),
+                fbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(
+                u_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ptr::null(),
+                fbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(
+                u_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                xs_ok.as_ptr(),
+                ptr::null_mut(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(
+                u_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                0,
+                xs_ok.as_ptr(),
+                fbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(u_funcs, 99, 2, xs_ok.as_ptr(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(
+                u_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                xs_nan.as_ptr(),
+                fbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval(
+                uhat_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                xs_ok.as_ptr(),
+                fbuf.as_mut_ptr(),
+            ),
+            SPIR_NOT_SUPPORTED
+        );
+
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ns_ok.as_ptr(),
+                zbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                uhat_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ptr::null(),
+                zbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                uhat_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ns_ok.as_ptr(),
+                ptr::null_mut(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                uhat_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                0,
+                ns_ok.as_ptr(),
+                zbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(uhat_funcs, 99, 2, ns_ok.as_ptr(), zbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                uhat_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ns_bad.as_ptr(),
+                zbuf.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_funcs_batch_eval_matsu(
+                u_funcs,
+                SPIR_ORDER_ROW_MAJOR,
+                2,
+                ns_ok.as_ptr(),
+                zbuf.as_mut_ptr(),
+            ),
+            SPIR_NOT_SUPPORTED
+        );
+        assert!(fbuf.iter().all(|&x| x == -1.0));
+        assert!(zbuf.iter().all(|&z| z == Complex64::new(-1.0, -2.0)));
+
+        // spir_uhat_get_default_matsus: NULLs, negative params, wrong domain, too-short buffer
+        let mut required = -1;
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                uhat_funcs,
+                false,
+                false,
+                size,
+                0,
+                ptr::null_mut(),
+                &mut required,
+            ),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert!(required > 1);
+        let mut matsu_buf = vec![-9_i64; required as usize];
+        let mut n_out = 7;
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                ptr::null(),
+                false,
+                false,
+                size,
+                required,
+                matsu_buf.as_mut_ptr(),
+                &mut n_out,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                uhat_funcs,
+                false,
+                false,
+                size,
+                required,
+                matsu_buf.as_mut_ptr(),
+                ptr::null_mut(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                uhat_funcs,
+                false,
+                false,
+                -1,
+                required,
+                matsu_buf.as_mut_ptr(),
+                &mut n_out,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                uhat_funcs,
+                false,
+                false,
+                size,
+                -1,
+                matsu_buf.as_mut_ptr(),
+                &mut n_out,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                u_funcs,
+                false,
+                false,
+                size,
+                required,
+                matsu_buf.as_mut_ptr(),
+                &mut n_out,
+            ),
+            SPIR_NOT_SUPPORTED
+        );
+        assert_eq!(n_out, 7);
+        assert!(matsu_buf.iter().all(|&x| x == -9));
+
+        // Too-short buffer: sets required count, leaves buffer untouched
+        let mut reported = -1;
+        assert_eq!(
+            spir_uhat_get_default_matsus(
+                uhat_funcs,
+                false,
+                false,
+                size,
+                required - 1,
+                matsu_buf.as_mut_ptr(),
+                &mut reported,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(reported, required);
+        assert!(matsu_buf.iter().all(|&x| x == -9));
+
+        spir_funcs_release(uhat_funcs);
+        spir_funcs_release(u_funcs);
+        spir_basis_release(basis);
+        spir_kernel_release(kernel);
     }
 }
