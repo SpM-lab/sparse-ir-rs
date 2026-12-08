@@ -11,9 +11,9 @@
 //! - Memory: release, clone, is_assigned (via macro)
 
 use num_complex::Complex64;
-use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
+use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
 use crate::gemm::{get_backend_handle, spir_gemm_backend};
 use crate::status::status_from;
 use crate::types::{BasisType, SamplingType, spir_basis, spir_sampling};
@@ -22,13 +22,20 @@ use crate::utils::{
     read_matrix, validate_dims, validate_transform_dims,
 };
 use crate::{
-    SPIR_COMPUTATION_SUCCESS, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED, SPIR_STATISTICS_BOSONIC,
-    SPIR_STATISTICS_FERMIONIC, StatusCode,
+    SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED, SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC,
+    StatusCode,
 };
 use sparse_ir::fitters::InplaceFitter;
 use sparse_ir::freq::MatsubaraFreq;
+use sparse_ir::gemm::GemmBackendHandle;
 use sparse_ir::traits::StatisticsType;
-use sparse_ir::{Bosonic, Fermionic};
+use sparse_ir::{Bosonic, Fermionic, TypedTensorView, TypedTensorViewMut};
+
+fn make_sampling(inner: SamplingType) -> spir_sampling {
+    spir_sampling {
+        _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
+    }
+}
 
 /// Converts caller-supplied Matsubara indices, rejecting an invalid index
 /// before any sampling object is built.
@@ -55,26 +62,23 @@ fn matsubara_freqs<S: StatisticsType>(
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sampling_release(sampling: *mut spir_sampling) {
     if !sampling.is_null() {
-        unsafe {
-            let _ = Box::from_raw(sampling);
-        }
+        // SAFETY: a non-null `sampling` is a handle boxed by this library and
+        // released at most once by the caller; dropping it frees the inner
+        // SamplingType.
+        drop(unsafe { Box::from_raw(sampling) });
     }
 }
 
 /// Manual clone function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sampling_clone(src: *const spir_sampling) -> *mut spir_sampling {
-    if src.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(std::panic::AssertUnwindSafe(|| unsafe {
-        let src_ref = &*src;
-        let cloned = (*src_ref).clone();
-        Box::into_raw(Box::new(cloned))
-    }));
-
-    result.unwrap_or(std::ptr::null_mut())
+    let result = crate::ffi_call(|| {
+        // SAFETY: `src` is null or, by the C contract, an aligned live sampling
+        // handle.
+        let src = unsafe { obj(src) }.ok()?;
+        Some(Box::into_raw(Box::new(src.clone())))
+    });
+    result.ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
 /// Check if the sampling pointer is non-null.
@@ -126,112 +130,79 @@ pub extern "C" fn spir_tau_sampling_new(
     points: *const f64,
     status: *mut StatusCode,
 ) -> *mut spir_sampling {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        // Validate inputs
-        if b.is_null() || points.is_null() {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+    let build = || {
+        if points.is_null() || num_points <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        if num_points <= 0 {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
-        }
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle; `points` is non-null and `num_points > 0` (checked above),
+        // and the caller guarantees `points` holds `num_points` readable doubles.
+        let (basis_ref, points_slice) = unsafe {
+            (
+                obj(b)?,
+                std::slice::from_raw_parts(points, num_points as usize),
+            )
+        };
 
-        let basis_ref = unsafe { &*b };
-        let points_slice = unsafe { std::slice::from_raw_parts(points, num_points as usize) };
-
-        // Convert points to Vec
         let tau_points: Vec<f64> = points_slice.to_vec();
 
         // Create sampling based on basis statistics
         let sampling_type = match basis_ref.inner() {
             BasisType::LogisticFermionic(ir_basis) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     ir_basis.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauFermionic(Arc::new(tau_sampling))
             }
             BasisType::RegularizedBoseFermionic(ir_basis) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     ir_basis.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauFermionic(Arc::new(tau_sampling))
             }
             BasisType::LogisticBosonic(ir_basis) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     ir_basis.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauBosonic(Arc::new(tau_sampling))
             }
             BasisType::RegularizedBoseBosonic(ir_basis) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     ir_basis.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauBosonic(Arc::new(tau_sampling))
             }
             // DLR: tau sampling supported via Basis trait
             BasisType::DLRFermionic(dlr) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     dlr.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauFermionic(Arc::new(tau_sampling))
             }
             BasisType::DLRBosonic(dlr) => {
-                let tau_sampling = match sparse_ir::sampling::TauSampling::with_sampling_points(
+                let tau_sampling = sparse_ir::sampling::TauSampling::with_sampling_points(
                     dlr.as_ref(),
                     tau_points,
-                ) {
-                    Ok(sampling) => sampling,
-                    Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                };
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::TauBosonic(Arc::new(tau_sampling))
             }
         };
 
-        let inner = sampling_type;
-        let sampling = spir_sampling {
-            _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
-        };
-
-        (Box::into_raw(Box::new(sampling)), SPIR_COMPUTATION_SUCCESS)
-    }));
-
-    match result {
-        Ok((ptr, code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            ptr
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(make_sampling(sampling_type))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Creates a new Matsubara sampling object for sparse sampling in Matsubara frequencies
@@ -269,73 +240,62 @@ pub extern "C" fn spir_matsu_sampling_new(
     points: *const i64,
     status: *mut StatusCode,
 ) -> *mut spir_sampling {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        // Validate inputs
-        if b.is_null() || points.is_null() {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+    let build = || {
+        if points.is_null() || num_points <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        if num_points <= 0 {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
-        }
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle; `points` is non-null and `num_points > 0` (checked above),
+        // and the caller guarantees `points` holds `num_points` readable i64s.
+        let (basis_ref, points_slice) = unsafe {
+            (
+                obj(b)?,
+                std::slice::from_raw_parts(points, num_points as usize),
+            )
+        };
 
-        let basis_ref = unsafe { &*b };
-        let points_slice = unsafe { std::slice::from_raw_parts(points, num_points as usize) };
-
-        // Convert points to Vec
         let matsu_points: Vec<i64> = points_slice.to_vec();
 
         // Helper macro to reduce duplication. The indices are validated against
         // the basis statistics before the sampling object is built (#247).
         macro_rules! create_matsu_sampling {
             ($basis:expr, Fermionic) => {{
-                let matsu_freqs =
-                    match matsubara_freqs::<Fermionic>(&matsu_points, positive_only) {
-                        Ok(freqs) => freqs,
-                        Err(code) => return (std::ptr::null_mut(), code),
-                    };
+                let matsu_freqs = matsubara_freqs::<Fermionic>(&matsu_points, positive_only)?;
                 if positive_only {
-                    let matsu_sampling = match sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::with_sampling_points(
-                        $basis,
-                        matsu_freqs,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                    let matsu_sampling =
+                        sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::with_sampling_points(
+                            $basis,
+                            matsu_freqs,
+                        )
+                        .map_err(|e| status_from(&e))?;
                     SamplingType::MatsubaraPositiveOnlyFermionic(Arc::new(matsu_sampling))
                 } else {
-                    let matsu_sampling = match sparse_ir::matsubara_sampling::MatsubaraSampling::with_sampling_points(
-                        $basis,
-                        matsu_freqs,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                    let matsu_sampling =
+                        sparse_ir::matsubara_sampling::MatsubaraSampling::with_sampling_points(
+                            $basis,
+                            matsu_freqs,
+                        )
+                        .map_err(|e| status_from(&e))?;
                     SamplingType::MatsubaraFermionic(Arc::new(matsu_sampling))
                 }
             }};
             ($basis:expr, Bosonic) => {{
-                let matsu_freqs =
-                    match matsubara_freqs::<Bosonic>(&matsu_points, positive_only) {
-                        Ok(freqs) => freqs,
-                        Err(code) => return (std::ptr::null_mut(), code),
-                    };
+                let matsu_freqs = matsubara_freqs::<Bosonic>(&matsu_points, positive_only)?;
                 if positive_only {
-                    let matsu_sampling = match sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::with_sampling_points(
-                        $basis,
-                        matsu_freqs,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                    let matsu_sampling =
+                        sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::with_sampling_points(
+                            $basis,
+                            matsu_freqs,
+                        )
+                        .map_err(|e| status_from(&e))?;
                     SamplingType::MatsubaraPositiveOnlyBosonic(Arc::new(matsu_sampling))
                 } else {
-                    let matsu_sampling = match sparse_ir::matsubara_sampling::MatsubaraSampling::with_sampling_points(
-                        $basis,
-                        matsu_freqs,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                    let matsu_sampling =
+                        sparse_ir::matsubara_sampling::MatsubaraSampling::with_sampling_points(
+                            $basis,
+                            matsu_freqs,
+                        )
+                        .map_err(|e| status_from(&e))?;
                     SamplingType::MatsubaraBosonic(Arc::new(matsu_sampling))
                 }
             }};
@@ -364,32 +324,10 @@ pub extern "C" fn spir_matsu_sampling_new(
             }
         };
 
-        let inner = sampling_type;
-        let sampling = spir_sampling {
-            _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
-        };
-
-        (Box::into_raw(Box::new(sampling)), SPIR_COMPUTATION_SUCCESS)
-    }));
-
-    match result {
-        Ok((ptr, code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            ptr
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(make_sampling(sampling_type))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Creates a new tau sampling object with custom sampling points and pre-computed matrix
@@ -437,94 +375,55 @@ pub extern "C" fn spir_tau_sampling_new_with_matrix(
     matrix: *const f64,
     status: *mut StatusCode,
 ) -> *mut spir_sampling {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        // Validate inputs
-        if points.is_null() || matrix.is_null() {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
-        }
-        if num_points <= 0 || basis_size <= 0 {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+    let build = || {
+        if points.is_null() || matrix.is_null() || num_points <= 0 || basis_size <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
 
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT),
-        };
+        let mem_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
         let fermionic = match statistics {
             SPIR_STATISTICS_FERMIONIC => true,
             SPIR_STATISTICS_BOSONIC => false,
-            _ => return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT),
+            _ => return Err(SPIR_INVALID_ARGUMENT),
         };
         // The matrix must be addressable before `points` or `matrix` is read (#245).
-        let dims = match validate_dims::<f64>(&[num_points, basis_size]) {
-            Ok(dims) => dims,
-            Err(code) => return (std::ptr::null_mut(), code),
-        };
+        let dims = validate_dims::<f64>(&[num_points, basis_size])?;
 
         // SAFETY: `points` is non-null and `dims[0] == num_points > 0` (checked
         // above); the caller guarantees that `points` holds `num_points` elements.
         let points_slice = unsafe { std::slice::from_raw_parts(points, dims[0]) };
         // Without β only finiteness can be checked, not τ ∈ [-β, β] (#266).
         if !points_slice.iter().all(|tau| tau.is_finite()) {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+            return Err(SPIR_INVALID_ARGUMENT);
         }
         let tau_points: Vec<f64> = points_slice.to_vec();
 
         // SAFETY: `matrix` is non-null and `validate_dims` proved that `dims`
         // passes `checked_len::<f64>`; the caller guarantees that `matrix` holds
         // `num_points * basis_size` elements.
-        let matrix_tensor = match unsafe { read_matrix(matrix, dims[0], dims[1], mem_order) } {
-            Ok(m) => m,
-            Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-        };
-        // Create sampling based on statistics
+        let matrix_tensor = unsafe { read_matrix(matrix, dims[0], dims[1], mem_order) }
+            .map_err(|e| status_from(&e))?;
+
         let sampling_type = if fermionic {
-            let tau_sampling = match sparse_ir::sampling::TauSampling::<Fermionic>::from_matrix(
+            let tau_sampling = sparse_ir::sampling::TauSampling::<Fermionic>::from_matrix(
                 tau_points,
                 &matrix_tensor,
-            ) {
-                Ok(sampling) => sampling,
-                Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-            };
+            )
+            .map_err(|e| status_from(&e))?;
             SamplingType::TauFermionic(Arc::new(tau_sampling))
         } else {
-            let tau_sampling = match sparse_ir::sampling::TauSampling::<Bosonic>::from_matrix(
+            let tau_sampling = sparse_ir::sampling::TauSampling::<Bosonic>::from_matrix(
                 tau_points,
                 &matrix_tensor,
-            ) {
-                Ok(sampling) => sampling,
-                Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-            };
+            )
+            .map_err(|e| status_from(&e))?;
             SamplingType::TauBosonic(Arc::new(tau_sampling))
         };
 
-        let inner = sampling_type;
-        let sampling = spir_sampling {
-            _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
-        };
-
-        (Box::into_raw(Box::new(sampling)), SPIR_COMPUTATION_SUCCESS)
-    }));
-
-    match result {
-        Ok((ptr, code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            ptr
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(make_sampling(sampling_type))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Creates a new Matsubara sampling object with custom sampling points and pre-computed matrix
@@ -576,67 +475,21 @@ pub extern "C" fn spir_matsu_sampling_new_with_matrix(
     matrix: *const Complex64,
     status: *mut StatusCode,
 ) -> *mut spir_sampling {
-    use std::io::Write;
-    debug_println!(
-        "spir_matsu_sampling_new_with_matrix: start, order={}, statistics={}, basis_size={}, positive_only={}, num_points={}",
-        order,
-        statistics,
-        basis_size,
-        positive_only,
-        num_points
-    );
-    std::io::stderr().flush().ok();
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        use std::io::Write;
-        debug_println!("spir_matsu_sampling_new_with_matrix: inside catch_unwind");
-        std::io::stderr().flush().ok();
-        // Validate inputs
-        if points.is_null() || matrix.is_null() {
-            debug_eprintln!("spir_matsu_sampling_new_with_matrix: null pointer");
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+    let build = || {
+        if points.is_null() || matrix.is_null() || num_points <= 0 || basis_size <= 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        if num_points <= 0 || basis_size <= 0 {
-            debug_eprintln!(
-                "spir_matsu_sampling_new_with_matrix: invalid size, num_points={}, basis_size={}",
-                num_points,
-                basis_size
-            );
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
-        }
-        debug_println!("spir_matsu_sampling_new_with_matrix: input validation passed");
-        std::io::stderr().flush().ok();
 
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT),
-        };
+        let mem_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
         if statistics != SPIR_STATISTICS_FERMIONIC && statistics != SPIR_STATISTICS_BOSONIC {
-            return (std::ptr::null_mut(), SPIR_INVALID_ARGUMENT);
+            return Err(SPIR_INVALID_ARGUMENT);
         }
         // The matrix must be addressable before `points` or `matrix` is read (#245).
-        let dims = match validate_dims::<Complex64>(&[num_points, basis_size]) {
-            Ok(dims) => dims,
-            Err(code) => return (std::ptr::null_mut(), code),
-        };
+        let dims = validate_dims::<Complex64>(&[num_points, basis_size])?;
 
-        // Convert points to Vec<MatsubaraFreq>
-        debug_println!("spir_matsu_sampling_new_with_matrix: creating points slice...");
-        std::io::stderr().flush().ok();
         // SAFETY: `points` is non-null and `dims[0] == num_points > 0` (checked
         // above); the caller guarantees that `points` holds `num_points` elements.
         let points_slice = unsafe { std::slice::from_raw_parts(points, dims[0]) };
-        debug_println!(
-            "spir_matsu_sampling_new_with_matrix: points slice created, len = {}",
-            points_slice.len()
-        );
-        std::io::stderr().flush().ok();
-        let matsu_points: Vec<i64> = points_slice.to_vec();
-        debug_println!(
-            "spir_matsu_sampling_new_with_matrix: matsu_points created, len = {}",
-            matsu_points.len()
-        );
-        std::io::stderr().flush().ok();
 
         // Validate the statistics and every index before the matrix is read or
         // anything is built (#247).
@@ -646,147 +499,61 @@ pub extern "C" fn spir_matsu_sampling_new_with_matrix(
         }
         let matsu_freqs = match statistics {
             SPIR_STATISTICS_FERMIONIC => {
-                matsubara_freqs(&matsu_points, positive_only).map(MatsuFreqs::Fermionic)
+                matsubara_freqs(points_slice, positive_only).map(MatsuFreqs::Fermionic)?
             }
             SPIR_STATISTICS_BOSONIC => {
-                matsubara_freqs(&matsu_points, positive_only).map(MatsuFreqs::Bosonic)
+                matsubara_freqs(points_slice, positive_only).map(MatsuFreqs::Bosonic)?
             }
-            _ => Err(SPIR_INVALID_ARGUMENT),
-        };
-        let matsu_freqs = match matsu_freqs {
-            Ok(freqs) => freqs,
-            Err(code) => return (std::ptr::null_mut(), code),
+            _ => return Err(SPIR_INVALID_ARGUMENT),
         };
 
-        // Convert matrix to Tensor using the new helper function
-        debug_println!(
-            "spir_matsu_sampling_new_with_matrix: dims = {:?}, mem_order = {:?}",
-            dims,
-            mem_order
-        );
-        std::io::stderr().flush().ok();
-
-        debug_println!("spir_matsu_sampling_new_with_matrix: reading tensor from buffer...");
-        std::io::stderr().flush().ok();
         // SAFETY: `matrix` is non-null and `validate_dims` proved that `dims`
         // passes `checked_len::<Complex64>`; the caller guarantees that `matrix`
         // holds `num_points * basis_size` elements.
-        let matrix_tensor = match unsafe { read_matrix(matrix, dims[0], dims[1], mem_order) } {
-            Ok(m) => m,
-            Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-        };
-        debug_println!(
-            "spir_matsu_sampling_new_with_matrix: matrix_tensor created, shape = {:?}",
-            matrix_tensor.shape()
-        );
-        std::io::stderr().flush().ok();
+        let matrix_tensor = unsafe { read_matrix(matrix, dims[0], dims[1], mem_order) }
+            .map_err(|e| status_from(&e))?;
 
-        // Create sampling based on statistics and positive_only
-        debug_println!(
-            "spir_matsu_sampling_new_with_matrix: creating sampling, statistics={}, positive_only={}",
-            statistics,
-            positive_only
-        );
-        std::io::stderr().flush().ok();
         let sampling_type = match (matsu_freqs, positive_only) {
             (MatsuFreqs::Fermionic(matsu_freqs), true) => {
-                debug_println!("spir_matsu_sampling_new_with_matrix: Fermionic, positive-only");
-                std::io::stderr().flush().ok();
-                // Fermionic, positive-only
-                debug_println!(
-                    "spir_matsu_sampling_new_with_matrix: matsu_freqs created, len = {}",
-                    matsu_freqs.len()
-                );
-                std::io::stderr().flush().ok();
-                debug_println!("spir_matsu_sampling_new_with_matrix: calling from_matrix...");
-                std::io::stderr().flush().ok();
                 let matsu_sampling =
-                    match sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::from_matrix(
+                    sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::from_matrix(
                         matsu_freqs,
                         &matrix_tensor,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
-                debug_println!("spir_matsu_sampling_new_with_matrix: from_matrix returned");
-                std::io::stderr().flush().ok();
+                    )
+                    .map_err(|e| status_from(&e))?;
                 SamplingType::MatsubaraPositiveOnlyFermionic(Arc::new(matsu_sampling))
             }
             (MatsuFreqs::Fermionic(matsu_freqs), false) => {
-                debug_println!("spir_matsu_sampling_new_with_matrix: Fermionic, full range");
-                std::io::stderr().flush().ok();
-                // Fermionic, full range
-                debug_println!(
-                    "spir_matsu_sampling_new_with_matrix: matsu_freqs created, len = {}",
-                    matsu_freqs.len()
-                );
-                std::io::stderr().flush().ok();
-                debug_println!("spir_matsu_sampling_new_with_matrix: calling from_matrix...");
-                std::io::stderr().flush().ok();
-                let matsu_sampling =
-                    match sparse_ir::matsubara_sampling::MatsubaraSampling::from_matrix(
-                        matsu_freqs,
-                        &matrix_tensor,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
-                debug_println!("spir_matsu_sampling_new_with_matrix: from_matrix returned");
-                std::io::stderr().flush().ok();
+                let matsu_sampling = sparse_ir::matsubara_sampling::MatsubaraSampling::from_matrix(
+                    matsu_freqs,
+                    &matrix_tensor,
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::MatsubaraFermionic(Arc::new(matsu_sampling))
             }
             (MatsuFreqs::Bosonic(matsu_freqs), true) => {
-                // Bosonic, positive-only
                 let matsu_sampling =
-                    match sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::from_matrix(
+                    sparse_ir::matsubara_sampling::MatsubaraSamplingPositiveOnly::from_matrix(
                         matsu_freqs,
                         &matrix_tensor,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                    )
+                    .map_err(|e| status_from(&e))?;
                 SamplingType::MatsubaraPositiveOnlyBosonic(Arc::new(matsu_sampling))
             }
             (MatsuFreqs::Bosonic(matsu_freqs), false) => {
-                // Bosonic, full range
-                let matsu_sampling =
-                    match sparse_ir::matsubara_sampling::MatsubaraSampling::from_matrix(
-                        matsu_freqs,
-                        &matrix_tensor,
-                    ) {
-                        Ok(sampling) => sampling,
-                        Err(e) => return (std::ptr::null_mut(), status_from(&e)),
-                    };
+                let matsu_sampling = sparse_ir::matsubara_sampling::MatsubaraSampling::from_matrix(
+                    matsu_freqs,
+                    &matrix_tensor,
+                )
+                .map_err(|e| status_from(&e))?;
                 SamplingType::MatsubaraBosonic(Arc::new(matsu_sampling))
             }
         };
 
-        let inner = sampling_type;
-        let sampling = spir_sampling {
-            _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
-        };
-
-        (Box::into_raw(Box::new(sampling)), SPIR_COMPUTATION_SUCCESS)
-    }));
-
-    match result {
-        Ok((ptr, code)) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = code;
-                }
-            }
-            ptr
-        }
-        Err(_) => {
-            if !status.is_null() {
-                unsafe {
-                    *status = crate::SPIR_INTERNAL_ERROR;
-                }
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(make_sampling(sampling_type))
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 // ============================================================================
@@ -819,14 +586,12 @@ pub extern "C" fn spir_sampling_get_npoints(
     s: *const spir_sampling,
     num_points: *mut libc::c_int,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || num_points.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // sampling handle and an aligned writable `c_int`.
+        let (sampling, num_points) = unsafe { (obj(s)?, Out::new(num_points)?) };
 
-        let sampling_ref = unsafe { &*s };
-
-        let n_points = match sampling_ref.inner() {
+        let n_points = match sampling.inner() {
             SamplingType::TauFermionic(tau) => tau.n_sampling_points(),
             SamplingType::TauBosonic(tau) => tau.n_sampling_points(),
             SamplingType::MatsubaraFermionic(matsu) => matsu.n_sampling_points(),
@@ -835,13 +600,9 @@ pub extern "C" fn spir_sampling_get_npoints(
             SamplingType::MatsubaraPositiveOnlyBosonic(matsu) => matsu.n_sampling_points(),
         };
 
-        unsafe {
-            *num_points = n_points as libc::c_int;
-        }
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+        num_points.write(n_points as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Gets the imaginary time (τ) sampling points used in the specified sampling object.
@@ -869,31 +630,25 @@ pub extern "C" fn spir_sampling_get_npoints(
 /// - [`spir_sampling_get_npoints`]
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sampling_get_taus(s: *const spir_sampling, points: *mut f64) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || points.is_null() {
-            return SPIR_INVALID_ARGUMENT;
+    status_call(|| {
+        // SAFETY: `s` is null or, by the C contract, an aligned live sampling
+        // handle.
+        let sampling = unsafe { obj(s)? };
+        if points.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
 
-        let sampling_ref = unsafe { &*s };
-
-        match sampling_ref.inner() {
-            SamplingType::TauFermionic(tau) => {
-                let tau_points = tau.sampling_points();
-                let out_slice = unsafe { std::slice::from_raw_parts_mut(points, tau_points.len()) };
-                out_slice.copy_from_slice(tau_points);
-                SPIR_COMPUTATION_SUCCESS
-            }
-            SamplingType::TauBosonic(tau) => {
-                let tau_points = tau.sampling_points();
-                let out_slice = unsafe { std::slice::from_raw_parts_mut(points, tau_points.len()) };
-                out_slice.copy_from_slice(tau_points);
-                SPIR_COMPUTATION_SUCCESS
-            }
-            _ => SPIR_NOT_SUPPORTED,
-        }
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+        let tau_points = match sampling.inner() {
+            SamplingType::TauFermionic(tau) => tau.sampling_points(),
+            SamplingType::TauBosonic(tau) => tau.sampling_points(),
+            _ => return Err(SPIR_NOT_SUPPORTED),
+        };
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with `tau_points`, and holds at least
+        // `spir_sampling_get_npoints(s) == tau_points.len()` doubles (the C contract).
+        unsafe { write_slice(points, tau_points) };
+        Ok(())
+    })
 }
 
 /// Gets the Matsubara frequency sampling points
@@ -942,55 +697,36 @@ pub extern "C" fn spir_sampling_get_matsus(
     s: *const spir_sampling,
     points: *mut i64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || points.is_null() {
-            return SPIR_INVALID_ARGUMENT;
+    status_call(|| {
+        // SAFETY: `s` is null or, by the C contract, an aligned live sampling
+        // handle.
+        let sampling = unsafe { obj(s)? };
+        if points.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
 
-        let sampling_ref = unsafe { &*s };
-
-        match sampling_ref.inner() {
+        let matsu_points: Vec<i64> = match sampling.inner() {
             SamplingType::MatsubaraFermionic(matsu) => {
-                let matsu_freqs = matsu.sampling_points();
-                let out_slice =
-                    unsafe { std::slice::from_raw_parts_mut(points, matsu_freqs.len()) };
-                for (i, freq) in matsu_freqs.iter().enumerate() {
-                    out_slice[i] = freq.n();
-                }
-                SPIR_COMPUTATION_SUCCESS
+                matsu.sampling_points().iter().map(|f| f.n()).collect()
             }
             SamplingType::MatsubaraBosonic(matsu) => {
-                let matsu_freqs = matsu.sampling_points();
-                let out_slice =
-                    unsafe { std::slice::from_raw_parts_mut(points, matsu_freqs.len()) };
-                for (i, freq) in matsu_freqs.iter().enumerate() {
-                    out_slice[i] = freq.n();
-                }
-                SPIR_COMPUTATION_SUCCESS
+                matsu.sampling_points().iter().map(|f| f.n()).collect()
             }
             SamplingType::MatsubaraPositiveOnlyFermionic(matsu) => {
-                let matsu_freqs = matsu.sampling_points();
-                let out_slice =
-                    unsafe { std::slice::from_raw_parts_mut(points, matsu_freqs.len()) };
-                for (i, freq) in matsu_freqs.iter().enumerate() {
-                    out_slice[i] = freq.n();
-                }
-                SPIR_COMPUTATION_SUCCESS
+                matsu.sampling_points().iter().map(|f| f.n()).collect()
             }
             SamplingType::MatsubaraPositiveOnlyBosonic(matsu) => {
-                let matsu_freqs = matsu.sampling_points();
-                let out_slice =
-                    unsafe { std::slice::from_raw_parts_mut(points, matsu_freqs.len()) };
-                for (i, freq) in matsu_freqs.iter().enumerate() {
-                    out_slice[i] = freq.n();
-                }
-                SPIR_COMPUTATION_SUCCESS
+                matsu.sampling_points().iter().map(|f| f.n()).collect()
             }
-            _ => SPIR_NOT_SUPPORTED,
-        }
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+            _ => return Err(SPIR_NOT_SUPPORTED),
+        };
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `matsu_points`, and holds
+        // at least `spir_sampling_get_npoints(s) == matsu_points.len()` i64s
+        // (the C contract).
+        unsafe { write_slice(points, &matsu_points) };
+        Ok(())
+    })
 }
 
 /// Gets the condition number of the least-squares problem that fitting solves.
@@ -1039,35 +775,112 @@ pub extern "C" fn spir_sampling_get_cond_num(
     s: *const spir_sampling,
     cond_num: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || cond_num.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        let sampling_ref = unsafe { &*s };
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // sampling handle and an aligned writable double.
+        let (sampling, cond_num) = unsafe { (obj(s)?, Out::new(cond_num)?) };
 
         // The core reports the condition number of the matrix its fitter
         // solves with, from the SVD it caches for fitting.
-        let condition_number = match sampling_ref.inner() {
+        let condition_number = match sampling.inner() {
             SamplingType::TauFermionic(tau) => tau.condition_number(),
             SamplingType::TauBosonic(tau) => tau.condition_number(),
             SamplingType::MatsubaraFermionic(matsu) => matsu.condition_number(),
             SamplingType::MatsubaraBosonic(matsu) => matsu.condition_number(),
             SamplingType::MatsubaraPositiveOnlyFermionic(matsu) => matsu.condition_number(),
             SamplingType::MatsubaraPositiveOnlyBosonic(matsu) => matsu.condition_number(),
-        };
-        let condition_number = match condition_number {
-            Ok(value) => value,
-            Err(e) => return status_from(&e),
-        };
-
-        unsafe {
-            *cond_num = condition_number;
         }
-        SPIR_COMPUTATION_SUCCESS
-    }));
+        .map_err(|e| status_from(&e))?;
 
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+        cond_num.write(condition_number);
+        Ok(())
+    })
+}
+
+/// Shared body of `spir_sampling_{eval,fit}_*`: validates all pointers,
+/// extents, and disjointness before constructing zero-copy tensor views over
+/// the caller's buffers.
+#[allow(clippy::too_many_arguments)]
+fn sampling_transform<
+    Tin: sparse_ir::TensorScalar + std::panic::RefUnwindSafe,
+    Tout: sparse_ir::TensorScalar + std::panic::RefUnwindSafe,
+>(
+    s: *const spir_sampling,
+    backend: *const spir_gemm_backend,
+    order: libc::c_int,
+    ndim: libc::c_int,
+    input_dims: *const libc::c_int,
+    target_dim: libc::c_int,
+    input: *const Tin,
+    out: *mut Tout,
+    is_fit: bool,
+    apply: impl FnOnce(
+        &SamplingType,
+        Option<&GemmBackendHandle>,
+        &TypedTensorView<'_, Tin>,
+        usize,
+        &mut TypedTensorViewMut<'_, Tout>,
+    ) -> sparse_ir::Result<()>
+    + std::panic::UnwindSafe,
+) -> StatusCode {
+    status_call(|| {
+        // SAFETY: `s` is null or, by the C contract, an aligned live sampling
+        // handle.
+        let sampling = unsafe { obj(s)? };
+        if input_dims.is_null() || input.is_null() || out.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let mem_order = MemoryOrder::from_c_int(order).map_err(|()| SPIR_INVALID_ARGUMENT)?;
+
+        let sampling_inner = sampling.inner();
+
+        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
+        // caller guarantees that it points to `ndim` readable elements.
+        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
+        let (n_in, n_out) = if is_fit {
+            (sampling_inner.n_points(), sampling_inner.basis_size())
+        } else {
+            (sampling_inner.basis_size(), sampling_inner.n_points())
+        };
+        // Validate every extent before any view is built over `input` or `out`.
+        // For column-major, this also reverses dims and adjusts target_dim.
+        let dims = validate_transform_dims::<Tin, Tout>(
+            dims_slice,
+            target_dim as usize,
+            mem_order,
+            n_in,
+            n_out,
+        )?;
+
+        // The two buffers must be disjoint before either view exists: the
+        // transform reads `input` while it writes `out` (#366).
+        ensure_disjoint_buffers(&dims, input, out).map_err(|e| status_from(&e))?;
+
+        // Create zero-copy views directly over the caller's buffers.
+        // SAFETY: `validate_transform_dims` proved that both shapes have
+        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
+        // do not overlap; the caller guarantees that `input` and `out` hold
+        // that many elements, and `backend` is null or a live `spir_gemm_backend`.
+        let (input_view, mut output_view, backend_handle) = unsafe {
+            (
+                create_view_from_ptr(input, &dims.input).map_err(|e| status_from(&e))?,
+                create_view_mut_from_ptr(out, &dims.output).map_err(|e| status_from(&e))?,
+                get_backend_handle(backend),
+            )
+        };
+
+        apply(
+            sampling_inner,
+            backend_handle,
+            &input_view,
+            dims.target_dim,
+            &mut output_view,
+        )
+        .map_err(|e| status_from(&e))
+    })
 }
 
 // ============================================================================
@@ -1140,78 +953,18 @@ pub extern "C" fn spir_sampling_eval_dd(
     input: *const f64,
     out: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        // Validate inputs
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<f64, f64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.basis_size(),
-            sampling_inner.n_points(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Evaluate using InplaceFitter (zero-copy: writes directly to output buffer)
-        if let Err(e) = InplaceFitter::evaluate_nd_dd_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        false,
+        InplaceFitter::evaluate_nd_dd_to,
+    )
 }
 
 /// Evaluate basis coefficients at sampling points (double → complex)
@@ -1253,78 +1006,18 @@ pub extern "C" fn spir_sampling_eval_dz(
     input: *const f64,
     out: *mut Complex64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        // Validate inputs
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<f64, Complex64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.basis_size(),
-            sampling_inner.n_points(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Evaluate using InplaceFitter (dz: real → complex)
-        if let Err(e) = InplaceFitter::evaluate_nd_dz_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        false,
+        InplaceFitter::evaluate_nd_dz_to,
+    )
 }
 
 /// Evaluate basis coefficients at sampling points (complex → complex)
@@ -1366,77 +1059,18 @@ pub extern "C" fn spir_sampling_eval_zz(
     input: *const Complex64,
     out: *mut Complex64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<Complex64, Complex64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.basis_size(),
-            sampling_inner.n_points(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Evaluate using InplaceFitter (zz: complex → complex)
-        if let Err(e) = InplaceFitter::evaluate_nd_zz_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        false,
+        InplaceFitter::evaluate_nd_zz_to,
+    )
 }
 
 // ============================================================================
@@ -1509,77 +1143,18 @@ pub extern "C" fn spir_sampling_fit_dd(
     input: *const f64,
     out: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<f64, f64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.n_points(),
-            sampling_inner.basis_size(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Fit using InplaceFitter (dd: real → real)
-        if let Err(e) = InplaceFitter::fit_nd_dd_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        true,
+        InplaceFitter::fit_nd_dd_to,
+    )
 }
 
 /// Fits values at sampling points to basis coefficients (complex to complex version).
@@ -1623,77 +1198,18 @@ pub extern "C" fn spir_sampling_fit_zz(
     input: *const Complex64,
     out: *mut Complex64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<Complex64, Complex64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.n_points(),
-            sampling_inner.basis_size(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Fit using InplaceFitter (zz: complex → complex)
-        if let Err(e) = InplaceFitter::fit_nd_zz_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        true,
+        InplaceFitter::fit_nd_zz_to,
+    )
 }
 
 /// Fit basis coefficients from Matsubara sampling points (complex input, real output)
@@ -1768,85 +1284,24 @@ pub extern "C" fn spir_sampling_fit_zd(
     input: *const Complex64,
     out: *mut f64,
 ) -> StatusCode {
-    let result = crate::ffi_call(AssertUnwindSafe(|| {
-        if s.is_null() || input_dims.is_null() || input.is_null() || out.is_null() {
-            return SPIR_INVALID_ARGUMENT;
-        }
-        if ndim <= 0 || target_dim < 0 || target_dim >= ndim {
-            return SPIR_INVALID_ARGUMENT;
-        }
-
-        // Parse order
-        let mem_order = match MemoryOrder::from_c_int(order) {
-            Ok(o) => o,
-            Err(_) => return SPIR_INVALID_ARGUMENT,
-        };
-
-        let sampling_ref = unsafe { &*s };
-        let sampling_inner = sampling_ref.inner();
-
-        // SAFETY: `input_dims` is non-null and `ndim > 0` (checked above); the
-        // caller guarantees that it points to `ndim` readable elements.
-        let dims_slice = unsafe { std::slice::from_raw_parts(input_dims, ndim as usize) };
-        // Validate every extent before any view is built over `input` or `out`.
-        // For column-major, this also reverses dims and adjusts target_dim.
-        let dims = match validate_transform_dims::<Complex64, f64>(
-            dims_slice,
-            target_dim as usize,
-            mem_order,
-            sampling_inner.n_points(),
-            sampling_inner.basis_size(),
-        ) {
-            Ok(dims) => dims,
-            Err(code) => return code,
-        };
-
-        // The two buffers must be disjoint before either view exists: the
-        // transform reads `input` while it writes `out` (#366).
-        if let Err(e) = ensure_disjoint_buffers(&dims, input, out) {
-            return status_from(&e);
-        }
-
-        // Create zero-copy views directly over the caller's buffers.
-        // SAFETY: `validate_transform_dims` proved that both shapes have
-        // addressable sizes and `ensure_disjoint_buffers` that the two ranges
-        // do not overlap; the caller guarantees that `input` and `out` hold
-        // that many elements.
-        let input_view = match unsafe { create_view_from_ptr(input, &dims.input) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-        let mut output_view = match unsafe { create_view_mut_from_ptr(out, &dims.output) } {
-            Ok(v) => v,
-            Err(e) => return status_from(&e),
-        };
-
-        // Get backend handle (NULL means use default)
-        let backend_handle = unsafe { get_backend_handle(backend) };
-
-        // Fit using InplaceFitter (zd: complex → real)
-        // The least-squares solution over real coefficients; for points
-        // symmetric in ±n, such as the default ones, it equals the real part
-        // of the complex solution.
-        if let Err(e) = InplaceFitter::fit_nd_zd_to(
-            sampling_inner,
-            backend_handle,
-            &input_view,
-            dims.target_dim,
-            &mut output_view,
-        ) {
-            return status_from(&e);
-        }
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(crate::SPIR_INTERNAL_ERROR)
+    sampling_transform(
+        s,
+        backend,
+        order,
+        ndim,
+        input_dims,
+        target_dim,
+        input,
+        out,
+        true,
+        InplaceFitter::fit_nd_zd_to,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::SPIR_COMPUTATION_SUCCESS;
 
     #[test]
     fn test_tau_sampling_creation() {
@@ -1913,6 +1368,412 @@ mod tests {
 
         // Clean up
         crate::spir_sampling_release(sampling);
+        crate::spir_basis_release(basis);
+        crate::spir_sve_result_release(sve);
+        crate::spir_kernel_release(kernel);
+    }
+
+    /// The status of each invalid argument, and that a failing call leaves
+    /// the caller's buffers alone
+    #[test]
+    fn test_sampling_invalid_arguments() {
+        use crate::{
+            SPIR_INPUT_DIMENSION_MISMATCH, SPIR_INTERNAL_ERROR, SPIR_INVALID_DIMENSION,
+            SPIR_ORDER_ROW_MAJOR,
+        };
+        use std::ptr;
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = crate::spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let sve = crate::spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let basis = crate::spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            10.0,
+            1.0,
+            1e-6,
+            kernel,
+            sve,
+            4,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let tau_pts = [1.0, 2.0, 3.0, 4.0];
+        let matsu_pts = [-3_i64, -1, 1, 3];
+        let real_mat = [1.0, 0.0, 0.0, 1.0];
+        let cplx_mat = [
+            Complex64::new(1.0, 0.0),
+            Complex64::new(0.0, 0.0),
+            Complex64::new(0.0, 0.0),
+            Complex64::new(1.0, 0.0),
+        ];
+
+        // Constructors with NULL status return NULL
+        assert!(spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), ptr::null_mut()).is_null());
+        assert!(
+            spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), ptr::null_mut()).is_null()
+        );
+        assert!(
+            spir_tau_sampling_new_with_matrix(
+                SPIR_ORDER_ROW_MAJOR,
+                SPIR_STATISTICS_FERMIONIC,
+                2,
+                2,
+                tau_pts.as_ptr(),
+                real_mat.as_ptr(),
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+        assert!(
+            spir_matsu_sampling_new_with_matrix(
+                SPIR_ORDER_ROW_MAJOR,
+                SPIR_STATISTICS_FERMIONIC,
+                2,
+                false,
+                2,
+                matsu_pts.as_ptr(),
+                cplx_mat.as_ptr(),
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+
+        // Constructors with NULL inputs or invalid parameters set SPIR_INVALID_ARGUMENT
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_tau_sampling_new(ptr::null(), 4, tau_pts.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_tau_sampling_new(basis, 4, ptr::null(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_tau_sampling_new(basis, 0, tau_pts.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        let nan_pts = [1.0, f64::NAN, 3.0, 4.0];
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_tau_sampling_new(basis, 4, nan_pts.as_ptr(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_matsu_sampling_new(ptr::null(), false, 4, matsu_pts.as_ptr(), &mut status)
+                .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(spir_matsu_sampling_new(basis, false, 4, ptr::null(), &mut status).is_null());
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_matsu_sampling_new(basis, false, 0, matsu_pts.as_ptr(), &mut status).is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_tau_sampling_new_with_matrix(
+                99,
+                SPIR_STATISTICS_FERMIONIC,
+                2,
+                2,
+                tau_pts.as_ptr(),
+                real_mat.as_ptr(),
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_matsu_sampling_new_with_matrix(
+                SPIR_ORDER_ROW_MAJOR,
+                99,
+                2,
+                false,
+                2,
+                matsu_pts.as_ptr(),
+                cplx_mat.as_ptr(),
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // Lifecycle helpers with NULL
+        assert_eq!(spir_sampling_is_assigned(ptr::null()), 0);
+        assert!(spir_sampling_clone(ptr::null()).is_null());
+        spir_sampling_release(ptr::null_mut());
+
+        // Build valid tau and matsu sampling objects
+        status = SPIR_INTERNAL_ERROR;
+        let tau_s = spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        status = SPIR_INTERNAL_ERROR;
+        let matsu_s = spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        // Introspection: NULL handle, NULL output, wrong domain leave sentinels untouched
+        let mut n = 7;
+        let mut cond = 7.0;
+        let mut fbuf = [-1.0; 4];
+        let mut ibuf = [-9_i64; 4];
+        assert_eq!(
+            spir_sampling_get_npoints(ptr::null(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_npoints(tau_s, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_cond_num(ptr::null(), &mut cond),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_cond_num(tau_s, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_taus(ptr::null(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_taus(tau_s, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_taus(matsu_s, fbuf.as_mut_ptr()),
+            SPIR_NOT_SUPPORTED
+        );
+        assert_eq!(
+            spir_sampling_get_matsus(ptr::null(), ibuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_matsus(matsu_s, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_get_matsus(tau_s, ibuf.as_mut_ptr()),
+            SPIR_NOT_SUPPORTED
+        );
+        assert_eq!(n, 7);
+        assert_eq!(cond, 7.0);
+        assert!(fbuf.iter().all(|&x| x == -1.0));
+        assert!(ibuf.iter().all(|&x| x == -9));
+
+        // Eval / fit: NULL pointers, invalid ndim/target_dim/order, bad dims, aliasing leave out untouched
+        let dims_ok = [4_i32];
+        let dims_bad_ext = [0_i32];
+        let dims_mismatch = [3_i32];
+        let din = [1.0, 2.0, 3.0, 4.0];
+        let zin = [Complex64::new(1.0, 0.5); 4];
+        let mut dout = [-1.0; 4];
+        let mut zout = [Complex64::new(-1.0, -2.0); 4];
+
+        assert_eq!(
+            spir_sampling_eval_dd(
+                ptr::null(),
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                ptr::null(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                ptr::null(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                din.as_ptr(),
+                ptr::null_mut(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                99,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                0,
+                dims_ok.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                1,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_bad_ext.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_DIMENSION
+        );
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_mismatch.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INPUT_DIMENSION_MISMATCH
+        );
+        // Overlapping input and output buffer is rejected before writing
+        assert_eq!(
+            spir_sampling_eval_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                dout.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_eval_dz(
+                matsu_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_mismatch.as_ptr(),
+                0,
+                din.as_ptr(),
+                zout.as_mut_ptr(),
+            ),
+            SPIR_INPUT_DIMENSION_MISMATCH
+        );
+        assert_eq!(
+            spir_sampling_eval_zz(
+                matsu_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                -1,
+                zin.as_ptr(),
+                zout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_fit_dd(
+                tau_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_mismatch.as_ptr(),
+                0,
+                din.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INPUT_DIMENSION_MISMATCH
+        );
+        assert_eq!(
+            spir_sampling_fit_zz(
+                matsu_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_ok.as_ptr(),
+                0,
+                zout.as_ptr(),
+                zout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_sampling_fit_zd(
+                matsu_s,
+                ptr::null(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                dims_bad_ext.as_ptr(),
+                0,
+                zin.as_ptr(),
+                dout.as_mut_ptr(),
+            ),
+            SPIR_INVALID_DIMENSION
+        );
+        assert!(dout.iter().all(|&x| x == -1.0));
+        assert!(zout.iter().all(|&z| z == Complex64::new(-1.0, -2.0)));
+
+        spir_sampling_release(matsu_s);
+        spir_sampling_release(tau_s);
         crate::spir_basis_release(basis);
         crate::spir_sve_result_release(sve);
         crate::spir_kernel_release(kernel);
