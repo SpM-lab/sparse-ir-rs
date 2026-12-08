@@ -38,6 +38,7 @@ const WMAX: f64 = 1.0;
 const LAMBDA: f64 = 1e4;
 const BETA: f64 = LAMBDA / WMAX;
 const EPS: f64 = 1e-15;
+const EPS_VERIFIED: f64 = 1e-10;
 
 fn main() -> Result<(), Box<dyn Error>> {
     independent()?;
@@ -173,6 +174,34 @@ fn main() -> Result<(), Box<dyn Error>> {
     table.push("accuracy", vec![basis.accuracy()]);
     write_table(&output_path(EXAMPLE, "summary")?, &table)?;
 
+    verified_eps10()?;
+
+    Ok(())
+}
+
+/// Second IR-derived DLR case at `eps = 1e-10`, below the SVD conditioning
+/// cliff of the `eps = 1e-15` basis, used by `verification.rs` to check `c_p`
+/// against the Python reference at `1e-13`.
+fn verified_eps10() -> Result<(), Box<dyn Error>> {
+    let kernel = LogisticKernel::new(BETA * WMAX)?;
+    let basis =
+        FiniteTempBasis::<LogisticKernel, Fermionic>::new(kernel, BETA, Some(EPS_VERIFIED), None)?;
+    let (_rho_l, g_l) = semicircle_coefficients(&basis);
+    let dlr = DiscreteLehmannRepresentation::<Fermionic>::from_ir(&basis)?;
+    let poles = dlr.poles().to_vec();
+    let g_l_tensor = TypedTensor::from_vec_col_major(vec![basis.size()], g_l)?;
+    let c_p = dlr.from_ir_nd::<f64>(None, &g_l_tensor, 0)?;
+
+    let mut table = Table::new(provenance(EXAMPLE));
+    table.push("p", (0..poles.len()).map(|p| p as f64).collect::<Vec<_>>());
+    table.push("pole", poles.clone());
+    table.push(
+        "c_p",
+        (0..poles.len())
+            .map(|p| *c_p.get(&[p]).unwrap())
+            .collect::<Vec<_>>(),
+    );
+    write_table(&output_path(EXAMPLE, "dlr_coefficients_eps10")?, &table)?;
     Ok(())
 }
 

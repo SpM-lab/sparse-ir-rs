@@ -4,9 +4,9 @@ use crate::error::{Error, Result};
 use crate::fitters::common::compute_pinv_truncated;
 use num_complex::Complex;
 use sparse_ir_core::fpu_check::FpuGuard;
-use tenferro_cpu::CpuBackend;
-use tenferro_linalg::TypedTensorLinalgExt;
-use tenferro_tensor::{BackendSessionHost, TypedTensor};
+use tenferro_cpu::CpuEngine;
+use tenferro_linalg::{Eig, LinalgOps, Svd};
+use tenferro_tensor::TypedTensor;
 
 type C64 = Complex<f64>;
 
@@ -15,12 +15,13 @@ type C64 = Complex<f64>;
 pub(crate) fn svd_s_vh(a: &[C64], n: usize, m: usize) -> Result<(Vec<f64>, Vec<C64>)> {
     let _guard = FpuGuard::new_protect_computation();
     let tensor = TypedTensor::<C64>::from_vec_col_major(vec![n, m], a.to_vec())?;
-    let mut host = CpuBackend::new();
-    let (_u, s, vt) = host
-        .with_backend_session(|session| tensor.svd(session))
-        .map_err(|e| Error::DecompositionFailed {
-            reason: format!("the SVD of the {n} x {m} Hankel matrix failed: {e}"),
-        })?;
+    let mut engine = CpuEngine::serial();
+    let Svd { s, vh: vt, .. } =
+        tensor
+            .svd(&mut engine)
+            .map_err(|e| Error::DecompositionFailed {
+                reason: format!("the SVD of the {n} x {m} Hankel matrix failed: {e}"),
+            })?;
     let k = n.min(m);
     let ld = vt.shape()[0];
     let vt = vt.host_data()?;
@@ -52,9 +53,9 @@ pub(crate) fn eigvals(a: &[C64], r: usize) -> Result<Vec<C64>> {
     }
     let _guard = FpuGuard::new_protect_computation();
     let tensor = TypedTensor::<C64>::from_vec_col_major(vec![r, r], a.to_vec())?;
-    let mut host = CpuBackend::new();
-    let (values, _vectors) = host
-        .with_backend_session(|session| tensor.eig(session))
+    let mut engine = CpuEngine::serial();
+    let Eig { values, .. } = tensor
+        .eig(&mut engine)
         .map_err(|e| Error::DecompositionFailed {
             reason: format!("the eigendecomposition of the {r} x {r} shift matrix failed: {e}"),
         })?;
