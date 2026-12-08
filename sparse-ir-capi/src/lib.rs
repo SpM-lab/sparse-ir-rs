@@ -23,6 +23,7 @@ mod minipole;
 mod sampling;
 mod status;
 mod sve;
+mod threadpool;
 mod types;
 mod utils;
 
@@ -35,6 +36,7 @@ pub use kernel::*;
 pub use minipole::*;
 pub use sampling::*;
 pub use sve::*;
+pub use threadpool::*;
 pub use types::*;
 pub use utils::*;
 

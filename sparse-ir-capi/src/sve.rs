@@ -2,10 +2,12 @@
 //!
 //! Functions for computing and manipulating Singular Value Expansion (SVE) results.
 
-use sparse_ir::sve::{TworkType, compute_sve};
+use sparse_ir::sve::{SVEOptions, TworkType, compute_sve_with_exec};
+use sparse_ir::threadteam::Exec;
 
 use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
 use crate::status::status_from;
+use crate::threadpool::spir_threadpool;
 use crate::types::{spir_kernel, spir_sve_result};
 use crate::utils::checked_len;
 use crate::{SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION, StatusCode};
@@ -44,6 +46,59 @@ pub extern "C" fn spir_sve_result_clone(src: *const spir_sve_result) -> *mut spi
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_sve_result_is_assigned(obj: *const spir_sve_result) -> i32 {
     if obj.is_null() { 0 } else { 1 }
+}
+
+/// Shared implementation of `spir_sve_result_new` and `spir_sve_result_new_threadpool`.
+fn sve_result_new_with_exec(
+    k: *const spir_kernel,
+    epsilon: f64,
+    twork: libc::c_int,
+    exec: Exec<'_>,
+) -> Result<spir_sve_result, StatusCode> {
+    // SAFETY: `k` is null or, by the C contract, an aligned live kernel
+    // handle.
+    let kernel = unsafe { obj(k)? };
+
+    // Convert twork
+    let twork_type = match twork {
+        0 => TworkType::Float64,
+        1 => TworkType::Float64X2,
+        -1 => TworkType::Auto,
+        _ => return Err(SPIR_INVALID_ARGUMENT),
+    };
+
+    if crate::is_debug_enabled() {
+        eprintln!(
+            "[SPARSEIR DEBUG] spir_sve_result_new: called with epsilon={}, twork={}, kernel_ptr={:p}",
+            epsilon, twork, k
+        );
+        std::io::Write::flush(&mut std::io::stderr()).ok();
+    }
+
+    // cutoff = default selects 2 * machine epsilon of the working precision,
+    // matching `compute_sve(kernel, Some(epsilon), None, None, twork_type)`.
+    let options = SVEOptions::new().epsilon(epsilon).twork(twork_type);
+
+    // Dispatch based on kernel type
+    let computed = if let Some(logistic) = kernel.as_logistic() {
+        debug_println!("spir_sve_result_new: computing SVE for LogisticKernel");
+        compute_sve_with_exec(**logistic, &options, exec)
+    } else if let Some(reg_bose) = kernel.as_regularized_bose() {
+        debug_println!("spir_sve_result_new: computing SVE for RegularizedBoseKernel");
+        compute_sve_with_exec(**reg_bose, &options, exec)
+    } else {
+        debug_eprintln!("spir_sve_result_new: Unknown kernel type");
+        return Err(SPIR_INTERNAL_ERROR);
+    };
+    let sve_result = computed.map_err(|e| {
+        debug_eprintln!("spir_sve_result_new: {e}");
+        status_from(&e)
+    })?;
+
+    debug_println!("spir_sve_result_new: SVE computation completed, creating wrapper");
+    let sve_wrapper = spir_sve_result::new(sve_result);
+    debug_println!("spir_sve_result_new: wrapper created successfully");
+    Ok(sve_wrapper)
 }
 
 /// Compute Singular Value Expansion (SVE) of a kernel (libsparseir compatible)
@@ -87,60 +142,60 @@ pub extern "C" fn spir_sve_result_new(
     twork: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_sve_result {
+    let build = || sve_result_new_with_exec(k, epsilon, twork, Exec::serial());
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
+}
+
+/// Compute Singular Value Expansion (SVE) of a kernel using a caller-owned thread pool
+///
+/// Identical to `spir_sve_result_new`, except its parallel regions run on `pool`
+/// with up to `num_threads` threads instead of running sequentially on the
+/// calling thread. Every output value is computed by the same operations
+/// regardless of thread count, so the result is bitwise identical to
+/// `spir_sve_result_new`.
+///
+/// # Arguments
+/// * `k` - Kernel object
+/// * `epsilon` - Accuracy target for the basis
+/// * `_lmax` - Maximum number of Legendre polynomials (currently ignored, auto-determined)
+/// * `_n_gauss` - Number of Gauss points for integration (currently ignored, auto-determined)
+/// * `twork` - Working precision: 0=Float64, 1=Float64x2, -1=Auto
+/// * `pool` - Thread pool handle created by `spir_threadpool_new` (must not be NULL)
+/// * `num_threads` - Thread budget for this call (must be in `1..=1024`; budgets
+///   larger than the pool's worker count are clamped to the pool's width)
+/// * `status` - Pointer to store status code
+///
+/// # Returns
+/// * Pointer to SVE result, or NULL on failure
+/// * Status code:
+///   - `SPIR_COMPUTATION_SUCCESS` (0) on success
+///   - `SPIR_INVALID_ARGUMENT` (-6) if `k` or `pool` is NULL, `num_threads` is
+///     `<= 0` or `> 1024`, `epsilon` is not positive and finite or is 1 or more,
+///     `twork` is invalid, or the discretized kernel has a non-finite entry
+///   - `SPIR_INTERNAL_ERROR` (-7) if an SVD does not converge or an internal
+///     panic occurs
+///
+/// # Safety
+/// The caller must ensure `status` is a valid pointer and `pool` remains alive
+/// for the duration of the call.
+#[unsafe(no_mangle)]
+pub extern "C" fn spir_sve_result_new_threadpool(
+    k: *const spir_kernel,
+    epsilon: f64,
+    _lmax: libc::c_int,
+    _n_gauss: libc::c_int,
+    twork: libc::c_int,
+    pool: *const spir_threadpool,
+    num_threads: libc::c_int,
+    status: *mut StatusCode,
+) -> *mut spir_sve_result {
     let build = || {
-        // SAFETY: `k` is null or, by the C contract, an aligned live kernel
-        // handle.
-        let kernel = unsafe { obj(k)? };
-
-        // Convert twork
-        let twork_type = match twork {
-            0 => TworkType::Float64,
-            1 => TworkType::Float64X2,
-            -1 => TworkType::Auto,
-            _ => return Err(SPIR_INVALID_ARGUMENT),
-        };
-
-        if crate::is_debug_enabled() {
-            eprintln!(
-                "[SPARSEIR DEBUG] spir_sve_result_new: called with epsilon={}, twork={}, kernel_ptr={:p}",
-                epsilon, twork, k
-            );
-            std::io::Write::flush(&mut std::io::stderr()).ok();
-        }
-
-        // Dispatch based on kernel type
-        // cutoff = None selects the default 2 * machine epsilon of the working precision
-        let computed = if let Some(logistic) = kernel.as_logistic() {
-            debug_println!("spir_sve_result_new: computing SVE for LogisticKernel");
-            compute_sve(
-                **logistic,
-                Some(epsilon),
-                None,
-                None, // cutoff=None (auto), max_num_svals auto-determined
-                twork_type,
-            )
-        } else if let Some(reg_bose) = kernel.as_regularized_bose() {
-            debug_println!("spir_sve_result_new: computing SVE for RegularizedBoseKernel");
-            compute_sve(
-                **reg_bose,
-                Some(epsilon),
-                None,
-                None, // cutoff=None (auto), max_num_svals auto-determined
-                twork_type,
-            )
-        } else {
-            debug_eprintln!("spir_sve_result_new: Unknown kernel type");
-            return Err(SPIR_INTERNAL_ERROR);
-        };
-        let sve_result = computed.map_err(|e| {
-            debug_eprintln!("spir_sve_result_new: {e}");
-            status_from(&e)
-        })?;
-
-        debug_println!("spir_sve_result_new: SVE computation completed, creating wrapper");
-        let sve_wrapper = spir_sve_result::new(sve_result);
-        debug_println!("spir_sve_result_new: wrapper created successfully");
-        Ok(sve_wrapper)
+        // SAFETY: `pool` is null or, by the C contract, an aligned live
+        // threadpool handle.
+        let pool = unsafe { obj(pool)? };
+        let exec = pool.exec(num_threads)?;
+        sve_result_new_with_exec(k, epsilon, twork, exec)
     };
     // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
     unsafe { new_handle(status, build) }
@@ -849,6 +904,7 @@ mod tests {
         SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_ORDER_COLUMN_MAJOR,
         SPIR_ORDER_ROW_MAJOR, spir_gauss_legendre_rule_piecewise_double,
     };
+    use sparse_ir::sve::compute_sve;
     use std::ptr;
 
     #[test]
@@ -2188,6 +2244,270 @@ mod tests {
         assert!(!cloned.is_null());
         spir_sve_result_release(cloned);
         spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
+    }
+
+    fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
+        assert_eq!(lhs.len(), rhs.len(), "{ctx}: length mismatch");
+        for (i, (&a, &b)) in lhs.iter().zip(rhs.iter()).enumerate() {
+            assert_eq!(
+                a.to_bits(),
+                b.to_bits(),
+                "{ctx}[{i}]: {a:?} ({:#018x}) != {b:?} ({:#018x})",
+                a.to_bits(),
+                b.to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn test_sve_result_new_threadpool_matches_serial_bitwise() {
+        use crate::SPIR_TWORK_AUTO;
+        use crate::threadpool::{spir_threadpool_destroy, spir_threadpool_new};
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let pool = spir_threadpool_new(4, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!pool.is_null());
+
+        // LogisticKernel at Lambda=100, eps=1e-10 exercises Float64X2 parallel SVE regions.
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(100.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let serial = spir_sve_result_new(kernel, 1e-10, -1, -1, SPIR_TWORK_AUTO, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!serial.is_null());
+
+        let mut serial_size = 0;
+        assert_eq!(
+            spir_sve_result_get_size(serial, &mut serial_size),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert!(serial_size > 0);
+        let mut serial_svals = vec![0.0_f64; serial_size as usize];
+        assert_eq!(
+            spir_sve_result_get_svals(serial, serial_svals.as_mut_ptr()),
+            SPIR_COMPUTATION_SUCCESS
+        );
+
+        // Test budget = 1, full pool width = 4, and budget > pool width (clamped to 4).
+        for budget in [1, 4, 8] {
+            let mut status = SPIR_INTERNAL_ERROR;
+            let pooled = spir_sve_result_new_threadpool(
+                kernel,
+                1e-10,
+                -1,
+                -1,
+                SPIR_TWORK_AUTO,
+                pool,
+                budget,
+                &mut status,
+            );
+            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+            assert!(!pooled.is_null());
+
+            let mut pooled_size = 0;
+            assert_eq!(
+                spir_sve_result_get_size(pooled, &mut pooled_size),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_eq!(pooled_size, serial_size);
+
+            let mut pooled_svals = vec![0.0_f64; pooled_size as usize];
+            assert_eq!(
+                spir_sve_result_get_svals(pooled, pooled_svals.as_mut_ptr()),
+                SPIR_COMPUTATION_SUCCESS
+            );
+            assert_f64_bits_eq(
+                &serial_svals,
+                &pooled_svals,
+                &format!("logistic svals budget={budget}"),
+            );
+
+            // Also check polynomial coefficients bitwise.
+            // SAFETY: both `serial` and `pooled` are live handles returned above.
+            let (s_inner, p_inner) = unsafe { ((*serial).inner(), (*pooled).inner()) };
+            assert_eq!(s_inner.u().polys().len(), p_inner.u().polys().len());
+            for (idx, (a, b)) in s_inner
+                .u()
+                .polys()
+                .iter()
+                .zip(p_inner.u().polys())
+                .enumerate()
+            {
+                assert_f64_bits_eq(
+                    a.data().as_slice(),
+                    b.data().as_slice(),
+                    &format!("logistic u[{idx}] budget={budget}"),
+                );
+            }
+            assert_eq!(s_inner.v().polys().len(), p_inner.v().polys().len());
+            for (idx, (a, b)) in s_inner
+                .v()
+                .polys()
+                .iter()
+                .zip(p_inner.v().polys())
+                .enumerate()
+            {
+                assert_f64_bits_eq(
+                    a.data().as_slice(),
+                    b.data().as_slice(),
+                    &format!("logistic v[{idx}] budget={budget}"),
+                );
+            }
+
+            spir_sve_result_release(pooled);
+        }
+
+        spir_sve_result_release(serial);
+        spir_kernel_release(kernel);
+
+        // Also check RegularizedBoseKernel with 4 threads vs serial.
+        let mut status = SPIR_INTERNAL_ERROR;
+        let bose_kernel = spir_reg_bose_kernel_new(100.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let bose_serial =
+            spir_sve_result_new(bose_kernel, 1e-6, -1, -1, SPIR_TWORK_AUTO, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let bose_pooled = spir_sve_result_new_threadpool(
+            bose_kernel,
+            1e-6,
+            -1,
+            -1,
+            SPIR_TWORK_AUTO,
+            pool,
+            4,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        let mut s_sz = 0;
+        let mut p_sz = 0;
+        assert_eq!(
+            spir_sve_result_get_size(bose_serial, &mut s_sz),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_eq!(
+            spir_sve_result_get_size(bose_pooled, &mut p_sz),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_eq!(s_sz, p_sz);
+        let mut s_vals = vec![0.0_f64; s_sz as usize];
+        let mut p_vals = vec![0.0_f64; p_sz as usize];
+        assert_eq!(
+            spir_sve_result_get_svals(bose_serial, s_vals.as_mut_ptr()),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_eq!(
+            spir_sve_result_get_svals(bose_pooled, p_vals.as_mut_ptr()),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert_f64_bits_eq(&s_vals, &p_vals, "reg_bose svals");
+
+        spir_sve_result_release(bose_pooled);
+        spir_sve_result_release(bose_serial);
+        spir_kernel_release(bose_kernel);
+        spir_threadpool_destroy(pool);
+    }
+
+    #[test]
+    fn test_sve_result_new_threadpool_rejects_invalid_args() {
+        use crate::SPIR_TWORK_AUTO;
+        use crate::threadpool::{
+            MAX_THREADPOOL_THREADS, spir_threadpool_destroy, spir_threadpool_new,
+        };
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let pool = spir_threadpool_new(4, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        // NULL pool
+        let mut status = SPIR_COMPUTATION_SUCCESS;
+        assert!(
+            spir_sve_result_new_threadpool(
+                kernel,
+                1e-6,
+                -1,
+                -1,
+                SPIR_TWORK_AUTO,
+                ptr::null(),
+                4,
+                &mut status
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // Invalid thread budgets
+        for bad in [
+            0,
+            -1,
+            libc::c_int::MIN,
+            (MAX_THREADPOOL_THREADS as libc::c_int) + 1,
+            libc::c_int::MAX,
+        ] {
+            let mut status = SPIR_COMPUTATION_SUCCESS;
+            assert!(
+                spir_sve_result_new_threadpool(
+                    kernel,
+                    1e-6,
+                    -1,
+                    -1,
+                    SPIR_TWORK_AUTO,
+                    pool,
+                    bad,
+                    &mut status
+                )
+                .is_null(),
+                "expected NULL for num_threads={bad}"
+            );
+            assert_eq!(
+                status, SPIR_INVALID_ARGUMENT,
+                "expected SPIR_INVALID_ARGUMENT for num_threads={bad}"
+            );
+        }
+
+        // NULL kernel with valid pool
+        let mut status = SPIR_COMPUTATION_SUCCESS;
+        assert!(
+            spir_sve_result_new_threadpool(
+                ptr::null(),
+                1e-6,
+                -1,
+                -1,
+                SPIR_TWORK_AUTO,
+                pool,
+                4,
+                &mut status
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // NULL status
+        assert!(
+            spir_sve_result_new_threadpool(
+                kernel,
+                1e-6,
+                -1,
+                -1,
+                SPIR_TWORK_AUTO,
+                pool,
+                4,
+                ptr::null_mut()
+            )
+            .is_null()
+        );
+
+        spir_threadpool_destroy(pool);
         spir_kernel_release(kernel);
     }
 }

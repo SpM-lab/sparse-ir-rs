@@ -63,6 +63,21 @@ typedef struct spir_sve_result {
 typedef int StatusCode;
 
 /**
+ * Opaque thread pool handle for explicit parallel execution in the C API
+ *
+ * Owns a `threadteam::Pool` with a caller-specified number of worker threads
+ * and lends an execution budget (`threadteam::Exec`) to `*_threadpool` calls.
+ * The handle has unique ownership: create it with `spir_threadpool_new` and
+ * destroy it with `spir_threadpool_destroy`.
+ *
+ * Note: The internal structure is hidden using a void pointer so no Rust or
+ * scheduler types are exposed to C.
+ */
+typedef struct spir_threadpool {
+  const void *_private;
+} spir_threadpool;
+
+/**
  * Opaque funcs type for C API (compatible with libsparseir)
  *
  * Wraps piecewise Legendre polynomial representations:
@@ -211,6 +226,55 @@ struct spir_basis *spir_basis_new(int statistics,
                                   const struct spir_sve_result *sve,
                                   int max_size,
                                   StatusCode *status);
+
+/**
+ * Create a finite temperature basis using a caller-owned thread pool
+ *
+ * Identical to `spir_basis_new`, except when `sve` is NULL the SVE computation
+ * runs its parallel regions on `pool` with up to `num_threads` threads instead
+ * of running sequentially on the calling thread. Every output value is computed
+ * by the same operations regardless of thread count, so the resulting basis is
+ * bitwise identical to `spir_basis_new`.
+ *
+ * # Arguments
+ * * `statistics` - 0 for Bosonic, 1 for Fermionic
+ * * `beta` - Inverse temperature (must be > 0)
+ * * `omega_max` - Frequency cutoff (must be > 0)
+ * * `epsilon` - Accuracy target (must be > 0)
+ * * `k` - Kernel object (required; its Λ must equal beta * omega_max)
+ * * `sve` - Pre-computed SVE result (can be NULL, will compute on `pool` if needed)
+ * * `max_size` - Maximum basis size (-1 for no limit)
+ * * `pool` - Thread pool handle created by `spir_threadpool_new` (must not be NULL)
+ * * `num_threads` - Thread budget for this call (must be in `1..=1024`; budgets
+ *   larger than the pool's worker count are clamped to the pool's width)
+ * * `status` - Pointer to store status code
+ *
+ * # Returns
+ * * Pointer to basis object, or NULL on failure
+ * * Status code:
+ *   - `SPIR_COMPUTATION_SUCCESS` (0) on success
+ *   - `SPIR_INVALID_ARGUMENT` (-6) if `k` or `pool` is NULL, `num_threads` is
+ *     `<= 0` or `> 1024`, or any argument validation of `spir_basis_new` fails
+ *   - `SPIR_NOT_SUPPORTED` (-5) if `k` is a `RegularizedBoseKernel` and
+ *     `statistics` is fermionic
+ *   - `SPIR_INTERNAL_ERROR` (-7) if the SVE cannot be computed or an internal
+ *     panic occurs
+ *
+ * # Safety
+ * The caller must ensure `status` is a valid pointer and `pool` remains alive
+ * for the duration of the call.
+ */
+
+struct spir_basis *spir_basis_new_threadpool(int statistics,
+                                             double beta,
+                                             double omega_max,
+                                             double epsilon,
+                                             const struct spir_kernel *k,
+                                             const struct spir_sve_result *sve,
+                                             int max_size,
+                                             const struct spir_threadpool *pool,
+                                             int num_threads,
+                                             StatusCode *status);
 
 /**
  * Create a finite temperature basis from SVE result and custom regularizer function
@@ -2580,6 +2644,50 @@ struct spir_sve_result *spir_sve_result_new(const struct spir_kernel *k,
                                             StatusCode *status);
 
 /**
+ * Compute Singular Value Expansion (SVE) of a kernel using a caller-owned thread pool
+ *
+ * Identical to `spir_sve_result_new`, except its parallel regions run on `pool`
+ * with up to `num_threads` threads instead of running sequentially on the
+ * calling thread. Every output value is computed by the same operations
+ * regardless of thread count, so the result is bitwise identical to
+ * `spir_sve_result_new`.
+ *
+ * # Arguments
+ * * `k` - Kernel object
+ * * `epsilon` - Accuracy target for the basis
+ * * `_lmax` - Maximum number of Legendre polynomials (currently ignored, auto-determined)
+ * * `_n_gauss` - Number of Gauss points for integration (currently ignored, auto-determined)
+ * * `twork` - Working precision: 0=Float64, 1=Float64x2, -1=Auto
+ * * `pool` - Thread pool handle created by `spir_threadpool_new` (must not be NULL)
+ * * `num_threads` - Thread budget for this call (must be in `1..=1024`; budgets
+ *   larger than the pool's worker count are clamped to the pool's width)
+ * * `status` - Pointer to store status code
+ *
+ * # Returns
+ * * Pointer to SVE result, or NULL on failure
+ * * Status code:
+ *   - `SPIR_COMPUTATION_SUCCESS` (0) on success
+ *   - `SPIR_INVALID_ARGUMENT` (-6) if `k` or `pool` is NULL, `num_threads` is
+ *     `<= 0` or `> 1024`, `epsilon` is not positive and finite or is 1 or more,
+ *     `twork` is invalid, or the discretized kernel has a non-finite entry
+ *   - `SPIR_INTERNAL_ERROR` (-7) if an SVD does not converge or an internal
+ *     panic occurs
+ *
+ * # Safety
+ * The caller must ensure `status` is a valid pointer and `pool` remains alive
+ * for the duration of the call.
+ */
+
+struct spir_sve_result *spir_sve_result_new_threadpool(const struct spir_kernel *k,
+                                                       double epsilon,
+                                                       int _lmax,
+                                                       int _n_gauss,
+                                                       int twork,
+                                                       const struct spir_threadpool *pool,
+                                                       int num_threads,
+                                                       StatusCode *status);
+
+/**
  * Get the number of singular values in an SVE result
  *
  * # Arguments
@@ -2782,6 +2890,66 @@ struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double
                                                                     int n_gauss,
                                                                     double epsilon,
                                                                     StatusCode *status);
+
+/**
+ * Create a thread pool with an explicit number of worker threads
+ *
+ * # Arguments
+ * * `num_threads` - Number of worker threads to create (must be in `1..=1024`)
+ * * `status` - Pointer to store status code
+ *
+ * # Returns
+ * * Pointer to a new `spir_threadpool` handle on success, or `NULL` on failure
+ * * Status code (when `status` is non-NULL):
+ *   - `SPIR_COMPUTATION_SUCCESS` (0) on success
+ *   - `SPIR_INVALID_ARGUMENT` (-6) if `num_threads` is `<= 0` or `> 1024`
+ *   - `SPIR_INTERNAL_ERROR` (-7) if the OS refuses to start the worker threads
+ *     or an internal panic occurs
+ *
+ * # Safety
+ * * If `status` is non-NULL, it must be aligned and valid for a write of one
+ *   `StatusCode`. If `status` is NULL, this function returns `NULL` without
+ *   creating a pool.
+ * * The returned handle must be destroyed with `spir_threadpool_destroy` when
+ *   no longer needed, after all calls using it have returned.
+ */
+ struct spir_threadpool *spir_threadpool_new(int num_threads, StatusCode *status);
+
+/**
+ * Destroy a thread pool created by `spir_threadpool_new`
+ *
+ * Passing `NULL` is a no-op.
+ *
+ * # Safety
+ * * A non-NULL `pool` must have been returned by `spir_threadpool_new`, must
+ *   not have been destroyed already, and must not be used concurrently by any
+ *   other thread during or after this call.
+ */
+ void spir_threadpool_destroy(struct spir_threadpool *pool);
+
+/**
+ * Check if a thread pool pointer is non-null
+ *
+ * Note: This only performs a null check. It cannot detect dangling pointers.
+ *
+ * # Returns
+ * `1` if `obj` is non-null, `0` otherwise.
+ */
+ int32_t spir_threadpool_is_assigned(const struct spir_threadpool *obj);
+
+/**
+ * Get the number of worker threads owned by a thread pool
+ *
+ * # Arguments
+ * * `pool` - Thread pool handle
+ * * `num_threads` - Pointer to store the worker thread count
+ *
+ * # Returns
+ * * `SPIR_COMPUTATION_SUCCESS` (0) on success
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `pool` or `num_threads` is NULL
+ * * `SPIR_INTERNAL_ERROR` (-7) if an internal error occurs
+ */
+ StatusCode spir_threadpool_get_num_threads(const struct spir_threadpool *pool, int *num_threads);
 
 /**
  * Choose the working type (Twork) based on epsilon value

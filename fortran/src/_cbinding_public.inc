@@ -3,6 +3,7 @@
   public :: c_spir_basis_clone
   public :: c_spir_basis_is_assigned
   public :: c_spir_basis_new
+  public :: c_spir_basis_new_threadpool
   public :: c_spir_basis_new_from_sve_and_regularizer
   public :: c_spir_basis_get_size
   public :: c_spir_basis_get_svals
@@ -93,11 +94,16 @@
   public :: c_spir_sve_result_clone
   public :: c_spir_sve_result_is_assigned
   public :: c_spir_sve_result_new
+  public :: c_spir_sve_result_new_threadpool
   public :: c_spir_sve_result_get_size
   public :: c_spir_sve_result_truncate
   public :: c_spir_sve_result_get_svals
   public :: c_spir_sve_result_from_matrix
   public :: c_spir_sve_result_from_matrix_centrosymmetric
+  public :: c_spir_threadpool_new
+  public :: c_spir_threadpool_destroy
+  public :: c_spir_threadpool_is_assigned
+  public :: c_spir_threadpool_get_num_threads
   public :: c_spir_choose_working_type
   public :: c_spir_gauss_legendre_rule_piecewise_double
   public :: c_spir_gauss_legendre_rule_piecewise_ddouble
