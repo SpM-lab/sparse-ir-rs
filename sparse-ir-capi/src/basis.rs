@@ -2,16 +2,37 @@
 //!
 //! Functions for creating and manipulating finite temperature basis objects.
 
-use std::panic::AssertUnwindSafe;
+use std::sync::Arc;
 
 use sparse_ir::basis::FiniteTempBasis;
 
+use crate::ffi::{Out, new_handle, obj, status_call, write_slice};
 use crate::status::status_from;
-use crate::types::{spir_basis, spir_funcs, spir_kernel, spir_sve_result};
-use crate::{
-    SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED,
-    SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC, StatusCode,
+use crate::types::{
+    BasisType, DlrOf, KernelType, spir_basis, spir_funcs, spir_kernel, spir_sve_result,
 };
+use crate::{
+    SPIR_INVALID_ARGUMENT, SPIR_NOT_SUPPORTED, SPIR_STATISTICS_BOSONIC, SPIR_STATISTICS_FERMIONIC,
+    StatusCode,
+};
+
+/// `SPIR_INVALID_ARGUMENT` unless `value` is positive and finite
+fn check_positive_finite(value: f64) -> Result<(), StatusCode> {
+    if value > 0.0 && value.is_finite() {
+        Ok(())
+    } else {
+        Err(SPIR_INVALID_ARGUMENT)
+    }
+}
+
+/// `SPIR_INVALID_ARGUMENT` unless `statistics` is bosonic or fermionic
+fn check_statistics(statistics: libc::c_int) -> Result<(), StatusCode> {
+    if statistics == SPIR_STATISTICS_BOSONIC || statistics == SPIR_STATISTICS_FERMIONIC {
+        Ok(())
+    } else {
+        Err(SPIR_INVALID_ARGUMENT)
+    }
+}
 
 /// Tolerance of the consistency check between a kernel parameter `lambda`
 /// and `beta * omega_max`.
@@ -39,26 +60,23 @@ fn lambda_matches(lambda: f64, expected_lambda: f64) -> bool {
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_release(basis: *mut spir_basis) {
     if !basis.is_null() {
-        unsafe {
-            let _ = Box::from_raw(basis);
-        }
+        // SAFETY: a non-null `basis` is a handle boxed by this library and
+        // released at most once by the caller; dropping it frees the inner
+        // BasisType.
+        drop(unsafe { Box::from_raw(basis) });
     }
 }
 
 /// Manual clone function (replaces macro-generated one)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn spir_basis_clone(src: *const spir_basis) -> *mut spir_basis {
-    if src.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(std::panic::AssertUnwindSafe(|| unsafe {
-        let src_ref = &*src;
-        let cloned = (*src_ref).clone();
-        Box::into_raw(Box::new(cloned))
-    }));
-
-    result.unwrap_or(std::ptr::null_mut())
+    let result = crate::ffi_call(|| {
+        // SAFETY: `src` is null or, by the C contract, an aligned live basis
+        // handle.
+        let src = unsafe { obj(src) }.ok()?;
+        Some(Box::into_raw(Box::new(src.clone())))
+    });
+    result.ok().flatten().unwrap_or(std::ptr::null_mut())
 }
 
 /// Check if the basis pointer is non-null.
@@ -121,147 +139,84 @@ pub extern "C" fn spir_basis_new(
     max_size: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_basis {
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
+    let build = || {
+        // SAFETY: `k` and `sve` are each null or, by the C contract,
+        // aligned live handles.
+        let (kernel, sve) = unsafe {
+            let kernel = obj(k)?;
+            let sve = if sve.is_null() { None } else { Some(obj(sve)?) };
+            (kernel, sve)
+        };
 
-    // Validate inputs
-    if beta <= 0.0
-        || omega_max <= 0.0
-        || epsilon <= 0.0
-        || !beta.is_finite()
-        || !omega_max.is_finite()
-        || !epsilon.is_finite()
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Validate statistics
-    if statistics != SPIR_STATISTICS_BOSONIC && statistics != SPIR_STATISTICS_FERMIONIC {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Must have kernel (SVE can be provided for optimization but kernel is required for type info)
-    if k.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Convert max_size
-    let max_size_opt = if max_size < 0 {
-        None
-    } else {
-        Some(max_size as usize)
-    };
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let kernel_ref = &*k;
+        check_positive_finite(beta)?;
+        check_positive_finite(omega_max)?;
+        check_positive_finite(epsilon)?;
+        check_statistics(statistics)?;
 
         // Check that kernel's lambda matches beta * omega_max. The tolerance
         // is scale-aware: above Lambda ~ 1e6 one ULP already exceeds 1e-10.
         let expected_lambda = beta * omega_max;
-        let kernel_lambda = kernel_ref.lambda();
-        if !lambda_matches(kernel_lambda, expected_lambda) {
+        if !lambda_matches(kernel.lambda(), expected_lambda) {
             return Err(SPIR_INVALID_ARGUMENT);
         }
 
+        let max_size_opt = (max_size >= 0).then_some(max_size as usize);
+
         // Dispatch based on kernel type and statistics
-        if let Some(logistic) = kernel_ref.as_logistic() {
-            if statistics == SPIR_STATISTICS_FERMIONIC {
-                // Fermionic
-                let basis: FiniteTempBasis<_, _> = if !sve.is_null() {
-                    let sve_ref = &*sve;
-                    FiniteTempBasis::from_sve_result(
+        match (kernel.inner(), statistics) {
+            (KernelType::Logistic(logistic), SPIR_STATISTICS_FERMIONIC) => {
+                let basis = match sve {
+                    Some(sve) => FiniteTempBasis::from_sve_result(
                         **logistic,
                         beta,
-                        sve_ref.inner().as_ref().clone(),
+                        sve.inner().as_ref().clone(),
                         Some(epsilon),
                         max_size_opt,
-                    )
-                } else {
-                    FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt)
+                    ),
+                    None => FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt),
                 }
                 .map_err(|e| status_from(&e))?;
-                Ok(Box::into_raw(Box::new(spir_basis::new_logistic_fermionic(
-                    basis,
-                ))))
-            } else {
-                // Bosonic
-                let basis: FiniteTempBasis<_, _> = if !sve.is_null() {
-                    let sve_ref = &*sve;
-                    FiniteTempBasis::from_sve_result(
-                        **logistic,
-                        beta,
-                        sve_ref.inner().as_ref().clone(),
-                        Some(epsilon),
-                        max_size_opt,
-                    )
-                } else {
-                    FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt)
-                }
-                .map_err(|e| status_from(&e))?;
-                Ok(Box::into_raw(Box::new(spir_basis::new_logistic_bosonic(
-                    basis,
-                ))))
+                Ok(spir_basis::new_logistic_fermionic(basis))
             }
-        } else if let Some(reg_bose) = kernel_ref.as_regularized_bose() {
-            if statistics == SPIR_STATISTICS_FERMIONIC {
+            (KernelType::Logistic(logistic), SPIR_STATISTICS_BOSONIC) => {
+                let basis = match sve {
+                    Some(sve) => FiniteTempBasis::from_sve_result(
+                        **logistic,
+                        beta,
+                        sve.inner().as_ref().clone(),
+                        Some(epsilon),
+                        max_size_opt,
+                    ),
+                    None => FiniteTempBasis::new(**logistic, beta, Some(epsilon), max_size_opt),
+                }
+                .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_logistic_bosonic(basis))
+            }
+            (KernelType::RegularizedBose(_), SPIR_STATISTICS_FERMIONIC) => {
                 // RegularizedBoseKernel is meaningful only for bosonic statistics;
                 // reject the combination at the boundary (the fermionic
                 // regularizer would panic downstream when building a DLR).
-                return Err(SPIR_NOT_SUPPORTED);
-            } else {
-                // Bosonic
-                let basis: FiniteTempBasis<_, _> = if !sve.is_null() {
-                    let sve_ref = &*sve;
-                    FiniteTempBasis::from_sve_result(
+                Err(SPIR_NOT_SUPPORTED)
+            }
+            (KernelType::RegularizedBose(reg_bose), SPIR_STATISTICS_BOSONIC) => {
+                let basis = match sve {
+                    Some(sve) => FiniteTempBasis::from_sve_result(
                         **reg_bose,
                         beta,
-                        sve_ref.inner().as_ref().clone(),
+                        sve.inner().as_ref().clone(),
                         Some(epsilon),
                         max_size_opt,
-                    )
-                } else {
-                    FiniteTempBasis::new(**reg_bose, beta, Some(epsilon), max_size_opt)
+                    ),
+                    None => FiniteTempBasis::new(**reg_bose, beta, Some(epsilon), max_size_opt),
                 }
                 .map_err(|e| status_from(&e))?;
-                Ok(Box::into_raw(Box::new(
-                    spir_basis::new_regularized_bose_bosonic(basis),
-                )))
+                Ok(spir_basis::new_regularized_bose_bosonic(basis))
             }
-        } else {
-            Err(SPIR_INTERNAL_ERROR)
+            _ => Err(SPIR_INVALID_ARGUMENT),
         }
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Create a finite temperature basis from SVE result and custom regularizer function
@@ -323,77 +278,38 @@ pub extern "C" fn spir_basis_new_from_sve_and_regularizer(
     max_size: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_basis {
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
+    let build = || {
+        // SAFETY: `sve` and `regularizer_funcs` are each null or, by the C
+        // contract, aligned live handles.
+        let (sve, regularizer) = unsafe { (obj(sve)?, obj(regularizer_funcs)?) };
 
-    // Validate inputs
-    if beta <= 0.0
-        || omega_max <= 0.0
-        || epsilon <= 0.0
-        || lambda <= 0.0
-        || !beta.is_finite()
-        || !omega_max.is_finite()
-        || !epsilon.is_finite()
-        || !lambda.is_finite()
-    {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        check_positive_finite(beta)?;
+        check_positive_finite(omega_max)?;
+        check_positive_finite(epsilon)?;
+        check_positive_finite(lambda)?;
+        check_statistics(statistics)?;
+
+        // Check that lambda matches beta * omega_max with the scale-aware
+        // tolerance (see `lambda_tolerance`).
+        let expected_lambda = beta * omega_max;
+        if !lambda_matches(lambda, expected_lambda) {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // Validate statistics
-    if statistics != SPIR_STATISTICS_BOSONIC && statistics != SPIR_STATISTICS_FERMIONIC {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
+        // Validate ypower: 0 => LogisticKernel, 1 => RegularizedBoseKernel
+        if ypower != 0 && ypower != 1 {
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-        return std::ptr::null_mut();
-    }
 
-    // Must have SVE and regularizer_funcs
-    if sve.is_null() || regularizer_funcs.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Check that lambda matches beta * omega_max with the scale-aware
-    // tolerance (see `lambda_tolerance`).
-    let expected_lambda = beta * omega_max;
-    if !lambda_matches(lambda, expected_lambda) {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Validate ypower: 0 => LogisticKernel, 1 => RegularizedBoseKernel
-    if ypower != 0 && ypower != 1 {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    // Convert max_size
-    let max_size_opt = if max_size < 0 {
-        None
-    } else {
-        Some(max_size as usize)
-    };
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let sve_ref = &*sve;
-        let sve_result = sve_ref.inner().as_ref().clone();
+        let max_size_opt = (max_size >= 0).then_some(max_size as usize);
+        let sve_result = sve.inner().as_ref().clone();
 
         // Evaluate the regularizer at a test point to check that it is
         // defined there (the custom weight is not used in the construction
         // yet). τ and ω functions whose domain does not contain the point
         // are invalid arguments; Matsubara functions are not evaluated.
         let test_omega = omega_max / 2.0;
-        if let Some(Err(e)) = (*regularizer_funcs).eval_continuous(test_omega) {
+        if let Some(Err(e)) = regularizer.eval_continuous(test_omega) {
             return Err(status_from(&e));
         }
 
@@ -405,18 +321,15 @@ pub extern "C" fn spir_basis_new_from_sve_and_regularizer(
             let kernel = LogisticKernel::new(lambda).map_err(|e| status_from(&e))?;
 
             if statistics == SPIR_STATISTICS_FERMIONIC {
-                let basis =
-                    FiniteTempBasis::<LogisticKernel, sparse_ir::traits::Fermionic>::from_sve_result(
-                        kernel,
-                        beta,
-                        sve_result,
-                        Some(epsilon),
-                        max_size_opt,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                Ok::<*mut spir_basis, StatusCode>(Box::into_raw(Box::new(
-                    spir_basis::new_logistic_fermionic(basis),
-                )))
+                let basis = FiniteTempBasis::<LogisticKernel, sparse_ir::traits::Fermionic>::from_sve_result(
+                    kernel,
+                    beta,
+                    sve_result,
+                    Some(epsilon),
+                    max_size_opt,
+                )
+                .map_err(|e| status_from(&e))?;
+                Ok(spir_basis::new_logistic_fermionic(basis))
             } else {
                 let basis =
                     FiniteTempBasis::<LogisticKernel, sparse_ir::traits::Bosonic>::from_sve_result(
@@ -427,58 +340,32 @@ pub extern "C" fn spir_basis_new_from_sve_and_regularizer(
                         max_size_opt,
                     )
                     .map_err(|e| status_from(&e))?;
-                Ok::<*mut spir_basis, StatusCode>(Box::into_raw(Box::new(
-                    spir_basis::new_logistic_bosonic(basis),
-                )))
+                Ok(spir_basis::new_logistic_bosonic(basis))
             }
-        } else {
+        } else if statistics == SPIR_STATISTICS_FERMIONIC {
             // ypower == 1: RegularizedBoseKernel is meaningful only for bosonic
             // statistics; reject the combination at the boundary (the fermionic
             // regularizer would panic downstream when building a DLR).
-            if statistics == SPIR_STATISTICS_FERMIONIC {
-                return Err(SPIR_NOT_SUPPORTED);
-            } else {
-                use sparse_ir::kernel::RegularizedBoseKernel;
-                // Still supported until the kernel is removed (#273).
-                #[allow(deprecated)]
-                let kernel = RegularizedBoseKernel::new(lambda).map_err(|e| status_from(&e))?;
+            Err(SPIR_NOT_SUPPORTED)
+        } else {
+            use sparse_ir::kernel::RegularizedBoseKernel;
+            // Still supported until the kernel is removed (#273).
+            #[allow(deprecated)]
+            let kernel = RegularizedBoseKernel::new(lambda).map_err(|e| status_from(&e))?;
 
-                let basis =
-                    FiniteTempBasis::<RegularizedBoseKernel, sparse_ir::traits::Bosonic>::from_sve_result(
-                        kernel,
-                        beta,
-                        sve_result,
-                        Some(epsilon),
-                        max_size_opt,
-                    )
-                    .map_err(|e| status_from(&e))?;
-                Ok::<*mut spir_basis, StatusCode>(Box::into_raw(Box::new(
-                    spir_basis::new_regularized_bose_bosonic(basis),
-                )))
-            }
+            let basis = FiniteTempBasis::<RegularizedBoseKernel, sparse_ir::traits::Bosonic>::from_sve_result(
+                kernel,
+                beta,
+                sve_result,
+                Some(epsilon),
+                max_size_opt,
+            )
+            .map_err(|e| status_from(&e))?;
+            Ok(spir_basis::new_regularized_bose_bosonic(basis))
         }
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Get the number of basis functions
@@ -493,17 +380,13 @@ pub extern "C" fn spir_basis_new_from_sve_and_regularizer(
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_get_size(b: *const spir_basis, size: *mut libc::c_int) -> StatusCode {
-    if b.is_null() || size.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        *size = basis.size() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, size) = unsafe { (obj(b)?, Out::new(size)?) };
+        size.write(basis.size() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Get singular values from a basis
@@ -518,41 +401,22 @@ pub extern "C" fn spir_basis_get_size(b: *const spir_basis, size: *mut libc::c_i
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_get_svals(b: *const spir_basis, svals: *mut f64) -> StatusCode {
-    use std::io::Write;
-
-    if b.is_null() || svals.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
+    status_call(|| {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        if svals.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
         let sval_vec = basis.svals();
-        debug_println!("spir_basis_get_svals: sval_vec.len() = {}", sval_vec.len());
-        std::io::stderr().flush().unwrap();
-
-        // Safety: We assume the caller has allocated enough memory
-        // The size should match basis.size() which is checked by Julia side
-        if sval_vec.len() > 0 {
-            std::ptr::copy_nonoverlapping(sval_vec.as_ptr(), svals, sval_vec.len());
+        if !sval_vec.is_empty() {
+            // SAFETY: `svals` is non-null (checked above), aligned,
+            // non-overlapping with `sval_vec`, and valid for writes of
+            // `sval_vec.len() == basis.size()` doubles (the C contract).
+            unsafe { write_slice(svals, &sval_vec) };
         }
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    match result {
-        Ok(code) => code,
-        Err(panic_payload) => {
-            use std::io::Write;
-            debug_eprintln!("Panic in spir_basis_get_svals");
-            std::io::stderr().flush().unwrap();
-            if let Some(s) = panic_payload.downcast_ref::<String>() {
-                debug_eprintln!("Panic message: {}", s);
-            } else if let Some(s) = panic_payload.downcast_ref::<&str>() {
-                debug_eprintln!("Panic message: {}", s);
-            }
-            std::io::stderr().flush().unwrap();
-            SPIR_INTERNAL_ERROR
-        }
-    }
+        Ok(())
+    })
 }
 
 /// Get statistics type (Fermionic or Bosonic) of a basis
@@ -570,17 +434,13 @@ pub extern "C" fn spir_basis_get_stats(
     b: *const spir_basis,
     statistics: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || statistics.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        *statistics = basis.statistics();
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, statistics) = unsafe { (obj(b)?, Out::new(statistics)?) };
+        statistics.write(basis.statistics());
+        Ok(())
+    })
 }
 
 /// Get singular values (alias for spir_basis_get_svals for libsparseir compatibility)
@@ -621,21 +481,16 @@ pub extern "C" fn spir_basis_get_n_default_taus(
     b: *const spir_basis,
     num_points: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || num_points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let points = match basis.default_tau_sampling_points() {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        *num_points = points.len() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, num_points) = unsafe { (obj(b)?, Out::new(num_points)?) };
+        let points = basis
+            .default_tau_sampling_points()
+            .map_err(|e| status_from(&e))?;
+        num_points.write(points.len() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Get default tau sampling points
@@ -690,21 +545,23 @@ pub extern "C" fn spir_basis_get_default_taus(
     b: *const spir_basis,
     points: *mut f64,
 ) -> StatusCode {
-    if b.is_null() || points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let tau_points = match basis.default_tau_sampling_points() {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        std::ptr::copy_nonoverlapping(tau_points.as_ptr(), points, tau_points.len());
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        if points.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let tau_points = basis
+            .default_tau_sampling_points()
+            .map_err(|e| status_from(&e))?;
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `tau_points`, and holds the
+        // `spir_basis_get_n_default_taus` count (`tau_points.len()`) by the
+        // documented caller contract.
+        unsafe { write_slice(points, &tau_points) };
+        Ok(())
+    })
 }
 
 /// Get the number of default Matsubara sampling points
@@ -728,21 +585,16 @@ pub extern "C" fn spir_basis_get_n_default_matsus(
     positive_only: bool,
     num_points: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || num_points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let points = match basis.default_matsubara_sampling_points(positive_only) {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        *num_points = points.len() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, num_points) = unsafe { (obj(b)?, Out::new(num_points)?) };
+        let points = basis
+            .default_matsubara_sampling_points(positive_only)
+            .map_err(|e| status_from(&e))?;
+        num_points.write(points.len() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Get default Matsubara sampling points
@@ -776,24 +628,23 @@ pub extern "C" fn spir_basis_get_default_matsus(
     positive_only: bool,
     points: *mut i64,
 ) -> StatusCode {
-    if b.is_null() || points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let matsu_points = match basis.default_matsubara_sampling_points(positive_only) {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        // SAFETY: `points` is non-null (checked above) and holds the
-        // `spir_basis_get_n_default_matsus` count, `matsu_points.len()`, by
-        // the documented caller contract (#347).
-        std::ptr::copy_nonoverlapping(matsu_points.as_ptr(), points, matsu_points.len());
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        if points.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let matsu_points = basis
+            .default_matsubara_sampling_points(positive_only)
+            .map_err(|e| status_from(&e))?;
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `matsu_points`, and holds
+        // the `spir_basis_get_n_default_matsus` count (`matsu_points.len()`)
+        // by the documented caller contract (#347).
+        unsafe { write_slice(points, &matsu_points) };
+        Ok(())
+    })
 }
 
 /// Gets the basis functions in imaginary time (τ) domain
@@ -813,25 +664,13 @@ pub unsafe extern "C" fn spir_basis_get_u(
     b: *const spir_basis,
     status: *mut StatusCode,
 ) -> *mut spir_funcs {
-    use crate::types::{BasisType, DlrOf, spir_funcs};
-    use std::sync::Arc;
+    let build = || {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        let beta = basis.beta();
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if b.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis_ref = &*b;
-        let beta = basis_ref.beta();
-
-        let funcs = match basis_ref.inner() {
+        let funcs = match basis.inner() {
             BasisType::LogisticFermionic(basis) => {
                 spir_funcs::from_u_fermionic(basis.u().clone(), beta)
             }
@@ -850,31 +689,10 @@ pub unsafe extern "C" fn spir_basis_get_u(
             }
             BasisType::DLRBosonic(dlr) => spir_funcs::from_dlr_tau(DlrOf::Bosonic(Arc::clone(dlr))),
         };
-
-        Result::<*mut spir_funcs, String>::Ok(Box::into_raw(Box::new(funcs)))
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(msg)) => {
-            debug_eprintln!("Error in spir_basis_get_u: {}", msg);
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(funcs)
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Gets the basis functions in real frequency (ω) domain
@@ -901,24 +719,13 @@ pub unsafe extern "C" fn spir_basis_get_v(
     b: *const spir_basis,
     status: *mut StatusCode,
 ) -> *mut spir_funcs {
-    use crate::types::{BasisType, spir_funcs};
+    let build = || {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        let beta = basis.beta();
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if b.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis_ref = &*b;
-        let beta = basis_ref.beta();
-
-        let funcs = match basis_ref.inner() {
+        let funcs = match basis.inner() {
             BasisType::LogisticFermionic(basis) => spir_funcs::from_v(basis.v().clone(), beta),
             BasisType::LogisticBosonic(basis) => spir_funcs::from_v(basis.v().clone(), beta),
             BasisType::RegularizedBoseFermionic(basis) => {
@@ -927,34 +734,13 @@ pub unsafe extern "C" fn spir_basis_get_v(
             BasisType::RegularizedBoseBosonic(basis) => spir_funcs::from_v(basis.v().clone(), beta),
             // DLR: no continuous functions (v)
             BasisType::DLRFermionic(_) | BasisType::DLRBosonic(_) => {
-                return Result::<*mut spir_funcs, StatusCode>::Err(SPIR_NOT_SUPPORTED);
+                return Err(SPIR_NOT_SUPPORTED);
             }
         };
-
-        Result::<*mut spir_funcs, StatusCode>::Ok(Box::into_raw(Box::new(funcs)))
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(code)) => {
-            debug_eprintln!("Error in spir_basis_get_v: status {}", code);
-            unsafe {
-                *status = code;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(funcs)
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Gets the number of default omega (real frequency) sampling points
@@ -979,21 +765,16 @@ pub extern "C" fn spir_basis_get_n_default_ws(
     b: *const spir_basis,
     num_points: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || num_points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let omega_points = match basis.default_omega_sampling_points() {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        *num_points = omega_points.len() as libc::c_int;
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, num_points) = unsafe { (obj(b)?, Out::new(num_points)?) };
+        let omega_points = basis
+            .default_omega_sampling_points()
+            .map_err(|e| status_from(&e))?;
+        num_points.write(omega_points.len() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Gets the default omega (real frequency) sampling points
@@ -1015,21 +796,23 @@ pub extern "C" fn spir_basis_get_n_default_ws(
 /// The caller must ensure that `points` has size >= `spir_basis_get_n_default_ws(b)`
 #[unsafe(no_mangle)]
 pub extern "C" fn spir_basis_get_default_ws(b: *const spir_basis, points: *mut f64) -> StatusCode {
-    if b.is_null() || points.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let omega_points = match basis.default_omega_sampling_points() {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-        std::ptr::copy_nonoverlapping(omega_points.as_ptr(), points, omega_points.len());
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        if points.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let omega_points = basis
+            .default_omega_sampling_points()
+            .map_err(|e| status_from(&e))?;
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `omega_points`, and holds
+        // the `spir_basis_get_n_default_ws` count (`omega_points.len()`) by
+        // the documented caller contract.
+        unsafe { write_slice(points, &omega_points) };
+        Ok(())
+    })
 }
 
 /// Gets the basis functions in Matsubara frequency domain
@@ -1049,25 +832,13 @@ pub unsafe extern "C" fn spir_basis_get_uhat(
     b: *const spir_basis,
     status: *mut StatusCode,
 ) -> *mut spir_funcs {
-    use crate::types::{BasisType, DlrOf, spir_funcs};
-    use std::sync::Arc;
+    let build = || {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        let beta = basis.beta();
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if b.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis_ref = &*b;
-        let beta = basis_ref.beta();
-
-        let funcs = match basis_ref.inner() {
+        let funcs = match basis.inner() {
             BasisType::LogisticFermionic(basis) => {
                 spir_funcs::from_uhat_fermionic(basis.uhat().clone(), beta)
             }
@@ -1088,31 +859,10 @@ pub unsafe extern "C" fn spir_basis_get_uhat(
                 spir_funcs::from_dlr_matsubara(DlrOf::Bosonic(Arc::clone(dlr)))
             }
         };
-
-        Result::<*mut spir_funcs, String>::Ok(Box::into_raw(Box::new(funcs)))
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(msg)) => {
-            debug_eprintln!("Error in spir_basis_get_uhat: {}", msg);
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(funcs)
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Gets the full (untruncated) Matsubara-frequency basis functions
@@ -1145,25 +895,13 @@ pub unsafe extern "C" fn spir_basis_get_uhat_full(
     b: *const spir_basis,
     status: *mut StatusCode,
 ) -> *mut spir_funcs {
-    use crate::SPIR_NOT_SUPPORTED;
-    use crate::types::{BasisType, spir_funcs};
+    let build = || {
+        // SAFETY: `b` is null or, by the C contract, an aligned live basis
+        // handle.
+        let basis = unsafe { obj(b)? };
+        let beta = basis.beta();
 
-    if status.is_null() {
-        return std::ptr::null_mut();
-    }
-
-    if b.is_null() {
-        unsafe {
-            *status = SPIR_INVALID_ARGUMENT;
-        }
-        return std::ptr::null_mut();
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis_ref = &*b;
-        let beta = basis_ref.beta();
-
-        let funcs = match basis_ref.inner() {
+        let funcs = match basis.inner() {
             BasisType::LogisticFermionic(basis) => {
                 spir_funcs::from_uhat_full_fermionic(basis.uhat_full().clone(), beta)
             }
@@ -1178,36 +916,13 @@ pub unsafe extern "C" fn spir_basis_get_uhat_full(
             }
             // DLR: not supported (only IR basis has uhat_full)
             BasisType::DLRFermionic(_) | BasisType::DLRBosonic(_) => {
-                return Result::<*mut spir_funcs, String>::Err(
-                    "uhat_full is only available for IR basis, not DLR".to_string(),
-                );
+                return Err(SPIR_NOT_SUPPORTED);
             }
         };
-
-        Result::<*mut spir_funcs, String>::Ok(Box::into_raw(Box::new(funcs)))
-    }));
-
-    match result {
-        Ok(Ok(ptr)) => {
-            unsafe {
-                *status = SPIR_COMPUTATION_SUCCESS;
-            }
-            ptr
-        }
-        Ok(Err(msg)) => {
-            debug_eprintln!("Error in spir_basis_get_uhat_full: {}", msg);
-            unsafe {
-                *status = SPIR_NOT_SUPPORTED;
-            }
-            std::ptr::null_mut()
-        }
-        Err(_) => {
-            unsafe {
-                *status = SPIR_INTERNAL_ERROR;
-            }
-            std::ptr::null_mut()
-        }
-    }
+        Ok(funcs)
+    };
+    // SAFETY: `status` is null or an aligned, writable `StatusCode` (the C contract).
+    unsafe { new_handle(status, build) }
 }
 
 /// Get default tau sampling points with custom limit (extended version)
@@ -1245,30 +960,26 @@ pub extern "C" fn spir_basis_get_default_taus_ext(
     points: *mut f64,
     n_points_returned: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || points.is_null() || n_points_returned.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    if n_points < 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let tau_points = match basis.default_tau_sampling_points_size_requested(n_points as usize) {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, n_out) = unsafe { (obj(b)?, Out::new(n_points_returned)?) };
+        if points.is_null() || n_points < 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let tau_points = basis
+            .default_tau_sampling_points_size_requested(n_points as usize)
+            .map_err(|e| status_from(&e))?;
 
         // Return min(requested, available) points
         let n_to_return = std::cmp::min(n_points as usize, tau_points.len());
-        std::ptr::copy_nonoverlapping(tau_points.as_ptr(), points, n_to_return);
-        *n_points_returned = n_to_return as libc::c_int;
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `tau_points`, and valid for
+        // writes of at least `n_points >= n_to_return` doubles (the C contract).
+        unsafe { write_slice(points, &tau_points[..n_to_return]) };
+        n_out.write(n_to_return as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Get the number of default Matsubara sampling points for a given basis size
@@ -1310,31 +1021,23 @@ pub extern "C" fn spir_basis_get_n_default_matsus_ext(
     basis_size: libc::c_int,
     n_points_total: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || n_points_total.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    if basis_size < 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let matsu_points = match basis.default_matsubara_sampling_points_with_mitigate(
-            positive_only,
-            fence,
-            basis_size as usize,
-        ) {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-
-        *n_points_total = matsu_points.len() as libc::c_int;
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, n_out) = unsafe { (obj(b)?, Out::new(n_points_total)?) };
+        if basis_size < 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let matsu_points = basis
+            .default_matsubara_sampling_points_with_mitigate(
+                positive_only,
+                fence,
+                basis_size as usize,
+            )
+            .map_err(|e| status_from(&e))?;
+        n_out.write(matsu_points.len() as libc::c_int);
+        Ok(())
+    })
 }
 
 /// Get default Matsubara sampling points for a given basis size (extended
@@ -1384,39 +1087,35 @@ pub extern "C" fn spir_basis_get_default_matsus_ext(
     points: *mut i64,
     n_points_total: *mut libc::c_int,
 ) -> StatusCode {
-    if b.is_null() || n_points_total.is_null() {
-        return SPIR_INVALID_ARGUMENT;
-    }
+    status_call(|| {
+        // SAFETY: each pointer is null or, by the C contract, an aligned live
+        // basis handle and an aligned writable `c_int`.
+        let (basis, n_out) = unsafe { (obj(b)?, Out::new(n_points_total)?) };
+        if basis_size < 0 || points_capacity < 0 {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
+        let matsu_points = basis
+            .default_matsubara_sampling_points_with_mitigate(
+                positive_only,
+                fence,
+                basis_size as usize,
+            )
+            .map_err(|e| status_from(&e))?;
 
-    if basis_size < 0 || points_capacity < 0 {
-        return SPIR_INVALID_ARGUMENT;
-    }
-
-    let result = crate::ffi_call(AssertUnwindSafe(|| unsafe {
-        let basis = &*b;
-        let matsu_points = match basis.default_matsubara_sampling_points_with_mitigate(
-            positive_only,
-            fence,
-            basis_size as usize,
-        ) {
-            Ok(points) => points,
-            Err(e) => return status_from(&e),
-        };
-
-        *n_points_total = matsu_points.len() as libc::c_int;
+        n_out.write(matsu_points.len() as libc::c_int);
         if points.is_null() {
-            return SPIR_COMPUTATION_SUCCESS;
+            return Ok(());
         }
         if matsu_points.len() > points_capacity as usize {
-            return SPIR_INVALID_ARGUMENT;
+            return Err(SPIR_INVALID_ARGUMENT);
         }
-
-        std::ptr::copy_nonoverlapping(matsu_points.as_ptr(), points, matsu_points.len());
-
-        SPIR_COMPUTATION_SUCCESS
-    }));
-
-    result.unwrap_or(SPIR_INTERNAL_ERROR)
+        // SAFETY: `points` is non-null (checked above), aligned,
+        // non-overlapping with the newly allocated `matsu_points`, and valid
+        // for writes of `points_capacity >= matsu_points.len()` elements
+        // (checked just above).
+        unsafe { write_slice(points, &matsu_points) };
+        Ok(())
+    })
 }
 
 #[cfg(test)]
@@ -1425,7 +1124,8 @@ mod tests {
     use crate::kernel::*;
     use crate::sve::*;
     use crate::{
-        spir_funcs_get_size, spir_funcs_release, spir_gauss_legendre_rule_piecewise_double,
+        SPIR_COMPUTATION_SUCCESS, SPIR_INTERNAL_ERROR, spir_funcs_get_size, spir_funcs_release,
+        spir_gauss_legendre_rule_piecewise_double,
     };
     use std::ptr;
 
@@ -2736,5 +2436,355 @@ mod tests {
             spir_basis_release(basis);
             spir_kernel_release(kernel);
         }
+    }
+
+    /// The status of each invalid argument, and that a failing call leaves
+    /// the caller's buffers alone
+    #[test]
+    fn test_basis_invalid_arguments() {
+        use crate::spir_funcs_from_piecewise_legendre;
+
+        let (beta, omega_max, epsilon) = (10.0, 1.0, 1e-6);
+        let lambda = beta * omega_max;
+
+        let mut status = SPIR_INTERNAL_ERROR;
+        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let sve = spir_sve_result_new(kernel, epsilon, -1, -1, -1, &mut status);
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        let (reg_segments, reg_coeffs) = ([-omega_max, omega_max], [1.0]);
+        let regularizer = spir_funcs_from_piecewise_legendre(
+            reg_segments.as_ptr(),
+            1,
+            reg_coeffs.as_ptr(),
+            1,
+            0,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+        // Constructors: NULL status gives NULL; invalid parameters report SPIR_INVALID_ARGUMENT
+        assert!(
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                beta,
+                omega_max,
+                epsilon,
+                kernel,
+                ptr::null(),
+                -1,
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+        assert!(
+            spir_basis_new_from_sve_and_regularizer(
+                SPIR_STATISTICS_FERMIONIC,
+                beta,
+                omega_max,
+                epsilon,
+                lambda,
+                0,
+                1.0,
+                sve,
+                regularizer,
+                -1,
+                ptr::null_mut(),
+            )
+            .is_null()
+        );
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                f64::NAN,
+                omega_max,
+                epsilon,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                beta,
+                omega_max,
+                epsilon,
+                ptr::null(),
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            spir_basis_new_from_sve_and_regularizer(
+                SPIR_STATISTICS_FERMIONIC,
+                beta,
+                omega_max,
+                epsilon,
+                lambda,
+                2,
+                1.0,
+                sve,
+                regularizer,
+                -1,
+                &mut status,
+            )
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        // Build a valid basis for accessor checks
+        status = SPIR_INTERNAL_ERROR;
+        let basis = spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            beta,
+            omega_max,
+            epsilon,
+            kernel,
+            sve,
+            -1,
+            &mut status,
+        );
+        assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+        assert!(!basis.is_null());
+
+        // Lifecycle helpers with NULL
+        assert_eq!(spir_basis_is_assigned(ptr::null()), 0);
+        assert!(unsafe { spir_basis_clone(ptr::null()) }.is_null());
+        spir_basis_release(ptr::null_mut());
+
+        // Scalar accessors: NULL handle or NULL output leaves sentinel untouched
+        let mut n = 7;
+        assert_eq!(
+            spir_basis_get_size(ptr::null(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_size(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_stats(ptr::null(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_stats(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_taus(ptr::null(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_taus(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_matsus(ptr::null(), true, &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_matsus(basis, true, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_ws(ptr::null(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_ws(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_matsus_ext(ptr::null(), false, false, 4, &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_matsus_ext(basis, false, false, 4, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_n_default_matsus_ext(basis, false, false, -1, &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(n, 7);
+
+        // Slice accessors: NULL handle or NULL output leaves sentinel untouched
+        let mut fbuf = [-1.0; 16];
+        let mut ibuf = [-9_i64; 16];
+        assert_eq!(
+            spir_basis_get_svals(ptr::null(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_svals(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_singular_values(ptr::null(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_singular_values(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus(ptr::null(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_ws(ptr::null(), fbuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_ws(basis, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_matsus(ptr::null(), true, ibuf.as_mut_ptr()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_matsus(basis, true, ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus_ext(ptr::null(), 4, fbuf.as_mut_ptr(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus_ext(basis, 4, ptr::null_mut(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus_ext(basis, 4, fbuf.as_mut_ptr(), ptr::null_mut()),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_taus_ext(basis, -1, fbuf.as_mut_ptr(), &mut n),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(n, 7);
+        assert!(fbuf.iter().all(|&x| x == -1.0));
+        assert!(ibuf.iter().all(|&x| x == -9));
+
+        // spir_basis_get_default_matsus_ext: invalid args and too-short buffer leave buffer unwritten
+        let mut basis_size = 0;
+        assert_eq!(
+            spir_basis_get_size(basis, &mut basis_size),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let mut required = 0;
+        assert_eq!(
+            spir_basis_get_n_default_matsus_ext(basis, false, false, basis_size, &mut required),
+            SPIR_COMPUTATION_SUCCESS
+        );
+        assert!(required > 1);
+
+        let mut short_buf = vec![-9_i64; required as usize];
+        let mut out_count = 7;
+        assert_eq!(
+            spir_basis_get_default_matsus_ext(
+                ptr::null(),
+                false,
+                false,
+                basis_size,
+                required,
+                short_buf.as_mut_ptr(),
+                &mut out_count,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_matsus_ext(
+                basis,
+                false,
+                false,
+                basis_size,
+                required,
+                short_buf.as_mut_ptr(),
+                ptr::null_mut(),
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_matsus_ext(
+                basis,
+                false,
+                false,
+                -1,
+                required,
+                short_buf.as_mut_ptr(),
+                &mut out_count,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(
+            spir_basis_get_default_matsus_ext(
+                basis,
+                false,
+                false,
+                basis_size,
+                -1,
+                short_buf.as_mut_ptr(),
+                &mut out_count,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(out_count, 7);
+        assert!(short_buf.iter().all(|&x| x == -9));
+
+        // Too-short capacity reports the required count and leaves `short_buf` untouched
+        assert_eq!(
+            spir_basis_get_default_matsus_ext(
+                basis,
+                false,
+                false,
+                basis_size,
+                required - 1,
+                short_buf.as_mut_ptr(),
+                &mut out_count,
+            ),
+            SPIR_INVALID_ARGUMENT
+        );
+        assert_eq!(out_count, required);
+        assert!(short_buf.iter().all(|&x| x == -9));
+
+        // Funcs getters: NULL status returns NULL; NULL basis returns NULL with SPIR_INVALID_ARGUMENT
+        type FuncsGetter =
+            unsafe extern "C" fn(*const spir_basis, *mut StatusCode) -> *mut spir_funcs;
+        let getters: [FuncsGetter; 4] = [
+            spir_basis_get_u,
+            spir_basis_get_v,
+            spir_basis_get_uhat,
+            spir_basis_get_uhat_full,
+        ];
+        for getter in getters {
+            assert!(unsafe { getter(basis, ptr::null_mut()) }.is_null());
+            let mut s = SPIR_INTERNAL_ERROR;
+            assert!(unsafe { getter(ptr::null(), &mut s) }.is_null());
+            assert_eq!(s, SPIR_INVALID_ARGUMENT);
+        }
+
+        spir_basis_release(basis);
+        spir_funcs_release(regularizer);
+        spir_sve_result_release(sve);
+        spir_kernel_release(kernel);
     }
 }
