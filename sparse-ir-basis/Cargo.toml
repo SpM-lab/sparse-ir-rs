@@ -32,8 +32,3 @@ dashu-float.workspace = true
 dashu-base.workspace = true
 # The doc examples use the whole library
 sparse-ir = { path = "../sparse-ir" }
-
-[features]
-# Kept for backwards compatibility; parallelism is now controlled at call time
-# by passing a `threadteam::Exec` (the default entry points run serially).
-parallel = ["sparse-ir-core/parallel"]

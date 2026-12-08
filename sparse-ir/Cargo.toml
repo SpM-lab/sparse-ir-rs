@@ -46,10 +46,6 @@ features = ["user-hooks"]
 
 [features]
 default = []
-# Kept for backwards compatibility; parallelism is now controlled at call time
-# by passing a `threadteam::Exec` (the default entry points run serially, so
-# the library never uses all cores unasked, #344).
-parallel = ["sparse-ir-core/parallel", "sparse-ir-basis/parallel"]
 # Shared library features
 shared-lib = []
 # Use system BLAS (LP64) for the GEMM backend instead of Faer

@@ -47,6 +47,3 @@ pkg-config = "0.3"
 default = []
 # Use system BLAS (LP64) for GEMM backend by default
 system-blas = ["blas-sys"]
-# Kept for backwards compatibility; parallelism is now controlled at call time
-# by passing a `threadteam::Exec` (the default entry points run serially).
-parallel = ["sparse-ir-sve/parallel"]

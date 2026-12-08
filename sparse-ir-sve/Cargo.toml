@@ -34,8 +34,3 @@ threadteam.workspace = true
 # High-precision arithmetic (for precision tests)
 dashu-float.workspace = true
 dashu-base.workspace = true
-
-[features]
-# Kept for backwards compatibility; parallelism is now controlled at call time
-# by passing a `threadteam::Exec` (the default entry points run serially).
-parallel = []
