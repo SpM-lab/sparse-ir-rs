@@ -125,7 +125,10 @@ pub(crate) enum KernelType {
 impl spir_kernel {
     /// Get a reference to the inner KernelType
     pub(crate) fn inner(&self) -> &KernelType {
-        unsafe { &*(self._private as *const KernelType) }
+        // SAFETY: every `spir_kernel` is constructed in this module by boxing a
+        // `KernelType` with `Box::into_raw`; `_private` is therefore non-null,
+        // aligned, live, and unmutated until `Drop`.
+        unsafe { &*self._private.cast::<KernelType>() }
     }
 
     pub(crate) fn new_logistic(lambda: f64) -> Result<Self, sparse_ir::Error> {
@@ -192,10 +195,10 @@ impl Clone for spir_kernel {
 
 impl Drop for spir_kernel {
     fn drop(&mut self) {
-        unsafe {
-            if !self._private.is_null() {
-                let _ = Box::from_raw(self._private as *const KernelType as *mut KernelType);
-            }
+        if !self._private.is_null() {
+            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
+            // `Box<KernelType>` and `drop` runs once, reclaiming it.
+            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<KernelType>()) });
         }
     }
 }
@@ -203,7 +206,10 @@ impl Drop for spir_kernel {
 impl spir_sve_result {
     /// Get a reference to the inner Arc<SVEResult>
     fn inner_arc(&self) -> &Arc<SVEResult> {
-        unsafe { &*(self._private as *const Arc<SVEResult>) }
+        // SAFETY: every `spir_sve_result` is constructed in this module by
+        // boxing an `Arc<SVEResult>` with `Box::into_raw`; `_private` is
+        // therefore non-null, aligned, live, and unmutated until `Drop`.
+        unsafe { &*self._private.cast::<Arc<SVEResult>>() }
     }
 
     pub(crate) fn new(sve_result: SVEResult) -> Self {
@@ -244,11 +250,10 @@ impl Clone for spir_sve_result {
 
 impl Drop for spir_sve_result {
     fn drop(&mut self) {
-        unsafe {
-            if !self._private.is_null() {
-                let _ =
-                    Box::from_raw(self._private as *const Arc<SVEResult> as *mut Arc<SVEResult>);
-            }
+        if !self._private.is_null() {
+            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
+            // `Box<Arc<SVEResult>>` and `drop` runs once, reclaiming it.
+            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<Arc<SVEResult>>()) });
         }
     }
 }
@@ -256,7 +261,10 @@ impl Drop for spir_sve_result {
 impl spir_basis {
     /// Get a reference to the inner BasisType (for internal use by other modules)
     pub(crate) fn inner(&self) -> &BasisType {
-        unsafe { &*(self._private as *const BasisType) }
+        // SAFETY: every `spir_basis` is constructed in this module by boxing a
+        // `BasisType` with `Box::into_raw`; `_private` is therefore non-null,
+        // aligned, live, and unmutated until `Drop`.
+        unsafe { &*self._private.cast::<BasisType>() }
     }
 
     fn inner_type(&self) -> &BasisType {
@@ -504,10 +512,10 @@ impl Clone for spir_basis {
 
 impl Drop for spir_basis {
     fn drop(&mut self) {
-        unsafe {
-            if !self._private.is_null() {
-                let _ = Box::from_raw(self._private as *const BasisType as *mut BasisType);
-            }
+        if !self._private.is_null() {
+            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
+            // `Box<BasisType>` and `drop` runs once, reclaiming it.
+            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<BasisType>()) });
         }
     }
 }
@@ -716,7 +724,10 @@ pub struct spir_funcs {
 impl spir_funcs {
     /// Get a reference to the inner FuncsType
     pub(crate) fn inner_type(&self) -> &FuncsType {
-        unsafe { &*(self._private as *const FuncsType) }
+        // SAFETY: every `spir_funcs` is constructed in this module by boxing a
+        // `FuncsType` with `Box::into_raw`; `_private` is therefore non-null,
+        // aligned, live, and unmutated until `Drop`.
+        unsafe { &*self._private.cast::<FuncsType>() }
     }
 
     /// Create u funcs (tau-domain, Fermionic)
@@ -1140,10 +1151,10 @@ impl Clone for spir_funcs {
 
 impl Drop for spir_funcs {
     fn drop(&mut self) {
-        unsafe {
-            if !self._private.is_null() {
-                let _ = Box::from_raw(self._private as *const FuncsType as *mut FuncsType);
-            }
+        if !self._private.is_null() {
+            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
+            // `Box<FuncsType>` and `drop` runs once, reclaiming it.
+            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<FuncsType>()) });
         }
     }
 }
@@ -1152,11 +1163,139 @@ impl Drop for spir_funcs {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+    use sparse_ir::sampling::TauSampling;
+    use sparse_ir::sve::{TworkType, compute_sve};
+    use std::ptr;
 
     #[test]
     fn test_funcs_creation() {
         // Basic test that funcs types can be created
         // More comprehensive tests should be in integration tests
+    }
+
+    /// Invalid parameters, null-inner defensive drops, wrong-domain/parity
+    /// evaluations, unsupported fitter calls, and short caller buffers on the
+    /// opaque handle types in `types.rs`.
+    #[test]
+    fn test_types_invalid_arguments() {
+        // Invalid statistics codes
+        for bad in [-1, 2, 99, i32::MIN, i32::MAX] {
+            assert_eq!(statistics_from_c(bad), Err(bad));
+        }
+
+        // Invalid kernel parameters
+        for bad_lambda in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(spir_kernel::new_logistic(bad_lambda).is_err());
+            assert!(spir_kernel::new_regularized_bose(bad_lambda).is_err());
+        }
+
+        // Defensive null-inner Drop on every opaque handle struct
+        drop(spir_kernel {
+            _private: ptr::null(),
+        });
+        drop(spir_sve_result {
+            _private: ptr::null(),
+        });
+        drop(spir_basis {
+            _private: ptr::null(),
+        });
+        drop(spir_funcs {
+            _private: ptr::null(),
+            beta: 0.0,
+        });
+        drop(spir_sampling {
+            _private: ptr::null(),
+        });
+
+        // Build all 5 live handle types, exercise Clone/inner/Drop and error paths
+        let kernel = spir_kernel::new_logistic(10.0).unwrap();
+        let kernel_clone = kernel.clone();
+        assert_eq!(kernel_clone.lambda(), 10.0);
+
+        let logistic = kernel.as_logistic().unwrap();
+        let sve_raw = compute_sve(**logistic, Some(1e-6), None, None, TworkType::Float64).unwrap();
+        let sve = spir_sve_result::new(sve_raw);
+        let sve_clone = sve.clone();
+        assert_eq!(sve_clone.size(), sve.size());
+
+        let beta = 10.0;
+        let ft_basis = FiniteTempBasis::<LogisticKernel, Fermionic>::from_sve_result(
+            **logistic,
+            beta,
+            (**sve.inner()).clone(),
+            Some(1e-6),
+            None,
+        )
+        .unwrap();
+        let u_funcs = spir_funcs::from_u_fermionic(Arc::clone(ft_basis.u()), beta);
+        let uhat_funcs = spir_funcs::from_uhat_fermionic(Arc::clone(ft_basis.uhat()), beta);
+        let basis = spir_basis::new_logistic_fermionic(ft_basis);
+        let basis_clone = basis.clone();
+        assert_eq!(basis_clone.size(), basis.size());
+
+        let u_clone = u_funcs.clone();
+        assert_eq!(u_clone.size(), basis.size());
+
+        // spir_funcs: out-of-domain points, wrong kind, wrong Matsubara parity, invalid slice
+        for bad_tau in [f64::NAN, beta + 1.0, -beta - 1.0] {
+            assert!(matches!(u_funcs.eval_continuous(bad_tau), Some(Err(_))));
+            assert!(matches!(
+                u_funcs.batch_eval_continuous(&[bad_tau]),
+                Some(Err(_))
+            ));
+        }
+        assert!(u_funcs.eval_matsubara(1).is_none());
+        assert!(u_funcs.batch_eval_matsubara(&[1]).is_none());
+        assert!(uhat_funcs.eval_continuous(0.5).is_none());
+        assert!(uhat_funcs.batch_eval_continuous(&[0.5]).is_none());
+        assert!(matches!(uhat_funcs.eval_matsubara(0), Some(Err(_))));
+        assert!(matches!(
+            uhat_funcs.batch_eval_matsubara(&[2]),
+            Some(Err(_))
+        ));
+        assert!(u_funcs.get_slice(&[]).is_none());
+        assert!(u_funcs.get_slice(&[u_funcs.size()]).is_none());
+
+        // spir_sampling: unsupported operation & short caller buffer stay unwritten
+        let BasisType::LogisticFermionic(ir) = basis.inner() else {
+            unreachable!();
+        };
+        let tau_s = TauSampling::new(ir.as_ref()).unwrap();
+        let n_points = tau_s.n_sampling_points();
+        let n_basis = tau_s.basis_size();
+        assert!(n_points > 1);
+        let sampling = spir_sampling {
+            _private: Box::into_raw(Box::new(SamplingType::TauFermionic(Arc::new(tau_s))))
+                as *const std::ffi::c_void,
+        };
+        let sampling_clone = sampling.clone();
+        assert_eq!(sampling_clone.inner().n_points(), n_points);
+
+        // Unsupported operation (dz on Tau sampling) leaves output buffer untouched
+        let coeffs_data = vec![1.0_f64; n_basis];
+        let coeffs = TypedTensorView::from_slice([n_basis], vec![1], 0, &coeffs_data).unwrap();
+        let mut complex_buf = vec![Complex::new(-7.0, -7.0); n_points];
+        let mut complex_out =
+            TypedTensorViewMut::from_slice([n_points], vec![1], 0, &mut complex_buf).unwrap();
+        let err = sampling
+            .inner()
+            .evaluate_nd_dz_to(None, &coeffs, 0, &mut complex_out)
+            .unwrap_err();
+        assert_eq!(err.kind(), sparse_ir::ErrorKind::NotSupported);
+        assert!(complex_buf.iter().all(|&v| v == Complex::new(-7.0, -7.0)));
+
+        // Short caller buffer (length 1 < n_points) is rejected and stays unwritten
+        let mut short_buf = [-7.0_f64; 1];
+        let mut short_out =
+            TypedTensorViewMut::from_slice([1], vec![1], 0, &mut short_buf).unwrap();
+        assert!(
+            sampling
+                .inner()
+                .evaluate_nd_dd_to(None, &coeffs, 0, &mut short_out)
+                .is_err()
+        );
+        assert_eq!(short_buf, [-7.0]);
     }
 }
 /// Sampling type for C API (unified type for all domains)
@@ -1173,7 +1312,10 @@ pub struct spir_sampling {
 impl spir_sampling {
     /// Get a reference to the inner SamplingType (for internal use by other modules)
     pub(crate) fn inner(&self) -> &SamplingType {
-        unsafe { &*(self._private as *const SamplingType) }
+        // SAFETY: every `spir_sampling` is constructed in this crate by boxing
+        // a `SamplingType` with `Box::into_raw`; `_private` is therefore
+        // non-null, aligned, live, and unmutated until `Drop`.
+        unsafe { &*self._private.cast::<SamplingType>() }
     }
 }
 
@@ -1189,10 +1331,10 @@ impl Clone for spir_sampling {
 
 impl Drop for spir_sampling {
     fn drop(&mut self) {
-        unsafe {
-            if !self._private.is_null() {
-                let _ = Box::from_raw(self._private as *const SamplingType as *mut SamplingType);
-            }
+        if !self._private.is_null() {
+            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
+            // `Box<SamplingType>` and `drop` runs once, reclaiming it.
+            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<SamplingType>()) });
         }
     }
 }
