@@ -29,7 +29,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   structs `spir_kernel`, `spir_sve_result`, `spir_basis`, `spir_funcs`, and
   `spir_sampling` are now opaque in `sparseir.h` (the
   `{ const void *_private; }` struct bodies are gone, and `spir_funcs` also
-  loses its `double beta` field), and all 116 exported `spir_*` functions are
+  loses its `double beta` field), and all 108 exported `spir_*` functions are
   now `unsafe extern "C" fn` to reflect their raw-pointer preconditions.
   Breaking for C callers that apply `sizeof` to these structs, hold a handle
   by value, or read a field of one; C code that only passes handles by
