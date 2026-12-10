@@ -64,22 +64,32 @@ macro_rules! debug_eprintln {
 /// impl_opaque_type_common!(demo);
 ///
 /// let obj = Box::into_raw(Box::new(spir_demo { value: 1.5 }));
-/// assert_eq!(spir_demo_is_assigned(obj), 1);
-/// assert_eq!(_spir_demo_get_raw_ptr(obj), obj as *const std::ffi::c_void);
+/// // SAFETY: `obj` was allocated above and is live until released below.
+/// unsafe {
+///     assert_eq!(spir_demo_is_assigned(obj), 1);
+///     assert_eq!(_spir_demo_get_raw_ptr(obj), obj as *const std::ffi::c_void);
+/// }
 ///
-/// let copy = spir_demo_clone(obj);
+/// // SAFETY: `obj` is a live `spir_demo` handle.
+/// let copy = unsafe { spir_demo_clone(obj) };
 /// assert!(!copy.is_null() && copy != obj);
 /// // SAFETY: `copy` was just returned non-null by `spir_demo_clone`.
 /// assert_eq!(unsafe { (*copy).value }, 1.5);
 ///
-/// spir_demo_release(copy);
-/// spir_demo_release(obj);
+/// // SAFETY: `copy` and `obj` are distinct owned handles, released once each.
+/// unsafe {
+///     spir_demo_release(copy);
+///     spir_demo_release(obj);
+/// }
 ///
 /// // NULL is accepted by every generated function.
-/// assert_eq!(spir_demo_is_assigned(std::ptr::null()), 0);
-/// assert!(spir_demo_clone(std::ptr::null()).is_null());
-/// assert!(_spir_demo_get_raw_ptr(std::ptr::null()).is_null());
-/// spir_demo_release(std::ptr::null_mut());
+/// // SAFETY: null pointers are explicitly accepted by all four functions.
+/// unsafe {
+///     assert_eq!(spir_demo_is_assigned(std::ptr::null()), 0);
+///     assert!(spir_demo_clone(std::ptr::null()).is_null());
+///     assert!(_spir_demo_get_raw_ptr(std::ptr::null()).is_null());
+///     spir_demo_release(std::ptr::null_mut());
+/// }
 /// ```
 #[macro_export]
 macro_rules! impl_opaque_type_common {
@@ -90,7 +100,7 @@ macro_rules! impl_opaque_type_common {
             /// # Safety
             /// The caller must ensure that the pointer is valid and not used after this call.
             #[unsafe(no_mangle)]
-            pub extern "C" fn [<spir_ $type_name _release>](obj: *mut [<spir_ $type_name>]) {
+            pub unsafe extern "C" fn [<spir_ $type_name _release>](obj: *mut [<spir_ $type_name>]) {
                 if obj.is_null() {
                     return;
                 }
@@ -109,7 +119,7 @@ macro_rules! impl_opaque_type_common {
             /// # Returns
             /// A new pointer to a cloned object, or null if input is null or panic occurs.
             #[unsafe(no_mangle)]
-            pub extern "C" fn [<spir_ $type_name _clone>](
+            pub unsafe extern "C" fn [<spir_ $type_name _clone>](
                 src: *const [<spir_ $type_name>]
             ) -> *mut [<spir_ $type_name>] {
                 if src.is_null() {
@@ -132,10 +142,13 @@ macro_rules! impl_opaque_type_common {
             /// pointers; dereferencing an arbitrary non-null pointer would be
             /// undefined behaviour that `catch_unwind` cannot reliably catch.
             ///
+            /// # Safety
+            /// Only inspects the pointer value for null; does not dereference `obj`.
+            ///
             /// # Returns
             /// 1 if the pointer is non-null, 0 otherwise
             #[unsafe(no_mangle)]
-            pub extern "C" fn [<spir_ $type_name _is_assigned>](
+            pub unsafe extern "C" fn [<spir_ $type_name _is_assigned>](
                 obj: *const [<spir_ $type_name>]
             ) -> i32 {
                 if obj.is_null() { 0 } else { 1 }
@@ -143,10 +156,13 @@ macro_rules! impl_opaque_type_common {
 
             /// Get the raw pointer for debugging purposes (internal use only)
             ///
+            /// # Safety
+            /// Only inspects and returns the pointer value; does not dereference `obj`.
+            ///
             /// # Returns
             /// The raw pointer cast to `void*`, or null if input is null
             #[unsafe(no_mangle)]
-            pub extern "C" fn [<_spir_ $type_name _get_raw_ptr>](
+            pub unsafe extern "C" fn [<_spir_ $type_name _get_raw_ptr>](
                 obj: *const [<spir_ $type_name>]
             ) -> *const std::ffi::c_void {
                 if obj.is_null() {

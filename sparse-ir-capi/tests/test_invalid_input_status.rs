@@ -25,20 +25,22 @@ struct Fixture {
 impl Fixture {
     fn new(statistics: i32) -> Self {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(BETA * WMAX, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let basis = spir_basis_new(
-            statistics,
-            BETA,
-            WMAX,
-            EPS,
-            kernel,
-            ptr::null(),
-            -1,
-            &mut status,
-        );
+        let basis = unsafe {
+            spir_basis_new(
+                statistics,
+                BETA,
+                WMAX,
+                EPS,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let dlr = spir_dlr_new(basis, &mut status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         Self { kernel, basis, dlr }
     }
@@ -46,9 +48,9 @@ impl Fixture {
 
 impl Drop for Fixture {
     fn drop(&mut self) {
-        spir_basis_release(self.dlr);
-        spir_basis_release(self.basis);
-        spir_kernel_release(self.kernel);
+        unsafe { spir_basis_release(self.dlr) };
+        unsafe { spir_basis_release(self.basis) };
+        unsafe { spir_kernel_release(self.kernel) };
     }
 }
 
@@ -57,7 +59,7 @@ struct Funcs(*mut spir_funcs);
 
 impl Drop for Funcs {
     fn drop(&mut self) {
-        spir_funcs_release(self.0);
+        unsafe { spir_funcs_release(self.0) };
     }
 }
 
@@ -65,7 +67,7 @@ impl Funcs {
     fn size(&self) -> i32 {
         let mut size = -1;
         assert_eq!(
-            spir_funcs_get_size(self.0, &mut size),
+            unsafe { spir_funcs_get_size(self.0, &mut size) },
             SPIR_COMPUTATION_SUCCESS
         );
         size
@@ -134,7 +136,7 @@ fn values_at_sample_point(funcs: &Funcs, domain: Domain, statistics: i32) -> Vec
             };
             let mut out = vec![f64::NAN; n];
             assert_eq!(
-                spir_funcs_eval(funcs.0, x, out.as_mut_ptr()),
+                unsafe { spir_funcs_eval(funcs.0, x, out.as_mut_ptr()) },
                 SPIR_COMPUTATION_SUCCESS
             );
             out.into_iter().map(|v| (v, 0.0)).collect()
@@ -142,7 +144,13 @@ fn values_at_sample_point(funcs: &Funcs, domain: Domain, statistics: i32) -> Vec
         Domain::Matsubara => {
             let mut out = vec![num_complex::Complex64::new(f64::NAN, f64::NAN); n];
             assert_eq!(
-                spir_funcs_eval_matsu(funcs.0, valid_matsubara_index(statistics), out.as_mut_ptr()),
+                unsafe {
+                    spir_funcs_eval_matsu(
+                        funcs.0,
+                        valid_matsubara_index(statistics),
+                        out.as_mut_ptr(),
+                    )
+                },
                 SPIR_COMPUTATION_SUCCESS
             );
             out.into_iter().map(|z| (z.re, z.im)).collect()
@@ -153,7 +161,9 @@ fn values_at_sample_point(funcs: &Funcs, domain: Domain, statistics: i32) -> Vec
 /// Calls `spir_funcs_get_slice` and returns (status, handle).
 fn get_slice(funcs: &Funcs, indices: &[i32]) -> (StatusCode, *mut spir_funcs) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sliced = spir_funcs_get_slice(funcs.0, indices.len() as i32, indices.as_ptr(), &mut status);
+    let sliced = unsafe {
+        spir_funcs_get_slice(funcs.0, indices.len() as i32, indices.as_ptr(), &mut status)
+    };
     (status, sliced)
 }
 
@@ -266,12 +276,12 @@ fn get_slice_selects_functions_in_the_given_order() {
 fn default_matsus(basis: *const spir_basis, positive_only: bool) -> Vec<i64> {
     let mut n = -1;
     assert_eq!(
-        spir_basis_get_n_default_matsus(basis, positive_only, &mut n),
+        unsafe { spir_basis_get_n_default_matsus(basis, positive_only, &mut n) },
         SPIR_COMPUTATION_SUCCESS
     );
     let mut points = vec![i64::MIN; n as usize];
     assert_eq!(
-        spir_basis_get_default_matsus(basis, positive_only, points.as_mut_ptr()),
+        unsafe { spir_basis_get_default_matsus(basis, positive_only, points.as_mut_ptr()) },
         SPIR_COMPUTATION_SUCCESS
     );
     assert!(points.windows(2).all(|w| w[0] < w[1]));
@@ -303,7 +313,7 @@ struct Sampling(*mut spir_sampling);
 
 impl Drop for Sampling {
     fn drop(&mut self) {
-        spir_sampling_release(self.0);
+        unsafe { spir_sampling_release(self.0) };
     }
 }
 
@@ -311,12 +321,12 @@ impl Sampling {
     fn matsus(&self) -> Vec<i64> {
         let mut n = -1;
         assert_eq!(
-            spir_sampling_get_npoints(self.0, &mut n),
+            unsafe { spir_sampling_get_npoints(self.0, &mut n) },
             SPIR_COMPUTATION_SUCCESS
         );
         let mut points = vec![i64::MIN; n as usize];
         assert_eq!(
-            spir_sampling_get_matsus(self.0, points.as_mut_ptr()),
+            unsafe { spir_sampling_get_matsus(self.0, points.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         points
@@ -325,7 +335,7 @@ impl Sampling {
     fn npoints(&self) -> usize {
         let mut n = -1;
         assert_eq!(
-            spir_sampling_get_npoints(self.0, &mut n),
+            unsafe { spir_sampling_get_npoints(self.0, &mut n) },
             SPIR_COMPUTATION_SUCCESS
         );
         n as usize
@@ -334,7 +344,7 @@ impl Sampling {
     fn taus(&self) -> Vec<f64> {
         let mut points = vec![f64::NAN; self.npoints()];
         assert_eq!(
-            spir_sampling_get_taus(self.0, points.as_mut_ptr()),
+            unsafe { spir_sampling_get_taus(self.0, points.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         points
@@ -345,16 +355,18 @@ impl Sampling {
         let dims = [coeffs.len() as i32];
         let mut out = vec![f64::NAN; self.npoints()];
         assert_eq!(
-            spir_sampling_eval_dd(
-                self.0,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims.as_ptr(),
-                0,
-                coeffs.as_ptr(),
-                out.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    self.0,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    coeffs.as_ptr(),
+                    out.as_mut_ptr(),
+                )
+            },
             SPIR_COMPUTATION_SUCCESS
         );
         out
@@ -366,16 +378,18 @@ impl Sampling {
         let dims = [coeffs.len() as i32];
         let mut out = vec![num_complex::Complex64::new(f64::NAN, f64::NAN); self.npoints()];
         assert_eq!(
-            spir_sampling_eval_dz(
-                self.0,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims.as_ptr(),
-                0,
-                coeffs.as_ptr(),
-                out.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dz(
+                    self.0,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    coeffs.as_ptr(),
+                    out.as_mut_ptr(),
+                )
+            },
             SPIR_COMPUTATION_SUCCESS
         );
         out
@@ -388,13 +402,15 @@ fn matsu_sampling_new(
     points: &[i64],
 ) -> (StatusCode, *mut spir_sampling) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sampling = spir_matsu_sampling_new(
-        basis,
-        positive_only,
-        points.len() as i32,
-        points.as_ptr(),
-        &mut status,
-    );
+    let sampling = unsafe {
+        spir_matsu_sampling_new(
+            basis,
+            positive_only,
+            points.len() as i32,
+            points.as_ptr(),
+            &mut status,
+        )
+    };
     (status, sampling)
 }
 
@@ -407,16 +423,18 @@ fn matsu_sampling_new_with_matrix(
 ) -> (StatusCode, *mut spir_sampling) {
     assert_eq!(matrix.len(), points.len() * basis_size as usize);
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sampling = spir_matsu_sampling_new_with_matrix(
-        SPIR_ORDER_ROW_MAJOR,
-        statistics,
-        basis_size,
-        positive_only,
-        points.len() as i32,
-        points.as_ptr(),
-        matrix.as_ptr(),
-        &mut status,
-    );
+    let sampling = unsafe {
+        spir_matsu_sampling_new_with_matrix(
+            SPIR_ORDER_ROW_MAJOR,
+            statistics,
+            basis_size,
+            positive_only,
+            points.len() as i32,
+            points.as_ptr(),
+            matrix.as_ptr(),
+            &mut status,
+        )
+    };
     (status, sampling)
 }
 
@@ -569,13 +587,15 @@ fn matsu_sampling_new_with_matrix_accepts_valid_indices() {
                 points.len() * basis_size as usize
             ];
             assert_eq!(
-                spir_funcs_batch_eval_matsu(
-                    uhat.0,
-                    SPIR_ORDER_ROW_MAJOR,
-                    points.len() as i32,
-                    points.as_ptr(),
-                    matrix.as_mut_ptr(),
-                ),
+                unsafe {
+                    spir_funcs_batch_eval_matsu(
+                        uhat.0,
+                        SPIR_ORDER_ROW_MAJOR,
+                        points.len() as i32,
+                        points.as_ptr(),
+                        matrix.as_mut_ptr(),
+                    )
+                },
                 SPIR_COMPUTATION_SUCCESS
             );
             let (status, sampling) = matsu_sampling_new_with_matrix(
@@ -621,12 +641,12 @@ const OUT_SENTINEL: f64 = -12345.5;
 fn knots(funcs: &Funcs) -> Vec<f64> {
     let mut n = -1;
     assert_eq!(
-        spir_funcs_get_n_knots(funcs.0, &mut n),
+        unsafe { spir_funcs_get_n_knots(funcs.0, &mut n) },
         SPIR_COMPUTATION_SUCCESS
     );
     let mut knots = vec![f64::NAN; n as usize];
     assert_eq!(
-        spir_funcs_get_knots(funcs.0, knots.as_mut_ptr()),
+        unsafe { spir_funcs_get_knots(funcs.0, knots.as_mut_ptr()) },
         SPIR_COMPUTATION_SUCCESS
     );
     knots
@@ -638,14 +658,9 @@ fn piecewise_funcs() -> Funcs {
     let segments = [0.5, 1.0, 2.0];
     let coeffs = [1.0, 0.5, -0.25, 2.0];
     let mut status = SPIR_INTERNAL_ERROR;
-    let funcs = spir_funcs_from_piecewise_legendre(
-        segments.as_ptr(),
-        2,
-        coeffs.as_ptr(),
-        2,
-        0,
-        &mut status,
-    );
+    let funcs = unsafe {
+        spir_funcs_from_piecewise_legendre(segments.as_ptr(), 2, coeffs.as_ptr(), 2, 0, &mut status)
+    };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     Funcs(funcs)
 }
@@ -658,14 +673,16 @@ fn test_knots_of_short_segments() {
     for segments in [[0.0, 1e-15, 1.0], [1.0, 1.0 + 4.0 * f64::EPSILON, 2.0]] {
         let coeffs = [1.0, 0.5, -0.25, 2.0, 0.0, 1.0];
         let mut status = SPIR_INTERNAL_ERROR;
-        let funcs = Funcs(spir_funcs_from_piecewise_legendre(
-            segments.as_ptr(),
-            2,
-            coeffs.as_ptr(),
-            3,
-            0,
-            &mut status,
-        ));
+        let funcs = Funcs(unsafe {
+            spir_funcs_from_piecewise_legendre(
+                segments.as_ptr(),
+                2,
+                coeffs.as_ptr(),
+                3,
+                0,
+                &mut status,
+            )
+        });
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(knots(&funcs), segments);
     }
@@ -675,7 +692,7 @@ fn test_knots_of_short_segments() {
 fn continuous_function_sets(fx: &Fixture) -> Vec<(&'static str, Funcs, (f64, f64))> {
     let u = get_funcs(fx.basis, spir_basis_get_u);
     let mut status = SPIR_INTERNAL_ERROR;
-    let du = Funcs(spir_funcs_deriv(u.0, 1, &mut status));
+    let du = Funcs(unsafe { spir_funcs_deriv(u.0, 1, &mut status) });
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     let v = get_funcs(fx.basis, spir_basis_get_v);
     // omega_max = lambda / beta is exact for this setup.
@@ -715,19 +732,21 @@ fn points_inside(lo: f64, hi: f64) -> Vec<f64> {
 
 fn eval(funcs: &Funcs, x: f64) -> (StatusCode, Vec<f64>) {
     let mut out = vec![OUT_SENTINEL; funcs.size() as usize];
-    let status = spir_funcs_eval(funcs.0, x, out.as_mut_ptr());
+    let status = unsafe { spir_funcs_eval(funcs.0, x, out.as_mut_ptr()) };
     (status, out)
 }
 
 fn batch_eval(funcs: &Funcs, order: i32, xs: &[f64]) -> (StatusCode, Vec<f64>) {
     let mut out = vec![OUT_SENTINEL; funcs.size() as usize * xs.len()];
-    let status = spir_funcs_batch_eval(
-        funcs.0,
-        order,
-        xs.len() as i32,
-        xs.as_ptr(),
-        out.as_mut_ptr(),
-    );
+    let status = unsafe {
+        spir_funcs_batch_eval(
+            funcs.0,
+            order,
+            xs.len() as i32,
+            xs.as_ptr(),
+            out.as_mut_ptr(),
+        )
+    };
     (status, out)
 }
 
@@ -863,7 +882,7 @@ const OUT_SENTINEL_Z: num_complex::Complex64 = num_complex::Complex64::new(-1234
 
 fn eval_matsu(funcs: &Funcs, n: i64) -> (StatusCode, Vec<num_complex::Complex64>) {
     let mut out = vec![OUT_SENTINEL_Z; funcs.size() as usize];
-    let status = spir_funcs_eval_matsu(funcs.0, n, out.as_mut_ptr());
+    let status = unsafe { spir_funcs_eval_matsu(funcs.0, n, out.as_mut_ptr()) };
     (status, out)
 }
 
@@ -873,13 +892,15 @@ fn batch_eval_matsu(
     ns: &[i64],
 ) -> (StatusCode, Vec<num_complex::Complex64>) {
     let mut out = vec![OUT_SENTINEL_Z; funcs.size() as usize * ns.len()];
-    let status = spir_funcs_batch_eval_matsu(
-        funcs.0,
-        order,
-        ns.len() as i32,
-        ns.as_ptr(),
-        out.as_mut_ptr(),
-    );
+    let status = unsafe {
+        spir_funcs_batch_eval_matsu(
+            funcs.0,
+            order,
+            ns.len() as i32,
+            ns.as_ptr(),
+            out.as_mut_ptr(),
+        )
+    };
     (status, out)
 }
 
@@ -957,12 +978,12 @@ fn eval_matsu_accepts_valid_indices() {
 fn default_taus(basis: *const spir_basis) -> Vec<f64> {
     let mut n = -1;
     assert_eq!(
-        spir_basis_get_n_default_taus(basis, &mut n),
+        unsafe { spir_basis_get_n_default_taus(basis, &mut n) },
         SPIR_COMPUTATION_SUCCESS
     );
     let mut points = vec![f64::NAN; n as usize];
     assert_eq!(
-        spir_basis_get_default_taus(basis, points.as_mut_ptr()),
+        unsafe { spir_basis_get_default_taus(basis, points.as_mut_ptr()) },
         SPIR_COMPUTATION_SUCCESS
     );
     points
@@ -970,7 +991,8 @@ fn default_taus(basis: *const spir_basis) -> Vec<f64> {
 
 fn tau_sampling_new(basis: *const spir_basis, points: &[f64]) -> (StatusCode, *mut spir_sampling) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sampling = spir_tau_sampling_new(basis, points.len() as i32, points.as_ptr(), &mut status);
+    let sampling =
+        unsafe { spir_tau_sampling_new(basis, points.len() as i32, points.as_ptr(), &mut status) };
     (status, sampling)
 }
 
@@ -1016,12 +1038,12 @@ fn tau_sampling_new_accepts_the_closed_domain() {
             let sampling = Sampling(sampling);
             let mut n = -1;
             assert_eq!(
-                spir_sampling_get_npoints(sampling.0, &mut n),
+                unsafe { spir_sampling_get_npoints(sampling.0, &mut n) },
                 SPIR_COMPUTATION_SUCCESS
             );
             let mut got = vec![f64::NAN; n as usize];
             assert_eq!(
-                spir_sampling_get_taus(sampling.0, got.as_mut_ptr()),
+                unsafe { spir_sampling_get_taus(sampling.0, got.as_mut_ptr()) },
                 SPIR_COMPUTATION_SUCCESS
             );
             assert_eq!(got, points, "{name}");
@@ -1046,15 +1068,17 @@ fn tau_sampling_new_with_matrix_raw(
     matrix: &[f64],
 ) -> (StatusCode, *mut spir_sampling) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sampling = spir_tau_sampling_new_with_matrix(
-        order,
-        statistics,
-        basis_size,
-        num_points,
-        points.as_ptr(),
-        matrix.as_ptr(),
-        &mut status,
-    );
+    let sampling = unsafe {
+        spir_tau_sampling_new_with_matrix(
+            order,
+            statistics,
+            basis_size,
+            num_points,
+            points.as_ptr(),
+            matrix.as_ptr(),
+            &mut status,
+        )
+    };
     (status, sampling)
 }
 
@@ -1069,16 +1093,18 @@ fn matsu_sampling_new_with_matrix_raw(
     matrix: &[num_complex::Complex64],
 ) -> (StatusCode, *mut spir_sampling) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let sampling = spir_matsu_sampling_new_with_matrix(
-        order,
-        statistics,
-        basis_size,
-        positive_only,
-        num_points,
-        points.as_ptr(),
-        matrix.as_ptr(),
-        &mut status,
-    );
+    let sampling = unsafe {
+        spir_matsu_sampling_new_with_matrix(
+            order,
+            statistics,
+            basis_size,
+            positive_only,
+            num_points,
+            points.as_ptr(),
+            matrix.as_ptr(),
+            &mut status,
+        )
+    };
     (status, sampling)
 }
 
@@ -1399,14 +1425,16 @@ fn from_piecewise_legendre_raw(
     nfuncs: i32,
 ) -> (StatusCode, *mut spir_funcs) {
     let mut status = SPIR_COMPUTATION_SUCCESS - 100;
-    let funcs = spir_funcs_from_piecewise_legendre(
-        segments.as_ptr(),
-        n_segments,
-        coeffs.as_ptr(),
-        nfuncs,
-        0,
-        &mut status,
-    );
+    let funcs = unsafe {
+        spir_funcs_from_piecewise_legendre(
+            segments.as_ptr(),
+            n_segments,
+            coeffs.as_ptr(),
+            nfuncs,
+            0,
+            &mut status,
+        )
+    };
     (status, funcs)
 }
 
@@ -1799,44 +1827,48 @@ fn sve_result_from_matrix_rejects_sizes_other_than_the_gauss_points() {
         };
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_from_matrix(
-            k.as_ptr(),
-            ptr::null(),
-            nx,
-            ny,
-            SPIR_ORDER_ROW_MAJOR,
-            full.as_ptr(),
-            2,
-            full.as_ptr(),
-            2,
-            n_gauss,
-            1e-8,
-            &mut status,
-        );
+        let sve = unsafe {
+            spir_sve_result_from_matrix(
+                k.as_ptr(),
+                ptr::null(),
+                nx,
+                ny,
+                SPIR_ORDER_ROW_MAJOR,
+                full.as_ptr(),
+                2,
+                full.as_ptr(),
+                2,
+                n_gauss,
+                1e-8,
+                &mut status,
+            )
+        };
         assert_eq!(status, expected, "from_matrix, nx = {nx}, ny = {ny}");
         assert_eq!(sve.is_null(), expected != SPIR_COMPUTATION_SUCCESS);
-        spir_sve_result_release(sve);
+        unsafe { spir_sve_result_release(sve) };
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_from_matrix_centrosymmetric(
-            k.as_ptr(),
-            ptr::null(),
-            k.as_ptr(),
-            ptr::null(),
-            nx,
-            ny,
-            SPIR_ORDER_ROW_MAJOR,
-            half.as_ptr(),
-            2,
-            half.as_ptr(),
-            2,
-            n_gauss,
-            1e-8,
-            &mut status,
-        );
+        let sve = unsafe {
+            spir_sve_result_from_matrix_centrosymmetric(
+                k.as_ptr(),
+                ptr::null(),
+                k.as_ptr(),
+                ptr::null(),
+                nx,
+                ny,
+                SPIR_ORDER_ROW_MAJOR,
+                half.as_ptr(),
+                2,
+                half.as_ptr(),
+                2,
+                n_gauss,
+                1e-8,
+                &mut status,
+            )
+        };
         assert_eq!(status, expected, "centrosymmetric, nx = {nx}, ny = {ny}");
         assert_eq!(sve.is_null(), expected != SPIR_COMPUTATION_SUCCESS);
-        spir_sve_result_release(sve);
+        unsafe { spir_sve_result_release(sve) };
     }
 }
 
@@ -1852,20 +1884,22 @@ fn sve_result_from_matrix_rejects_unknown_memory_orders() {
     for order in [-1, 2, 42] {
         for low in [ptr::null(), k_low.as_ptr()] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix(
-                k.as_ptr(),
-                low,
-                4,
-                4,
-                order,
-                full.as_ptr(),
-                2,
-                full.as_ptr(),
-                2,
-                n_gauss,
-                1e-8,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix(
+                    k.as_ptr(),
+                    low,
+                    4,
+                    4,
+                    order,
+                    full.as_ptr(),
+                    2,
+                    full.as_ptr(),
+                    2,
+                    n_gauss,
+                    1e-8,
+                    &mut status,
+                )
+            };
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
                 "from_matrix, order = {order}"
@@ -1873,22 +1907,24 @@ fn sve_result_from_matrix_rejects_unknown_memory_orders() {
             assert!(sve.is_null());
 
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix_centrosymmetric(
-                k.as_ptr(),
-                low,
-                k.as_ptr(),
-                low,
-                4,
-                4,
-                order,
-                half.as_ptr(),
-                2,
-                half.as_ptr(),
-                2,
-                n_gauss,
-                1e-8,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix_centrosymmetric(
+                    k.as_ptr(),
+                    low,
+                    k.as_ptr(),
+                    low,
+                    4,
+                    4,
+                    order,
+                    half.as_ptr(),
+                    2,
+                    half.as_ptr(),
+                    2,
+                    n_gauss,
+                    1e-8,
+                    &mut status,
+                )
+            };
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
                 "centrosymmetric, order = {order}"
@@ -1905,29 +1941,31 @@ fn sve_result_from_matrix_rejects_unknown_memory_orders() {
 /// Build a basis with beta = 1 and omega_max = 10 from `regularizer`
 fn basis_with_regularizer(statistics: i32, regularizer: &Funcs) -> StatusCode {
     let mut status = SPIR_INTERNAL_ERROR;
-    let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut status);
+    let kernel = unsafe { spir_logistic_kernel_new(BETA * WMAX, &mut status) };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-    let sve = spir_sve_result_new(kernel, EPS, -1, -1, SPIR_TWORK_AUTO, &mut status);
+    let sve = unsafe { spir_sve_result_new(kernel, EPS, -1, -1, SPIR_TWORK_AUTO, &mut status) };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-    let basis = spir_basis_new_from_sve_and_regularizer(
-        statistics,
-        BETA,
-        WMAX,
-        EPS,
-        BETA * WMAX,
-        0,
-        0.0,
-        sve,
-        regularizer.0,
-        -1,
-        &mut status,
-    );
+    let basis = unsafe {
+        spir_basis_new_from_sve_and_regularizer(
+            statistics,
+            BETA,
+            WMAX,
+            EPS,
+            BETA * WMAX,
+            0,
+            0.0,
+            sve,
+            regularizer.0,
+            -1,
+            &mut status,
+        )
+    };
     assert_eq!(basis.is_null(), status != SPIR_COMPUTATION_SUCCESS);
     if !basis.is_null() {
-        spir_basis_release(basis);
+        unsafe { spir_basis_release(basis) };
     }
-    spir_sve_result_release(sve);
-    spir_kernel_release(kernel);
+    unsafe { spir_sve_result_release(sve) };
+    unsafe { spir_kernel_release(kernel) };
     status
 }
 
@@ -1939,17 +1977,19 @@ fn basis_with_regularizer(statistics: i32, regularizer: &Funcs) -> StatusCode {
 fn basis_new_from_sve_and_regularizer_rejects_a_regularizer_undefined_at_half_of_wmax() {
     // v on [-1, 1]: beta = 10, omega_max = 1
     let mut status = SPIR_INTERNAL_ERROR;
-    let kernel = spir_logistic_kernel_new(10.0, &mut status);
-    let narrow = spir_basis_new(
-        SPIR_STATISTICS_FERMIONIC,
-        10.0,
-        1.0,
-        EPS,
-        kernel,
-        ptr::null(),
-        -1,
-        &mut status,
-    );
+    let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
+    let narrow = unsafe {
+        spir_basis_new(
+            SPIR_STATISTICS_FERMIONIC,
+            10.0,
+            1.0,
+            EPS,
+            kernel,
+            ptr::null(),
+            -1,
+            &mut status,
+        )
+    };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     let narrow_v = get_funcs(narrow, spir_basis_get_v);
 
@@ -1974,8 +2014,8 @@ fn basis_new_from_sve_and_regularizer_rejects_a_regularizer_undefined_at_half_of
         }
     }
     drop(narrow_v);
-    spir_basis_release(narrow);
-    spir_kernel_release(kernel);
+    unsafe { spir_basis_release(narrow) };
+    unsafe { spir_kernel_release(kernel) };
 }
 
 // ---------------------------------------------------------------------------
@@ -1988,10 +2028,10 @@ fn basis_new_from_sve_and_regularizer_rejects_a_regularizer_undefined_at_half_of
 fn constructor_scalars_checked_by_the_core_keep_their_statuses() {
     let mut status = SPIR_INTERNAL_ERROR;
     for lambda in [0.0, -1.0, f64::NAN, f64::INFINITY] {
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT, "logistic, lambda = {lambda}");
         assert!(kernel.is_null());
-        let kernel = spir_reg_bose_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_reg_bose_kernel_new(lambda, &mut status) };
         assert_eq!(
             status, SPIR_INVALID_ARGUMENT,
             "regularized bose, lambda = {lambda}"
@@ -1999,11 +2039,11 @@ fn constructor_scalars_checked_by_the_core_keep_their_statuses() {
         assert!(kernel.is_null());
     }
 
-    let kernel = spir_logistic_kernel_new(BETA * WMAX, &mut status);
+    let kernel = unsafe { spir_logistic_kernel_new(BETA * WMAX, &mut status) };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     for epsilon in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         for twork in [SPIR_TWORK_AUTO, 5] {
-            let sve = spir_sve_result_new(kernel, epsilon, -1, -1, twork, &mut status);
+            let sve = unsafe { spir_sve_result_new(kernel, epsilon, -1, -1, twork, &mut status) };
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
                 "epsilon = {epsilon}, twork = {twork}"
@@ -2012,11 +2052,12 @@ fn constructor_scalars_checked_by_the_core_keep_their_statuses() {
         }
     }
 
-    let sve = spir_sve_result_new(kernel, EPS, -1, -1, SPIR_TWORK_AUTO, &mut status);
+    let sve = unsafe { spir_sve_result_new(kernel, EPS, -1, -1, SPIR_TWORK_AUTO, &mut status) };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     for epsilon in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
         for max_size in [-1, 0] {
-            let truncated = spir_sve_result_truncate(sve, epsilon, max_size, &mut status);
+            let truncated =
+                unsafe { spir_sve_result_truncate(sve, epsilon, max_size, &mut status) };
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
                 "epsilon = {epsilon}, max_size = {max_size}"
@@ -2024,36 +2065,40 @@ fn constructor_scalars_checked_by_the_core_keep_their_statuses() {
             assert!(truncated.is_null());
         }
     }
-    spir_sve_result_release(sve);
-    spir_kernel_release(kernel);
+    unsafe { spir_sve_result_release(sve) };
+    unsafe { spir_kernel_release(kernel) };
 
     // Boundaries that do not increase
     for segments in [[0.0, 0.0, 1.0], [0.0, 1.0, 0.5], [1.0, 0.0, 2.0]] {
         let (mut x, mut w) = ([0.0; 8], [0.0; 8]);
-        let ret = spir_gauss_legendre_rule_piecewise_double(
-            4,
-            segments.as_ptr(),
-            2,
-            x.as_mut_ptr(),
-            w.as_mut_ptr(),
-            &mut status,
-        );
+        let ret = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                4,
+                segments.as_ptr(),
+                2,
+                x.as_mut_ptr(),
+                w.as_mut_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(
             (ret, status),
             (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT),
             "{segments:?}"
         );
         let (mut xh, mut xl, mut wh, mut wl) = ([0.0; 8], [0.0; 8], [0.0; 8], [0.0; 8]);
-        let ret = spir_gauss_legendre_rule_piecewise_ddouble(
-            4,
-            segments.as_ptr(),
-            2,
-            xh.as_mut_ptr(),
-            xl.as_mut_ptr(),
-            wh.as_mut_ptr(),
-            wl.as_mut_ptr(),
-            &mut status,
-        );
+        let ret = unsafe {
+            spir_gauss_legendre_rule_piecewise_ddouble(
+                4,
+                segments.as_ptr(),
+                2,
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(
             (ret, status),
             (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT),
@@ -2068,14 +2113,16 @@ fn gauss_rule_statuses(n: i32, segments: &[f64], n_segments: i32) -> (StatusCode
     const UNTOUCHED: f64 = 7.0;
     let mut status = SPIR_INTERNAL_ERROR;
     let (mut x, mut w) = ([UNTOUCHED; 8], [UNTOUCHED; 8]);
-    let ret = spir_gauss_legendre_rule_piecewise_double(
-        n,
-        segments.as_ptr(),
-        n_segments,
-        x.as_mut_ptr(),
-        w.as_mut_ptr(),
-        &mut status,
-    );
+    let ret = unsafe {
+        spir_gauss_legendre_rule_piecewise_double(
+            n,
+            segments.as_ptr(),
+            n_segments,
+            x.as_mut_ptr(),
+            w.as_mut_ptr(),
+            &mut status,
+        )
+    };
     assert_eq!(ret, status);
     let double = status;
     if double != SPIR_COMPUTATION_SUCCESS {
@@ -2084,16 +2131,18 @@ fn gauss_rule_statuses(n: i32, segments: &[f64], n_segments: i32) -> (StatusCode
 
     let mut outs = [[UNTOUCHED; 8]; 4];
     let [xh, xl, wh, wl] = &mut outs;
-    let ret = spir_gauss_legendre_rule_piecewise_ddouble(
-        n,
-        segments.as_ptr(),
-        n_segments,
-        xh.as_mut_ptr(),
-        xl.as_mut_ptr(),
-        wh.as_mut_ptr(),
-        wl.as_mut_ptr(),
-        &mut status,
-    );
+    let ret = unsafe {
+        spir_gauss_legendre_rule_piecewise_ddouble(
+            n,
+            segments.as_ptr(),
+            n_segments,
+            xh.as_mut_ptr(),
+            xl.as_mut_ptr(),
+            wh.as_mut_ptr(),
+            wl.as_mut_ptr(),
+            &mut status,
+        )
+    };
     assert_eq!(ret, status);
     if status != SPIR_COMPUTATION_SUCCESS {
         assert!(outs.iter().flatten().all(|&v| v == UNTOUCHED));

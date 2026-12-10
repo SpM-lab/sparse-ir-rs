@@ -3,9 +3,6 @@
 //! This crate provides a C-compatible interface to the SparseIR library,
 //! enabling usage from languages like Julia, Python, Fortran, and C++.
 
-// C API requires unsafe operations with raw pointers
-#![allow(clippy::not_unsafe_ptr_arg_deref)]
-
 #[macro_use]
 mod macros;
 

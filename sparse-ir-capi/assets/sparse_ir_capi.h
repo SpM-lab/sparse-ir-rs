@@ -26,11 +26,19 @@
  * Represents a finite temperature basis (IR or DLR).
  *
  * Note: Named `spir_basis` to match libsparseir C++ API exactly.
- * The internal structure is hidden using a void pointer to prevent exposing BasisType to C.
  */
-typedef struct spir_basis {
-  const void *_private;
-} spir_basis;
+typedef struct spir_basis spir_basis;
+
+/**
+ * Opaque funcs type for C API (compatible with libsparseir)
+ *
+ * Wraps piecewise Legendre polynomial representations:
+ * - PiecewiseLegendrePolyVector for u and v
+ * - PiecewiseLegendreFTVector for uhat
+ *
+ * Note: Named `spir_funcs` to match libsparseir C++ API exactly.
+ */
+typedef struct spir_funcs spir_funcs;
 
 /**
  * Opaque kernel type for C API (compatible with libsparseir)
@@ -39,11 +47,17 @@ typedef struct spir_basis {
  * The actual type is determined by which constructor was used.
  *
  * Note: Named `spir_kernel` to match libsparseir C++ API exactly.
- * The internal structure is hidden using a void pointer to prevent exposing KernelType to C.
  */
-typedef struct spir_kernel {
-  const void *_private;
-} spir_kernel;
+typedef struct spir_kernel spir_kernel;
+
+/**
+ * Sampling type for C API (unified type for all domains)
+ *
+ * This wraps different sampling implementations:
+ * - TauSampling (for tau-domain)
+ * - MatsubaraSampling (for Matsubara frequencies, full range or positive-only)
+ */
+typedef struct spir_sampling spir_sampling;
 
 /**
  * Opaque SVE result type for C API (compatible with libsparseir)
@@ -51,11 +65,8 @@ typedef struct spir_kernel {
  * Contains singular values and singular functions from SVE computation.
  *
  * Note: Named `spir_sve_result` to match libsparseir C++ API exactly.
- * The internal structure is hidden using a void pointer to prevent exposing `Arc<SVEResult>` to C.
  */
-typedef struct spir_sve_result {
-  const void *_private;
-} spir_sve_result;
+typedef struct spir_sve_result spir_sve_result;
 
 /**
  * Error codes for C API (compatible with libsparseir)
@@ -76,21 +87,6 @@ typedef int StatusCode;
 typedef struct spir_threadpool {
   const void *_private;
 } spir_threadpool;
-
-/**
- * Opaque funcs type for C API (compatible with libsparseir)
- *
- * Wraps piecewise Legendre polynomial representations:
- * - PiecewiseLegendrePolyVector for u and v
- * - PiecewiseLegendreFTVector for uhat
- *
- * Note: Named `spir_funcs` to match libsparseir C++ API exactly.
- * The internal FuncsType is hidden using a void pointer, but beta is kept as a public field.
- */
-typedef struct spir_funcs {
-  const void *_private;
-  double beta;
-} spir_funcs;
 
 /**
  * Opaque pointer type for GEMM backend handle
@@ -125,18 +121,6 @@ typedef struct spir_pole_repr {
   const void *_private;
 } spir_pole_repr;
 
-/**
- * Sampling type for C API (unified type for all domains)
- *
- * This wraps different sampling implementations:
- * - TauSampling (for tau-domain)
- * - MatsubaraSampling (for Matsubara frequencies, full range or positive-only)
- * The internal structure is hidden using a void pointer to prevent exposing SamplingType to C.
- */
-typedef struct spir_sampling {
-  const void *_private;
-} spir_sampling;
-
 #define SPIR_COMPUTATION_SUCCESS 0
 
 #define SPIR_GET_IMPL_FAILED -1
@@ -159,11 +143,19 @@ extern "C" {
 
 /**
  * Manual release function (replaces macro-generated one)
+ *
+ * # Safety
+ * `basis` must be NULL or an owned `spir_basis` handle not yet released and
+ * not used after this call.
  */
  void spir_basis_release(struct spir_basis *basis);
 
 /**
  * Manual clone function (replaces macro-generated one)
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_basis` handle. The returned handle must
+ * be freed with `spir_basis_release()`.
  */
  struct spir_basis *spir_basis_clone(const struct spir_basis *src);
 
@@ -176,6 +168,9 @@ extern "C" {
  *
  * # Returns
  * 1 if the pointer is non-null, 0 otherwise
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_basis_is_assigned(const struct spir_basis *obj);
 
@@ -347,6 +342,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or size is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `size` must be NULL or
+ * aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_basis_get_size(const struct spir_basis *b, int *size);
 
@@ -361,6 +360,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or svals is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `svals` must be NULL or
+ * aligned and valid for writes of `spir_basis_get_size(b)` `f64`s.
  */
  StatusCode spir_basis_get_svals(const struct spir_basis *b, double *svals);
 
@@ -375,11 +378,18 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or statistics is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `statistics` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_basis_get_stats(const struct spir_basis *b, int *statistics);
 
 /**
  * Get singular values (alias for spir_basis_get_svals for libsparseir compatibility)
+ *
+ * # Safety
+ * Same requirements as [`spir_basis_get_svals`].
  */
  StatusCode spir_basis_get_singular_values(const struct spir_basis *b, double *svals);
 
@@ -408,6 +418,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  *   extrema to stand in for the roots of the missing one (e.g. an SVE from
  *   `spir_sve_result_truncate` with `max_size = 2`). Nothing is written.
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `num_points` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_basis_get_n_default_taus(const struct spir_basis *b, int *num_points);
 
@@ -459,6 +473,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * # See also
  * * `spir_basis_get_n_default_taus` - the count to allocate
  * * `spir_basis_get_default_taus_ext` - the capacity-checked variant
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `points` must be NULL or
+ * aligned and valid for writes of `spir_basis_get_n_default_taus(b)` `f64`s.
  */
  StatusCode spir_basis_get_default_taus(const struct spir_basis *b, double *points);
 
@@ -478,6 +496,10 @@ struct spir_basis *spir_basis_new_from_sve_and_regularizer(int statistics,
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or num_points is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `num_points` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
 
 StatusCode spir_basis_get_n_default_matsus(const struct spir_basis *b,
@@ -510,6 +532,10 @@ StatusCode spir_basis_get_n_default_matsus(const struct spir_basis *b,
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if b or points is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `points` must be NULL or
+ * aligned and valid for writes of `spir_basis_get_n_default_matsus(b, positive_only)` `i64`s.
  */
 
 StatusCode spir_basis_get_default_matsus(const struct spir_basis *b,
@@ -671,6 +697,11 @@ StatusCode spir_basis_get_default_matsus(const struct spir_basis *b,
  *
  * # Note
  * Returns min(n_points, actual_default_points) sampling points
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, `n_points_returned` must be
+ * NULL or aligned and valid for a write of one `c_int`, and `points` must be
+ * NULL or aligned and valid for writes of `n_points` `f64`s.
  */
 
 StatusCode spir_basis_get_default_taus_ext(const struct spir_basis *b,
@@ -710,6 +741,10 @@ StatusCode spir_basis_get_default_taus_ext(const struct spir_basis *b,
  * `fence` and `positive_only` all change it. Pass it as `points_capacity` to
  * `spir_basis_get_default_matsus_ext` with the same `positive_only`, `fence`
  * and `basis_size`.
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, and `n_points_total` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
 
 StatusCode spir_basis_get_n_default_matsus_ext(const struct spir_basis *b,
@@ -756,6 +791,11 @@ StatusCode spir_basis_get_n_default_matsus_ext(const struct spir_basis *b,
  * # Note
  * The point set depends only on `positive_only`, `fence` and `basis_size`.
  * `points_capacity` never changes it, and the output is never truncated.
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, `n_points_total` must be
+ * NULL or aligned and valid for a write of one `c_int`, and if `points` is
+ * non-NULL it must be aligned and valid for writes of `points_capacity` `i64`s.
  */
 
 StatusCode spir_basis_get_default_matsus_ext(const struct spir_basis *b,
@@ -775,6 +815,9 @@ StatusCode spir_basis_get_default_matsus_ext(const struct spir_basis *b,
  * build on x86-64 and every aarch64 build), 0 if it was built without it,
  * e.g. with `RUSTFLAGS="-C target-feature=-fma"`. A build that returns 0
  * runs on any CPU of its architecture.
+ *
+ * # Safety
+ * Takes no pointers and has no preconditions.
  */
  int spir_build_uses_fma(void);
 
@@ -791,6 +834,9 @@ StatusCode spir_basis_get_default_matsus_ext(const struct spir_basis *b,
  * # Returns
  * 1 if the CPU can execute FMA instructions, 0 otherwise (and on
  * architectures other than x86-64 and aarch64)
+ *
+ * # Safety
+ * Takes no pointers and has no preconditions.
  */
  int spir_cpu_has_fma(void);
 
@@ -814,6 +860,10 @@ StatusCode spir_basis_get_default_matsus_ext(const struct spir_basis *b,
  *
  * # Returns
  * Pointer to the newly created DLR basis object, or NULL if creation fails
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * The returned handle must be freed with `spir_basis_release()`.
  */
 
 struct spir_basis *spir_dlr_new_independent(int statistics,
@@ -1139,11 +1189,19 @@ StatusCode spir_dlr2ir_zz(const struct spir_basis *dlr,
 
 /**
  * Manual release function (replaces macro-generated one)
+ *
+ * # Safety
+ * `funcs` must be NULL or an owned `spir_funcs` handle not yet released and
+ * not used after this call.
  */
  void spir_funcs_release(struct spir_funcs *funcs);
 
 /**
  * Manual clone function (replaces macro-generated one)
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_funcs` handle. The returned handle must
+ * be freed with `spir_funcs_release()`.
  */
  struct spir_funcs *spir_funcs_clone(const struct spir_funcs *src);
 
@@ -1156,6 +1214,9 @@ StatusCode spir_dlr2ir_zz(const struct spir_basis *dlr,
  *
  * # Returns
  * 1 if the pointer is non-null, 0 otherwise
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_funcs_is_assigned(const struct spir_funcs *obj);
 
@@ -1215,6 +1276,11 @@ StatusCode spir_dlr2ir_zz(const struct spir_basis *dlr,
  * # Note
  * The function creates a single piecewise Legendre polynomial function.
  * To create multiple functions, call this function multiple times.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * `segments` must be NULL or valid for reads of `n_segments + 1` `f64`s, and
+ * `coeffs` must be NULL or valid for reads of `n_segments * nfuncs` `f64`s.
  */
 
 struct spir_funcs *spir_funcs_from_piecewise_legendre(const double *segments,
@@ -1268,6 +1334,10 @@ struct spir_funcs *spir_funcs_get_slice(const struct spir_funcs *funcs,
  *
  * # Returns
  * Status code (SPIR_COMPUTATION_SUCCESS on success)
+ *
+ * # Safety
+ * `funcs` must be NULL or a live `spir_funcs` handle, and `size` must be NULL
+ * or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_funcs_get_size(const struct spir_funcs *funcs, int *size);
 
@@ -1280,6 +1350,10 @@ struct spir_funcs *spir_funcs_get_slice(const struct spir_funcs *funcs,
  *
  * # Returns
  * Status code (SPIR_COMPUTATION_SUCCESS on success, SPIR_NOT_SUPPORTED if not continuous)
+ *
+ * # Safety
+ * `funcs` must be NULL or a live `spir_funcs` handle, and `n_knots` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_funcs_get_n_knots(const struct spir_funcs *funcs, int *n_knots);
 
@@ -1471,6 +1545,11 @@ StatusCode spir_funcs_batch_eval_matsu(const struct spir_funcs *funcs,
  * The number of points generally differs from `basis_size`: the parity
  * adjustment, `fence` and `positive_only` all change it. The point set never
  * depends on `points_capacity`, and the output is never truncated.
+ *
+ * # Safety
+ * `uhat` must be NULL or a live `spir_funcs` handle, `n_points_total` must be
+ * NULL or aligned and valid for a write of one `c_int`, and if `points` is
+ * non-NULL it must be aligned and valid for writes of `points_capacity` `i64`s.
  */
 
 StatusCode spir_uhat_get_default_matsus(const struct spir_funcs *uhat,
@@ -1587,6 +1666,10 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
  *
  * # Returns
  * * Pointer to the newly created kernel object, or NULL if creation fails
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * The returned handle must be freed with `spir_kernel_release()`.
  */
  struct spir_kernel *spir_reg_bose_kernel_new(double lambda, StatusCode *status);
 
@@ -1601,6 +1684,10 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if kernel or lambda_out is null
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `kernel` must be NULL or a live `spir_kernel` handle, and `lambda_out` must
+ * be NULL or aligned and valid for a write of one `f64`.
  */
  StatusCode spir_kernel_get_lambda(const struct spir_kernel *kernel, double *lambda_out);
 
@@ -1617,6 +1704,10 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if kernel or out is null
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `kernel` must be NULL or a live `spir_kernel` handle, and `out` must be NULL
+ * or aligned and valid for a write of one `f64`.
  */
  StatusCode spir_kernel_compute(const struct spir_kernel *kernel, double x, double y, double *out);
 
@@ -1631,6 +1722,10 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
 
 /**
  * Manual clone function (replaces macro-generated one)
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_kernel` handle. The returned handle must
+ * be freed with `spir_kernel_release()`.
  */
  struct spir_kernel *spir_kernel_clone(const struct spir_kernel *src);
 
@@ -1643,6 +1738,9 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
  *
  * # Returns
  * 1 if the pointer is non-null, 0 otherwise
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_kernel_is_assigned(const struct spir_kernel *obj);
 
@@ -1660,6 +1758,10 @@ struct spir_gemm_backend *spir_gemm_backend_new_from_fblas_ilp64(const void *dge
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if any pointer is null
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `k` must be NULL or a live `spir_kernel` handle; `xmin`, `xmax`, `ymin`, and
+ * `ymax` must be NULL or aligned and valid for writes of one `f64` each.
  */
 
 StatusCode spir_kernel_get_domain(const struct spir_kernel *k,
@@ -1687,6 +1789,11 @@ StatusCode spir_kernel_get_domain(const struct spir_kernel *k,
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if k or n_segments is null, or segments array is too small
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `k` must be NULL or a live `spir_kernel` handle, `n_segments` must be NULL
+ * or aligned and valid for reads/writes of one `c_int`, and if `segments` is
+ * non-NULL it must be aligned and valid for writes of `*n_segments + 1` `f64`s.
  */
 
 StatusCode spir_kernel_get_sve_hints_segments_x(const struct spir_kernel *k,
@@ -1713,6 +1820,11 @@ StatusCode spir_kernel_get_sve_hints_segments_x(const struct spir_kernel *k,
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if k or n_segments is null, or segments array is too small
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `k` must be NULL or a live `spir_kernel` handle, `n_segments` must be NULL
+ * or aligned and valid for reads/writes of one `c_int`, and if `segments` is
+ * non-NULL it must be aligned and valid for writes of `*n_segments + 1` `f64`s.
  */
 
 StatusCode spir_kernel_get_sve_hints_segments_y(const struct spir_kernel *k,
@@ -1732,6 +1844,10 @@ StatusCode spir_kernel_get_sve_hints_segments_y(const struct spir_kernel *k,
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if k or nsvals is null
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `k` must be NULL or a live `spir_kernel` handle, and `nsvals` must be NULL
+ * or aligned and valid for a write of one `c_int`.
  */
 
 StatusCode spir_kernel_get_sve_hints_nsvals(const struct spir_kernel *k,
@@ -1750,6 +1866,10 @@ StatusCode spir_kernel_get_sve_hints_nsvals(const struct spir_kernel *k,
  * * `SPIR_COMPUTATION_SUCCESS` on success
  * * `SPIR_INVALID_ARGUMENT` if k or ngauss is null
  * * `SPIR_INTERNAL_ERROR` if internal panic occurs
+ *
+ * # Safety
+ * `k` must be NULL or a live `spir_kernel` handle, and `ngauss` must be NULL
+ * or aligned and valid for a write of one `c_int`.
  */
 
 StatusCode spir_kernel_get_sve_hints_ngauss(const struct spir_kernel *k,
@@ -1758,6 +1878,10 @@ StatusCode spir_kernel_get_sve_hints_ngauss(const struct spir_kernel *k,
 
 /**
  * Releases a pole representation
+ *
+ * # Safety
+ * `rep` must be NULL or an owned `spir_pole_repr` handle not yet released and
+ * not used after this call.
  */
  void spir_pole_repr_release(struct spir_pole_repr *rep);
 
@@ -1765,11 +1889,17 @@ StatusCode spir_kernel_get_sve_hints_ngauss(const struct spir_kernel *k,
  * Clones a pole representation (shared data, reference counted)
  *
  * The returned pointer must be freed with `spir_pole_repr_release()`.
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_pole_repr` handle.
  */
  struct spir_pole_repr *spir_pole_repr_clone(const struct spir_pole_repr *src);
 
 /**
  * Checks if the pointer is non-null (1) or null (0)
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_pole_repr_is_assigned(const struct spir_pole_repr *obj);
 
@@ -1800,6 +1930,11 @@ StatusCode spir_kernel_get_sve_hints_ngauss(const struct spir_kernel *k,
  * # Returns
  * Pointer to the pole representation, or NULL on failure. Residues share the
  * layout of `coeffs` with `input_dims[target_dim]` replaced by the number of poles.
+ *
+ * # Safety
+ * `dlr` must be NULL or a live `spir_basis` handle; `status` must be NULL or
+ * aligned and valid for a write of one `StatusCode`; `input_dims` and `coeffs`
+ * must be valid for reads of `ndim` and `prod(input_dims)` elements respectively.
  */
 
 struct spir_pole_repr *spir_minipole_from_dlr(const struct spir_basis *dlr,
@@ -1851,6 +1986,11 @@ struct spir_pole_repr *spir_minipole_from_dlr(const struct spir_basis *dlr,
  *
  * # Returns
  * Pointer to the pole representation, or NULL on failure.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`;
+ * `matsubara_indices`, `input_dims`, and `values` must be valid for reads of
+ * `n_freqs`, `ndim`, and `prod(input_dims)` elements respectively.
  */
 
 struct spir_pole_repr *spir_minipole_from_matsubara(double beta,
@@ -1877,11 +2017,19 @@ struct spir_pole_repr *spir_minipole_from_matsubara(double beta,
 
 /**
  * Gets the number of poles
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `num_poles` must
+ * be NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_pole_repr_get_npoles(const struct spir_pole_repr *rep, int *num_poles);
 
 /**
  * Gets the complex poles (array of length npoles), sorted by real part
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `poles` must be
+ * NULL or aligned and valid for writes of `npoles` `Complex64` elements.
  */
  StatusCode spir_pole_repr_get_poles(const struct spir_pole_repr *rep, struct Complex64 *poles);
 
@@ -1890,6 +2038,10 @@ struct spir_pole_repr *spir_minipole_from_matsubara(double beta,
  *
  * The output has the layout (order, dims) of the input passed at creation,
  * with `input_dims[target_dim]` replaced by the number of poles.
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `residues` must be
+ * NULL or aligned and valid for writes of the output residue array.
  */
 
 StatusCode spir_pole_repr_get_residues(const struct spir_pole_repr *rep,
@@ -1901,6 +2053,10 @@ StatusCode spir_pole_repr_get_residues(const struct spir_pole_repr *rep,
  * The output has the layout of the input passed at creation without the
  * target dimension (one value for scalar data). It is zero unless
  * `compute_const` was set.
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `constant` must be
+ * NULL or aligned and valid for writes of the constant output array.
  */
 
 StatusCode spir_pole_repr_get_constant(const struct spir_pole_repr *rep,
@@ -1908,6 +2064,10 @@ StatusCode spir_pole_repr_get_constant(const struct spir_pole_repr *rep,
 
 /**
  * Gets `n0`, the start of the contour (given or chosen from the data)
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `n0` must be NULL
+ * or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_pole_repr_get_n0(const struct spir_pole_repr *rep, int *n0);
 
@@ -1916,16 +2076,28 @@ StatusCode spir_pole_repr_get_constant(const struct spir_pole_repr *rep,
  *
  * Available only for representations built by `spir_minipole_from_matsubara`;
  * otherwise returns `SPIR_NOT_SUPPORTED`.
+ *
+ * # Safety
+ * `rep` must be NULL or a live `spir_pole_repr` handle, and `err_max` must be
+ * NULL or aligned and valid for a write of one `f64`.
  */
  StatusCode spir_pole_repr_get_err_max(const struct spir_pole_repr *rep, double *err_max);
 
 /**
  * Manual release function (replaces macro-generated one)
+ *
+ * # Safety
+ * `sampling` must be NULL or an owned `spir_sampling` handle not yet released
+ * and not used after this call.
  */
  void spir_sampling_release(struct spir_sampling *sampling);
 
 /**
  * Manual clone function (replaces macro-generated one)
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_sampling` handle. The returned handle
+ * must be freed with `spir_sampling_release()`.
  */
  struct spir_sampling *spir_sampling_clone(const struct spir_sampling *src);
 
@@ -1938,6 +2110,9 @@ StatusCode spir_pole_repr_get_constant(const struct spir_pole_repr *rep,
  *
  * # Returns
  * 1 if the pointer is non-null, 0 otherwise
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_sampling_is_assigned(const struct spir_sampling *obj);
 
@@ -2002,6 +2177,11 @@ struct spir_sampling *spir_tau_sampling_new(const struct spir_basis *b,
  * are not sorted, `spir_sampling_get_matsus` returns `points` unchanged, and
  * index i along the sampling-point axis of the evaluate and fit functions
  * refers to `points[i]`.
+ *
+ * # Safety
+ * `b` must be NULL or a live `spir_basis` handle, `status` must be NULL or
+ * aligned and valid for a write of one `StatusCode`, and `points` must be NULL
+ * or aligned and valid for reads of `num_points` `i64`s.
  */
 
 struct spir_sampling *spir_matsu_sampling_new(const struct spir_basis *b,
@@ -2128,6 +2308,10 @@ struct spir_sampling *spir_matsu_sampling_new_with_matrix(int order,
  *
  * - [`spir_sampling_get_taus`]
  * - [`spir_sampling_get_matsus`]
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle, and `num_points` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_sampling_get_npoints(const struct spir_sampling *s, int *num_points);
 
@@ -2155,6 +2339,10 @@ struct spir_sampling *spir_matsu_sampling_new_with_matrix(int order,
  * # See also
  *
  * - [`spir_sampling_get_npoints`]
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle, and `points` must be NULL
+ * or aligned and valid for writes of `spir_sampling_get_npoints(s)` `f64`s.
  */
 
 StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
@@ -2202,6 +2390,10 @@ StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
  *
  * - [`spir_sampling_get_npoints`]
  * - [`spir_sampling_get_taus`]
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle, and `points` must be NULL
+ * or aligned and valid for writes of `spir_sampling_get_npoints(s)` `i64`s.
  */
  StatusCode spir_sampling_get_matsus(const struct spir_sampling *s, int64_t *points);
 
@@ -2247,6 +2439,10 @@ StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
  * - The singular value decomposition is the one the fit functions use: it is
  *   computed once per sampling object (shared with its clones), by the first
  *   call to this function or to a fit function, and then reused.
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle, and `cond_num` must be
+ * NULL or aligned and valid for a write of one `f64`.
  */
  StatusCode spir_sampling_get_cond_num(const struct spir_sampling *s, double *cond_num);
 
@@ -2306,6 +2502,12 @@ StatusCode spir_sampling_get_taus(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle; `backend` must be NULL or
+ * a live `spir_gemm_backend` handle; `input_dims` must be aligned and valid
+ * for reads of `ndim` `c_int`s; `input` and `out` must be disjoint, aligned,
+ * and valid for the documented input and output tensor sizes.
  */
 
 StatusCode spir_sampling_eval_dd(const struct spir_sampling *s,
@@ -2346,6 +2548,9 @@ StatusCode spir_sampling_eval_dd(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * Same pointer and buffer requirements as [`spir_sampling_eval_dd`].
  */
 
 StatusCode spir_sampling_eval_dz(const struct spir_sampling *s,
@@ -2386,6 +2591,9 @@ StatusCode spir_sampling_eval_dz(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * Same pointer and buffer requirements as [`spir_sampling_eval_dd`].
  */
 
 StatusCode spir_sampling_eval_zz(const struct spir_sampling *s,
@@ -2453,6 +2661,12 @@ StatusCode spir_sampling_eval_zz(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * `s` must be NULL or a live `spir_sampling` handle; `backend` must be NULL or
+ * a live `spir_gemm_backend` handle; `input_dims` must be aligned and valid
+ * for reads of `ndim` `c_int`s; `input` and `out` must be disjoint, aligned,
+ * and valid for the documented input and output tensor sizes.
  */
 
 StatusCode spir_sampling_fit_dd(const struct spir_sampling *s,
@@ -2495,6 +2709,9 @@ StatusCode spir_sampling_fit_dd(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * Same pointer and buffer requirements as [`spir_sampling_fit_dd`].
  */
 
 StatusCode spir_sampling_fit_zz(const struct spir_sampling *s,
@@ -2568,6 +2785,9 @@ StatusCode spir_sampling_fit_zz(const struct spir_sampling *s,
  * decides how that geometry is blocked. Bitwise agreement across axis
  * placements is not guaranteed; the sampling transforms are well conditioned,
  * so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+ *
+ * # Safety
+ * Same pointer and buffer requirements as [`spir_sampling_fit_dd`].
  */
 
 StatusCode spir_sampling_fit_zd(const struct spir_sampling *s,
@@ -2581,11 +2801,19 @@ StatusCode spir_sampling_fit_zd(const struct spir_sampling *s,
 
 /**
  * Manual release function (replaces macro-generated one)
+ *
+ * # Safety
+ * `sve` must be NULL or an owned `spir_sve_result` handle not yet released and
+ * not used after this call.
  */
  void spir_sve_result_release(struct spir_sve_result *sve);
 
 /**
  * Manual clone function (replaces macro-generated one)
+ *
+ * # Safety
+ * `src` must be NULL or a live `spir_sve_result` handle. The returned handle
+ * must be freed with `spir_sve_result_release()`.
  */
  struct spir_sve_result *spir_sve_result_clone(const struct spir_sve_result *src);
 
@@ -2598,6 +2826,9 @@ StatusCode spir_sampling_fit_zd(const struct spir_sampling *s,
  *
  * # Returns
  * 1 if the pointer is non-null, 0 otherwise
+ *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
  */
  int32_t spir_sve_result_is_assigned(const struct spir_sve_result *obj);
 
@@ -2698,6 +2929,10 @@ struct spir_sve_result *spir_sve_result_new_threadpool(const struct spir_kernel 
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if sve or size is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `sve` must be NULL or a live `spir_sve_result` handle, and `size` must be
+ * NULL or aligned and valid for a write of one `c_int`.
  */
  StatusCode spir_sve_result_get_size(const struct spir_sve_result *sve, int *size);
 
@@ -2757,6 +2992,10 @@ struct spir_sve_result *spir_sve_result_truncate(const struct spir_sve_result *s
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
  * * `SPIR_INVALID_ARGUMENT` (-6) if sve or svals is null
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+ *
+ * # Safety
+ * `sve` must be NULL or a live `spir_sve_result` handle, and `svals` must be
+ * NULL or aligned and valid for writes of `spir_sve_result_get_size(sve)` `f64`s.
  */
  StatusCode spir_sve_result_get_svals(const struct spir_sve_result *sve, double *svals);
 
@@ -2805,6 +3044,12 @@ struct spir_sve_result *spir_sve_result_truncate(const struct spir_sve_result *s
  *   overflows) or an internal error occurs
  *
  * The arrays are validated before the SVE is computed.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * `K_high` (and `K_low` when non-NULL) must be aligned and valid for reads of
+ * `nx * ny` `f64`s; `segments_x` and `segments_y` must be aligned and valid
+ * for reads of `n_segments_x + 1` and `n_segments_y + 1` `f64`s respectively.
  */
 
 struct spir_sve_result *spir_sve_result_from_matrix(const double *K_high,
@@ -2874,6 +3119,13 @@ struct spir_sve_result *spir_sve_result_from_matrix(const double *K_high,
  *
  * The low parts are read only if both are non-NULL. The arrays are validated
  * before the SVE is computed.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * `K_even_high` and `K_odd_high` (and `K_even_low`/`K_odd_low` when both are
+ * non-NULL) must be aligned and valid for reads of `nx * ny` `f64`s;
+ * `segments_x` and `segments_y` must be aligned and valid for reads of
+ * `n_segments_x + 1` and `n_segments_y + 1` `f64`s respectively.
  */
 
 struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double *K_even_high,
@@ -2932,6 +3184,9 @@ struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double
  *
  * Note: This only performs a null check. It cannot detect dangling pointers.
  *
+ * # Safety
+ * Only inspects `obj` for null; does not dereference it.
+ *
  * # Returns
  * `1` if `obj` is non-null, `0` otherwise.
  */
@@ -2943,6 +3198,10 @@ struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double
  * # Arguments
  * * `pool` - Thread pool handle
  * * `num_threads` - Pointer to store the worker thread count
+ *
+ * # Safety
+ * `pool` must be NULL or a live `spir_threadpool` handle, and `num_threads`
+ * must be NULL or aligned and valid for a write of one `c_int`.
  *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
@@ -2970,6 +3229,9 @@ struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double
  *
  * or SPIR_INVALID_ARGUMENT if `epsilon` is not in (0, 1): NaN, zero,
  * negative, infinite, or 1 or more. No SVE accepts such an epsilon.
+ *
+ * # Safety
+ * Takes no pointers and has no preconditions.
  */
  int spir_choose_working_type(double epsilon);
 
@@ -3000,6 +3262,11 @@ struct spir_sve_result *spir_sve_result_from_matrix_centrosymmetric(const double
  * - SPIR_INTERNAL_ERROR if an internal error occurs
  *
  * The outputs are written only on success.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * `segments` must be NULL or valid for reads of `n_segments + 1` `f64`s.
+ * `x` and `w` must be NULL or valid for writes of `n * n_segments` `f64`s each.
  */
 
 StatusCode spir_gauss_legendre_rule_piecewise_double(int n,
@@ -3042,6 +3309,12 @@ StatusCode spir_gauss_legendre_rule_piecewise_double(int n,
  * - SPIR_INTERNAL_ERROR if an internal error occurs
  *
  * The outputs are written only on success.
+ *
+ * # Safety
+ * `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+ * `segments` must be NULL or valid for reads of `n_segments + 1` `f64`s.
+ * `x_high`, `x_low`, `w_high`, and `w_low` must be NULL or valid for writes of
+ * `n * n_segments` `f64`s each.
  */
 
 StatusCode spir_gauss_legendre_rule_piecewise_ddouble(int n,

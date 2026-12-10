@@ -81,8 +81,12 @@ impl Drop for spir_pole_repr {
 }
 
 /// Releases a pole representation
+///
+/// # Safety
+/// `rep` must be NULL or an owned `spir_pole_repr` handle not yet released and
+/// not used after this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_release(rep: *mut spir_pole_repr) {
+pub unsafe extern "C" fn spir_pole_repr_release(rep: *mut spir_pole_repr) {
     if !rep.is_null() {
         unsafe {
             let _ = Box::from_raw(rep);
@@ -93,8 +97,11 @@ pub extern "C" fn spir_pole_repr_release(rep: *mut spir_pole_repr) {
 /// Clones a pole representation (shared data, reference counted)
 ///
 /// The returned pointer must be freed with `spir_pole_repr_release()`.
+///
+/// # Safety
+/// `src` must be NULL or a live `spir_pole_repr` handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_clone(src: *const spir_pole_repr) -> *mut spir_pole_repr {
+pub unsafe extern "C" fn spir_pole_repr_clone(src: *const spir_pole_repr) -> *mut spir_pole_repr {
     if src.is_null() {
         return std::ptr::null_mut();
     }
@@ -105,8 +112,11 @@ pub extern "C" fn spir_pole_repr_clone(src: *const spir_pole_repr) -> *mut spir_
 }
 
 /// Checks if the pointer is non-null (1) or null (0)
+///
+/// # Safety
+/// Only inspects `obj` for null; does not dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_is_assigned(obj: *const spir_pole_repr) -> i32 {
+pub unsafe extern "C" fn spir_pole_repr_is_assigned(obj: *const spir_pole_repr) -> i32 {
     i32::from(!obj.is_null())
 }
 
@@ -248,8 +258,13 @@ fn return_repr(
 /// # Returns
 /// Pointer to the pole representation, or NULL on failure. Residues share the
 /// layout of `coeffs` with `input_dims[target_dim]` replaced by the number of poles.
+///
+/// # Safety
+/// `dlr` must be NULL or a live `spir_basis` handle; `status` must be NULL or
+/// aligned and valid for a write of one `StatusCode`; `input_dims` and `coeffs`
+/// must be valid for reads of `ndim` and `prod(input_dims)` elements respectively.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_minipole_from_dlr(
+pub unsafe extern "C" fn spir_minipole_from_dlr(
     dlr: *const spir_basis,
     order: libc::c_int,
     ndim: libc::c_int,
@@ -327,8 +342,13 @@ pub extern "C" fn spir_minipole_from_dlr(
 ///
 /// # Returns
 /// Pointer to the pole representation, or NULL on failure.
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`;
+/// `matsubara_indices`, `input_dims`, and `values` must be valid for reads of
+/// `n_freqs`, `ndim`, and `prod(input_dims)` elements respectively.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_minipole_from_matsubara(
+pub unsafe extern "C" fn spir_minipole_from_matsubara(
     beta: f64,
     n_freqs: libc::c_int,
     matsubara_indices: *const i64,
@@ -401,8 +421,12 @@ pub extern "C" fn spir_minipole_from_matsubara(
 }
 
 /// Gets the number of poles
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `num_poles` must
+/// be NULL or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_npoles(
+pub unsafe extern "C" fn spir_pole_repr_get_npoles(
     rep: *const spir_pole_repr,
     num_poles: *mut libc::c_int,
 ) -> StatusCode {
@@ -417,8 +441,12 @@ pub extern "C" fn spir_pole_repr_get_npoles(
 }
 
 /// Gets the complex poles (array of length npoles), sorted by real part
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `poles` must be
+/// NULL or aligned and valid for writes of `npoles` `Complex64` elements.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_poles(
+pub unsafe extern "C" fn spir_pole_repr_get_poles(
     rep: *const spir_pole_repr,
     poles: *mut Complex64,
 ) -> StatusCode {
@@ -437,8 +465,12 @@ pub extern "C" fn spir_pole_repr_get_poles(
 ///
 /// The output has the layout (order, dims) of the input passed at creation,
 /// with `input_dims[target_dim]` replaced by the number of poles.
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `residues` must be
+/// NULL or aligned and valid for writes of the output residue array.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_residues(
+pub unsafe extern "C" fn spir_pole_repr_get_residues(
     rep: *const spir_pole_repr,
     residues: *mut Complex64,
 ) -> StatusCode {
@@ -458,8 +490,12 @@ pub extern "C" fn spir_pole_repr_get_residues(
 /// The output has the layout of the input passed at creation without the
 /// target dimension (one value for scalar data). It is zero unless
 /// `compute_const` was set.
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `constant` must be
+/// NULL or aligned and valid for writes of the constant output array.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_constant(
+pub unsafe extern "C" fn spir_pole_repr_get_constant(
     rep: *const spir_pole_repr,
     constant: *mut Complex64,
 ) -> StatusCode {
@@ -475,8 +511,12 @@ pub extern "C" fn spir_pole_repr_get_constant(
 }
 
 /// Gets `n0`, the start of the contour (given or chosen from the data)
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `n0` must be NULL
+/// or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_n0(
+pub unsafe extern "C" fn spir_pole_repr_get_n0(
     rep: *const spir_pole_repr,
     n0: *mut libc::c_int,
 ) -> StatusCode {
@@ -494,8 +534,12 @@ pub extern "C" fn spir_pole_repr_get_n0(
 ///
 /// Available only for representations built by `spir_minipole_from_matsubara`;
 /// otherwise returns `SPIR_NOT_SUPPORTED`.
+///
+/// # Safety
+/// `rep` must be NULL or a live `spir_pole_repr` handle, and `err_max` must be
+/// NULL or aligned and valid for a write of one `f64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_pole_repr_get_err_max(
+pub unsafe extern "C" fn spir_pole_repr_get_err_max(
     rep: *const spir_pole_repr,
     err_max: *mut f64,
 ) -> StatusCode {
@@ -556,7 +600,7 @@ mod tests {
             }
         }
         let mut st = 0;
-        let call = |n0: i32, err: f64, err_type: i32, plane: i32, st: &mut StatusCode| {
+        let call = |n0: i32, err: f64, err_type: i32, plane: i32, st: &mut StatusCode| unsafe {
             spir_minipole_from_matsubara(
                 beta,
                 nf as i32,
@@ -590,63 +634,65 @@ mod tests {
         // Scalar channel 0 through a [1, nf] row-major view is still two
         // dimensions; pass it as 1-D instead.
         let one = &row[..nf];
-        let rep = spir_minipole_from_matsubara(
-            beta,
-            nf as i32,
-            ns.as_ptr(),
-            SPIR_ORDER_ROW_MAJOR,
-            1,
-            [nf as i32].as_ptr(),
-            0,
-            one.as_ptr(),
-            -1,
-            0,
-            1e-8,
-            0,
-            0,
-            false,
-            false,
-            false,
-            -1,
-            false,
-            0,
-            0.0,
-            &mut st,
-        );
+        let rep = unsafe {
+            spir_minipole_from_matsubara(
+                beta,
+                nf as i32,
+                ns.as_ptr(),
+                SPIR_ORDER_ROW_MAJOR,
+                1,
+                [nf as i32].as_ptr(),
+                0,
+                one.as_ptr(),
+                -1,
+                0,
+                1e-8,
+                0,
+                0,
+                false,
+                false,
+                false,
+                -1,
+                false,
+                0,
+                0.0,
+                &mut st,
+            )
+        };
         assert_eq!(st, SPIR_COMPUTATION_SUCCESS);
         let mut npoles = 0;
-        spir_pole_repr_get_npoles(rep, &mut npoles);
+        unsafe { spir_pole_repr_get_npoles(rep, &mut npoles) };
         assert_eq!(npoles, 2);
         let mut poles = vec![c(0.0, 0.0); 2];
-        spir_pole_repr_get_poles(rep, poles.as_mut_ptr());
+        unsafe { spir_pole_repr_get_poles(rep, poles.as_mut_ptr()) };
         let mut res = vec![c(0.0, 0.0); 2];
-        spir_pole_repr_get_residues(rep, res.as_mut_ptr());
+        unsafe { spir_pole_repr_get_residues(rep, res.as_mut_ptr()) };
         for j in 0..2 {
             assert!((poles[j] - xs[j]).norm() < 1e-6, "{poles:?}");
             assert!((res[j] - amps[0][j]).norm() < 1e-6, "{res:?}");
         }
         let (mut n0, mut err_max) = (0, 0.0);
         assert_eq!(
-            spir_pole_repr_get_n0(rep, &mut n0),
+            unsafe { spir_pole_repr_get_n0(rep, &mut n0) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert!(n0 > 0);
         assert_eq!(
-            spir_pole_repr_get_err_max(rep, &mut err_max),
+            unsafe { spir_pole_repr_get_err_max(rep, &mut err_max) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert!(err_max > 0.0 && err_max < 1e-8);
         let mut cst = c(1.0, 1.0);
-        spir_pole_repr_get_constant(rep, &mut cst);
+        unsafe { spir_pole_repr_get_constant(rep, &mut cst) };
         assert_eq!(cst, c(0.0, 0.0));
 
         // Clone shares data.
-        let rep2 = spir_pole_repr_clone(rep);
-        spir_pole_repr_release(rep);
+        let rep2 = unsafe { spir_pole_repr_clone(rep) };
+        unsafe { spir_pole_repr_release(rep) };
         let mut n2 = 0;
-        spir_pole_repr_get_npoles(rep2, &mut n2);
+        unsafe { spir_pole_repr_get_npoles(rep2, &mut n2) };
         assert_eq!(n2, 2);
-        spir_pole_repr_release(rep2);
+        unsafe { spir_pole_repr_release(rep2) };
 
         // Invalid err_type and plane.
         assert!(call(-1, 1e-8, 2, -1, &mut st).is_null());
@@ -679,32 +725,34 @@ mod tests {
             }
         }
         let mut st = 0;
-        let rep = spir_minipole_from_matsubara(
-            beta,
-            nf as i32,
-            ns.as_ptr(),
-            SPIR_ORDER_ROW_MAJOR,
-            3,
-            [nf as i32, 2, 2].as_ptr(),
-            0,
-            v.as_ptr(),
-            3,
-            0,
-            1e-10,
-            0,
-            0,
-            false,
-            false,
-            true,
-            -1,
-            false,
-            0,
-            0.0,
-            &mut st,
-        );
+        let rep = unsafe {
+            spir_minipole_from_matsubara(
+                beta,
+                nf as i32,
+                ns.as_ptr(),
+                SPIR_ORDER_ROW_MAJOR,
+                3,
+                [nf as i32, 2, 2].as_ptr(),
+                0,
+                v.as_ptr(),
+                3,
+                0,
+                1e-10,
+                0,
+                0,
+                false,
+                false,
+                true,
+                -1,
+                false,
+                0,
+                0.0,
+                &mut st,
+            )
+        };
         assert_eq!(st, SPIR_COMPUTATION_SUCCESS);
         let mut got = vec![c(0.0, 0.0); 4];
-        spir_pole_repr_get_constant(rep, got.as_mut_ptr());
+        unsafe { spir_pole_repr_get_constant(rep, got.as_mut_ptr()) };
         for a in 0..2 {
             for b in 0..2 {
                 // Row-major [2, 2].
@@ -712,15 +760,15 @@ mod tests {
             }
         }
         let mut n0 = 0;
-        spir_pole_repr_get_n0(rep, &mut n0);
+        unsafe { spir_pole_repr_get_n0(rep, &mut n0) };
         assert_eq!(n0, 3);
         // The physical poles, with weights, are among the poles found.
         let mut np = 0;
-        spir_pole_repr_get_npoles(rep, &mut np);
+        unsafe { spir_pole_repr_get_npoles(rep, &mut np) };
         let mut poles = vec![c(0.0, 0.0); np as usize];
-        spir_pole_repr_get_poles(rep, poles.as_mut_ptr());
+        unsafe { spir_pole_repr_get_poles(rep, poles.as_mut_ptr()) };
         let mut res = vec![c(0.0, 0.0); np as usize * 4];
-        spir_pole_repr_get_residues(rep, res.as_mut_ptr());
+        unsafe { spir_pole_repr_get_residues(rep, res.as_mut_ptr()) };
         for (j, &x) in xs.iter().enumerate() {
             let k = (0..np as usize)
                 .min_by(|&p, &q| (poles[p] - x).norm().total_cmp(&(poles[q] - x).norm()))
@@ -733,7 +781,7 @@ mod tests {
                 }
             }
         }
-        spir_pole_repr_release(rep);
+        unsafe { spir_pole_repr_release(rep) };
     }
 
     /// DLR coefficients in a column-major [np, 2] array.
@@ -749,27 +797,28 @@ mod tests {
         // Default DLR Matsubara and τ nodes: one per pole.
         let mut nm = 0;
         assert_eq!(
-            crate::spir_basis_get_n_default_matsus(dlr, false, &mut nm),
+            unsafe { crate::spir_basis_get_n_default_matsus(dlr, false, &mut nm) },
             SPIR_COMPUTATION_SUCCESS
         );
         let mut np = 0;
         assert_eq!(
-            crate::spir_dlr_get_npoles(dlr, &mut np),
+            unsafe { crate::spir_dlr_get_npoles(dlr, &mut np) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(nm, np);
         let mut ntau = 0;
         assert_eq!(
-            crate::spir_basis_get_n_default_taus(dlr, &mut ntau),
+            unsafe { crate::spir_basis_get_n_default_taus(dlr, &mut ntau) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(ntau, np);
 
         // G(iν) = Σ_l g_l w_l / (iν - ω_l) fitted at the DLR Matsubara nodes.
         let mut nodes = vec![0i64; nm as usize];
-        crate::spir_basis_get_default_matsus(dlr, false, nodes.as_mut_ptr());
+        unsafe { crate::spir_basis_get_default_matsus(dlr, false, nodes.as_mut_ptr()) };
         let mut samp_st = 0;
-        let smpl = crate::spir_matsu_sampling_new(dlr, false, nm, nodes.as_ptr(), &mut samp_st);
+        let smpl =
+            unsafe { crate::spir_matsu_sampling_new(dlr, false, nm, nodes.as_ptr(), &mut samp_st) };
         assert_eq!(samp_st, SPIR_COMPUTATION_SUCCESS);
         let mut gv = vec![c(0.0, 0.0); nm as usize * 2];
         for ch in 0..2 {
@@ -780,42 +829,46 @@ mod tests {
         let mut coeffs = vec![c(0.0, 0.0); np as usize * 2];
         let sdims = [nm, 2];
         assert_eq!(
-            crate::spir_sampling_fit_zz(
-                smpl,
-                std::ptr::null(),
-                SPIR_ORDER_COLUMN_MAJOR,
-                2,
-                sdims.as_ptr(),
-                0,
-                gv.as_ptr(),
-                coeffs.as_mut_ptr()
-            ),
+            unsafe {
+                crate::spir_sampling_fit_zz(
+                    smpl,
+                    std::ptr::null(),
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    2,
+                    sdims.as_ptr(),
+                    0,
+                    gv.as_ptr(),
+                    coeffs.as_mut_ptr(),
+                )
+            },
             SPIR_COMPUTATION_SUCCESS
         );
         let cdims = [np, 2];
-        let rep = spir_minipole_from_dlr(
-            dlr,
-            SPIR_ORDER_COLUMN_MAJOR,
-            2,
-            cdims.as_ptr(),
-            0,
-            coeffs.as_ptr(),
-            5,
-            0.0,
-            1e-8,
-            0,
-            0,
-            false,
-            &mut st,
-        );
+        let rep = unsafe {
+            spir_minipole_from_dlr(
+                dlr,
+                SPIR_ORDER_COLUMN_MAJOR,
+                2,
+                cdims.as_ptr(),
+                0,
+                coeffs.as_ptr(),
+                5,
+                0.0,
+                1e-8,
+                0,
+                0,
+                false,
+                &mut st,
+            )
+        };
         assert_eq!(st, SPIR_COMPUTATION_SUCCESS);
         let mut npoles = 0;
-        spir_pole_repr_get_npoles(rep, &mut npoles);
+        unsafe { spir_pole_repr_get_npoles(rep, &mut npoles) };
         assert_eq!(npoles, 2);
         let mut poles = vec![c(0.0, 0.0); 2];
-        spir_pole_repr_get_poles(rep, poles.as_mut_ptr());
+        unsafe { spir_pole_repr_get_poles(rep, poles.as_mut_ptr()) };
         let mut res = vec![c(0.0, 0.0); 4];
-        spir_pole_repr_get_residues(rep, res.as_mut_ptr());
+        unsafe { spir_pole_repr_get_residues(rep, res.as_mut_ptr()) };
         for j in 0..2 {
             assert!((poles[j] - xs[j]).norm() < 1e-6, "{poles:?}");
             for ch in 0..2 {
@@ -824,11 +877,14 @@ mod tests {
             }
         }
         let mut e = 0.0;
-        assert_eq!(spir_pole_repr_get_err_max(rep, &mut e), SPIR_NOT_SUPPORTED);
+        assert_eq!(
+            unsafe { spir_pole_repr_get_err_max(rep, &mut e) },
+            SPIR_NOT_SUPPORTED
+        );
         let mut n0 = 0;
-        spir_pole_repr_get_n0(rep, &mut n0);
+        unsafe { spir_pole_repr_get_n0(rep, &mut n0) };
         assert_eq!(n0, 5);
-        spir_pole_repr_release(rep);
+        unsafe { spir_pole_repr_release(rep) };
 
         let call = |dims: &[i32],
                     data: &[Complex64],
@@ -836,21 +892,23 @@ mod tests {
                     err: f64,
                     n_poles: i32,
                     st: &mut StatusCode| {
-            spir_minipole_from_dlr(
-                dlr,
-                SPIR_ORDER_COLUMN_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                data.as_ptr(),
-                n0,
-                0.0,
-                err,
-                0,
-                n_poles,
-                false,
-                st,
-            )
+            unsafe {
+                spir_minipole_from_dlr(
+                    dlr,
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    data.as_ptr(),
+                    n0,
+                    0.0,
+                    err,
+                    0,
+                    n_poles,
+                    false,
+                    st,
+                )
+            }
         };
         // Wrong number of coefficients, negative n0, neither err nor n_poles.
         let big = vec![c(0.0, 0.0); (np as usize + 1) * 2];
@@ -863,12 +921,12 @@ mod tests {
         // A fixed number of poles alone.
         let rep = call(&cdims, &coeffs, 5, 0.0, 2, &mut st);
         assert_eq!(st, SPIR_COMPUTATION_SUCCESS);
-        spir_pole_repr_get_npoles(rep, &mut npoles);
+        unsafe { spir_pole_repr_get_npoles(rep, &mut npoles) };
         assert_eq!(npoles, 2);
-        spir_pole_repr_release(rep);
+        unsafe { spir_pole_repr_release(rep) };
 
-        crate::spir_sampling_release(smpl);
-        spir_basis_release(dlr);
+        unsafe { crate::spir_sampling_release(smpl) };
+        unsafe { spir_basis_release(dlr) };
     }
 
     fn spir_dlr_new_independent_for_test(
@@ -876,6 +934,8 @@ mod tests {
         wmax: f64,
         st: &mut StatusCode,
     ) -> *mut spir_basis {
-        crate::spir_dlr_new_independent(crate::SPIR_STATISTICS_FERMIONIC, beta, wmax, 1e-12, st)
+        unsafe {
+            crate::spir_dlr_new_independent(crate::SPIR_STATISTICS_FERMIONIC, beta, wmax, 1e-12, st)
+        }
     }
 }

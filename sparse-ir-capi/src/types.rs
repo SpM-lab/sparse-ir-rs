@@ -71,10 +71,10 @@ impl FunctionDomain {
 /// The actual type is determined by which constructor was used.
 ///
 /// Note: Named `spir_kernel` to match libsparseir C++ API exactly.
-/// The internal structure is hidden using a void pointer to prevent exposing KernelType to C.
-#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone)]
 pub struct spir_kernel {
-    pub(crate) _private: *const std::ffi::c_void,
+    inner: KernelType,
 }
 
 /// Opaque SVE result type for C API (compatible with libsparseir)
@@ -82,10 +82,10 @@ pub struct spir_kernel {
 /// Contains singular values and singular functions from SVE computation.
 ///
 /// Note: Named `spir_sve_result` to match libsparseir C++ API exactly.
-/// The internal structure is hidden using a void pointer to prevent exposing `Arc<SVEResult>` to C.
-#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone)]
 pub struct spir_sve_result {
-    pub(crate) _private: *const std::ffi::c_void,
+    inner: Arc<SVEResult>,
 }
 
 /// Opaque basis type for C API (compatible with libsparseir)
@@ -93,11 +93,16 @@ pub struct spir_sve_result {
 /// Represents a finite temperature basis (IR or DLR).
 ///
 /// Note: Named `spir_basis` to match libsparseir C++ API exactly.
-/// The internal structure is hidden using a void pointer to prevent exposing BasisType to C.
-#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone)]
 pub struct spir_basis {
-    pub(crate) _private: *const std::ffi::c_void,
+    inner: BasisType,
 }
+
+// Handles are read-only behind `Arc` once constructed; catching a panic across
+// the C boundary cannot observe half-mutated handle state.
+impl std::panic::UnwindSafe for spir_basis {}
+impl std::panic::RefUnwindSafe for spir_basis {}
 
 /// Internal basis type (not exposed to C)
 #[derive(Clone)]
@@ -125,26 +130,19 @@ pub(crate) enum KernelType {
 impl spir_kernel {
     /// Get a reference to the inner KernelType
     pub(crate) fn inner(&self) -> &KernelType {
-        // SAFETY: every `spir_kernel` is constructed in this module by boxing a
-        // `KernelType` with `Box::into_raw`; `_private` is therefore non-null,
-        // aligned, live, and unmutated until `Drop`.
-        unsafe { &*self._private.cast::<KernelType>() }
+        &self.inner
     }
 
     pub(crate) fn new_logistic(lambda: f64) -> Result<Self, sparse_ir::Error> {
         let inner = KernelType::Logistic(Arc::new(LogisticKernel::new(lambda)?));
-        Ok(Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        })
+        Ok(Self { inner })
     }
 
     // spir_reg_bose_kernel_new stays available until the kernel is removed (#273).
     #[allow(deprecated)]
     pub(crate) fn new_regularized_bose(lambda: f64) -> Result<Self, sparse_ir::Error> {
         let inner = KernelType::RegularizedBose(Arc::new(RegularizedBoseKernel::new(lambda)?));
-        Ok(Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        })
+        Ok(Self { inner })
     }
 
     pub(crate) fn lambda(&self) -> f64 {
@@ -183,39 +181,15 @@ impl spir_kernel {
     }
 }
 
-impl Clone for spir_kernel {
-    fn clone(&self) -> Self {
-        // Cheap clone: KernelType::clone internally uses Arc::clone which is cheap
-        let inner = self.inner().clone();
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        }
-    }
-}
-
-impl Drop for spir_kernel {
-    fn drop(&mut self) {
-        if !self._private.is_null() {
-            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
-            // `Box<KernelType>` and `drop` runs once, reclaiming it.
-            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<KernelType>()) });
-        }
-    }
-}
-
 impl spir_sve_result {
     /// Get a reference to the inner Arc<SVEResult>
     fn inner_arc(&self) -> &Arc<SVEResult> {
-        // SAFETY: every `spir_sve_result` is constructed in this module by
-        // boxing an `Arc<SVEResult>` with `Box::into_raw`; `_private` is
-        // therefore non-null, aligned, live, and unmutated until `Drop`.
-        unsafe { &*self._private.cast::<Arc<SVEResult>>() }
+        &self.inner
     }
 
     pub(crate) fn new(sve_result: SVEResult) -> Self {
-        let inner = Arc::new(sve_result);
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: Arc::new(sve_result),
         }
     }
 
@@ -238,33 +212,10 @@ impl spir_sve_result {
     }
 }
 
-impl Clone for spir_sve_result {
-    fn clone(&self) -> Self {
-        // Cheap clone: Arc::clone just increments reference count
-        let inner = self.inner_arc().clone();
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        }
-    }
-}
-
-impl Drop for spir_sve_result {
-    fn drop(&mut self) {
-        if !self._private.is_null() {
-            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
-            // `Box<Arc<SVEResult>>` and `drop` runs once, reclaiming it.
-            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<Arc<SVEResult>>()) });
-        }
-    }
-}
-
 impl spir_basis {
     /// Get a reference to the inner BasisType (for internal use by other modules)
     pub(crate) fn inner(&self) -> &BasisType {
-        // SAFETY: every `spir_basis` is constructed in this module by boxing a
-        // `BasisType` with `Box::into_raw`; `_private` is therefore non-null,
-        // aligned, live, and unmutated until `Drop`.
-        unsafe { &*self._private.cast::<BasisType>() }
+        &self.inner
     }
 
     fn inner_type(&self) -> &BasisType {
@@ -274,16 +225,14 @@ impl spir_basis {
     pub(crate) fn new_logistic_fermionic(
         basis: FiniteTempBasis<LogisticKernel, Fermionic>,
     ) -> Self {
-        let inner = BasisType::LogisticFermionic(Arc::new(basis));
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::LogisticFermionic(Arc::new(basis)),
         }
     }
 
     pub(crate) fn new_logistic_bosonic(basis: FiniteTempBasis<LogisticKernel, Bosonic>) -> Self {
-        let inner = BasisType::LogisticBosonic(Arc::new(basis));
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::LogisticBosonic(Arc::new(basis)),
         }
     }
 
@@ -293,36 +242,32 @@ impl spir_basis {
     pub(crate) fn new_regularized_bose_fermionic(
         basis: FiniteTempBasis<RegularizedBoseKernel, Fermionic>,
     ) -> Self {
-        let inner = BasisType::RegularizedBoseFermionic(Arc::new(basis));
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::RegularizedBoseFermionic(Arc::new(basis)),
         }
     }
 
     pub(crate) fn new_regularized_bose_bosonic(
         basis: FiniteTempBasis<RegularizedBoseKernel, Bosonic>,
     ) -> Self {
-        let inner = BasisType::RegularizedBoseBosonic(Arc::new(basis));
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::RegularizedBoseBosonic(Arc::new(basis)),
         }
     }
 
     pub(crate) fn new_dlr_fermionic(
         dlr: Arc<sparse_ir::dlr::DiscreteLehmannRepresentation<Fermionic>>,
     ) -> Self {
-        let inner = BasisType::DLRFermionic(dlr);
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::DLRFermionic(dlr),
         }
     }
 
     pub(crate) fn new_dlr_bosonic(
         dlr: Arc<sparse_ir::dlr::DiscreteLehmannRepresentation<Bosonic>>,
     ) -> Self {
-        let inner = BasisType::DLRBosonic(dlr);
         Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
+            inner: BasisType::DLRBosonic(dlr),
         }
     }
 
@@ -496,26 +441,6 @@ impl spir_basis {
             // DLR: return poles as omega sampling points
             BasisType::DLRFermionic(dlr) => Ok(dlr.poles().to_vec()),
             BasisType::DLRBosonic(dlr) => Ok(dlr.poles().to_vec()),
-        }
-    }
-}
-
-impl Clone for spir_basis {
-    fn clone(&self) -> Self {
-        // Cheap clone: BasisType::clone internally uses Arc::clone which is cheap
-        let inner = self.inner_type().clone();
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        }
-    }
-}
-
-impl Drop for spir_basis {
-    fn drop(&mut self) {
-        if !self._private.is_null() {
-            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
-            // `Box<BasisType>` and `drop` runs once, reclaiming it.
-            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<BasisType>()) });
         }
     }
 }
@@ -714,20 +639,22 @@ pub(crate) enum FuncsType {
 /// - PiecewiseLegendreFTVector for uhat
 ///
 /// Note: Named `spir_funcs` to match libsparseir C++ API exactly.
-/// The internal FuncsType is hidden using a void pointer, but beta is kept as a public field.
-#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone)]
 pub struct spir_funcs {
-    pub(crate) _private: *const std::ffi::c_void,
+    inner: FuncsType,
     pub(crate) beta: f64,
 }
+
+// Handles are read-only behind `Arc` once constructed; catching a panic across
+// the C boundary cannot observe half-mutated handle state.
+impl std::panic::UnwindSafe for spir_funcs {}
+impl std::panic::RefUnwindSafe for spir_funcs {}
 
 impl spir_funcs {
     /// Get a reference to the inner FuncsType
     pub(crate) fn inner_type(&self) -> &FuncsType {
-        // SAFETY: every `spir_funcs` is constructed in this module by boxing a
-        // `FuncsType` with `Box::into_raw`; `_private` is therefore non-null,
-        // aligned, live, and unmutated until `Drop`.
-        unsafe { &*self._private.cast::<FuncsType>() }
+        &self.inner
     }
 
     /// Create u funcs (tau-domain, Fermionic)
@@ -736,10 +663,7 @@ impl spir_funcs {
             poly,
             domain: FunctionDomain::Tau(Statistics::Fermionic),
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create u funcs (tau-domain, Bosonic)
@@ -748,10 +672,7 @@ impl spir_funcs {
             poly,
             domain: FunctionDomain::Tau(Statistics::Bosonic),
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create v funcs (omega-domain, no statistics)
@@ -760,10 +681,7 @@ impl spir_funcs {
             poly,
             domain: FunctionDomain::Omega,
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create uhat funcs (Matsubara-domain, Fermionic, truncated)
@@ -776,10 +694,7 @@ impl spir_funcs {
             ft_bosonic: None,
             statistics: Statistics::Fermionic,
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create uhat funcs (Matsubara-domain, Bosonic, truncated)
@@ -792,10 +707,7 @@ impl spir_funcs {
             ft_bosonic: Some(ft),
             statistics: Statistics::Bosonic,
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create uhat_full funcs (Matsubara-domain, Fermionic, untruncated)
@@ -812,10 +724,7 @@ impl spir_funcs {
             ft_bosonic: None,
             statistics: Statistics::Fermionic,
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create uhat_full funcs (Matsubara-domain, Bosonic, untruncated)
@@ -832,10 +741,7 @@ impl spir_funcs {
             ft_bosonic: Some(ft),
             statistics: Statistics::Bosonic,
         });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create the DLR τ functions of every pole of `dlr`
@@ -843,10 +749,7 @@ impl spir_funcs {
         let beta = dlr.beta();
         let indices = (0..dlr.n_poles()).collect();
         let inner = FuncsType::DLRTau(DLRTauFuncs { dlr, indices });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Create the DLR Matsubara functions of every pole of `dlr`
@@ -854,10 +757,7 @@ impl spir_funcs {
         let beta = dlr.beta();
         let indices = (0..dlr.n_poles()).collect();
         let inner = FuncsType::DLRMatsubara(DLRMatsubaraFuncs { dlr, indices });
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta,
-        }
+        Self { inner, beta }
     }
 
     /// Get the number of basis functions
@@ -1051,10 +951,10 @@ impl spir_funcs {
                 // inconsistency (SPIR_INTERNAL_ERROR, as before).
                 let new_poly_vec = PiecewiseLegendrePolyVector::new(new_polys).ok()?;
                 Some(Self {
-                    _private: Box::into_raw(Box::new(FuncsType::PolyVector(PolyVectorFuncs {
+                    inner: FuncsType::PolyVector(PolyVectorFuncs {
                         poly: Arc::new(new_poly_vec),
                         domain: pv.domain,
-                    }))) as *mut std::ffi::c_void,
+                    }),
                     beta: self.beta,
                 })
             }
@@ -1072,11 +972,11 @@ impl spir_funcs {
                     let new_ft_vector =
                         Arc::new(PiecewiseLegendreFTVector::from_vector(new_polyvec));
                     Some(Self {
-                        _private: Box::into_raw(Box::new(FuncsType::FTVector(FTVectorFuncs {
+                        inner: FuncsType::FTVector(FTVectorFuncs {
                             ft_fermionic: Some(new_ft_vector),
                             ft_bosonic: None,
                             statistics: ftv.statistics,
-                        }))) as *mut std::ffi::c_void,
+                        }),
                         beta: self.beta,
                     })
                 } else {
@@ -1091,11 +991,11 @@ impl spir_funcs {
                     let new_ft_vector =
                         Arc::new(PiecewiseLegendreFTVector::from_vector(new_polyvec));
                     Some(Self {
-                        _private: Box::into_raw(Box::new(FuncsType::FTVector(FTVectorFuncs {
+                        inner: FuncsType::FTVector(FTVectorFuncs {
                             ft_fermionic: None,
                             ft_bosonic: Some(new_ft_vector),
                             statistics: ftv.statistics,
-                        }))) as *mut std::ffi::c_void,
+                        }),
                         beta: self.beta,
                     })
                 }
@@ -1110,10 +1010,10 @@ impl spir_funcs {
                     new_indices.push(f.indices[idx]);
                 }
                 Some(Self {
-                    _private: Box::into_raw(Box::new(FuncsType::DLRTau(DLRTauFuncs {
+                    inner: FuncsType::DLRTau(DLRTauFuncs {
                         dlr: f.dlr.clone(),
                         indices: new_indices,
-                    }))) as *mut std::ffi::c_void,
+                    }),
                     beta: f.dlr.beta(),
                 })
             }
@@ -1127,34 +1027,13 @@ impl spir_funcs {
                     new_indices.push(f.indices[idx]);
                 }
                 Some(Self {
-                    _private: Box::into_raw(Box::new(FuncsType::DLRMatsubara(DLRMatsubaraFuncs {
+                    inner: FuncsType::DLRMatsubara(DLRMatsubaraFuncs {
                         dlr: f.dlr.clone(),
                         indices: new_indices,
-                    }))) as *mut std::ffi::c_void,
+                    }),
                     beta: f.dlr.beta(),
                 })
             }
-        }
-    }
-}
-
-impl Clone for spir_funcs {
-    fn clone(&self) -> Self {
-        // Cheap clone: FuncsType::clone internally uses Arc::clone which is cheap
-        let inner = self.inner_type().clone();
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-            beta: self.beta,
-        }
-    }
-}
-
-impl Drop for spir_funcs {
-    fn drop(&mut self) {
-        if !self._private.is_null() {
-            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
-            // `Box<FuncsType>` and `drop` runs once, reclaiming it.
-            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<FuncsType>()) });
         }
     }
 }
@@ -1166,7 +1045,6 @@ mod tests {
     use super::*;
     use sparse_ir::sampling::TauSampling;
     use sparse_ir::sve::{TworkType, compute_sve};
-    use std::ptr;
 
     #[test]
     fn test_funcs_creation() {
@@ -1174,9 +1052,8 @@ mod tests {
         // More comprehensive tests should be in integration tests
     }
 
-    /// Invalid parameters, null-inner defensive drops, wrong-domain/parity
-    /// evaluations, unsupported fitter calls, and short caller buffers on the
-    /// opaque handle types in `types.rs`.
+    /// Invalid parameters, wrong-domain/parity evaluations, unsupported fitter
+    /// calls, and short caller buffers on the opaque handle types in `types.rs`.
     #[test]
     fn test_types_invalid_arguments() {
         // Invalid statistics codes
@@ -1189,24 +1066,6 @@ mod tests {
             assert!(spir_kernel::new_logistic(bad_lambda).is_err());
             assert!(spir_kernel::new_regularized_bose(bad_lambda).is_err());
         }
-
-        // Defensive null-inner Drop on every opaque handle struct
-        drop(spir_kernel {
-            _private: ptr::null(),
-        });
-        drop(spir_sve_result {
-            _private: ptr::null(),
-        });
-        drop(spir_basis {
-            _private: ptr::null(),
-        });
-        drop(spir_funcs {
-            _private: ptr::null(),
-            beta: 0.0,
-        });
-        drop(spir_sampling {
-            _private: ptr::null(),
-        });
 
         // Build all 5 live handle types, exercise Clone/inner/Drop and error paths
         let kernel = spir_kernel::new_logistic(10.0).unwrap();
@@ -1265,10 +1124,7 @@ mod tests {
         let n_points = tau_s.n_sampling_points();
         let n_basis = tau_s.basis_size();
         assert!(n_points > 1);
-        let sampling = spir_sampling {
-            _private: Box::into_raw(Box::new(SamplingType::TauFermionic(Arc::new(tau_s))))
-                as *const std::ffi::c_void,
-        };
+        let sampling = spir_sampling::new(SamplingType::TauFermionic(Arc::new(tau_s)));
         let sampling_clone = sampling.clone();
         assert_eq!(sampling_clone.inner().n_points(), n_points);
 
@@ -1303,39 +1159,25 @@ mod tests {
 /// This wraps different sampling implementations:
 /// - TauSampling (for tau-domain)
 /// - MatsubaraSampling (for Matsubara frequencies, full range or positive-only)
-/// The internal structure is hidden using a void pointer to prevent exposing SamplingType to C.
-#[repr(C)]
+#[allow(non_camel_case_types)]
+#[derive(Clone)]
 pub struct spir_sampling {
-    pub(crate) _private: *const std::ffi::c_void,
+    inner: SamplingType,
 }
+
+// Handles are read-only behind `Arc` once constructed; catching a panic across
+// the C boundary cannot observe half-mutated handle state.
+impl std::panic::UnwindSafe for spir_sampling {}
+impl std::panic::RefUnwindSafe for spir_sampling {}
 
 impl spir_sampling {
+    pub(crate) fn new(inner: SamplingType) -> Self {
+        Self { inner }
+    }
+
     /// Get a reference to the inner SamplingType (for internal use by other modules)
     pub(crate) fn inner(&self) -> &SamplingType {
-        // SAFETY: every `spir_sampling` is constructed in this crate by boxing
-        // a `SamplingType` with `Box::into_raw`; `_private` is therefore
-        // non-null, aligned, live, and unmutated until `Drop`.
-        unsafe { &*self._private.cast::<SamplingType>() }
-    }
-}
-
-impl Clone for spir_sampling {
-    fn clone(&self) -> Self {
-        // Cheap clone: SamplingType::clone internally uses Arc::clone which is cheap
-        let inner = self.inner().clone();
-        Self {
-            _private: Box::into_raw(Box::new(inner)) as *const std::ffi::c_void,
-        }
-    }
-}
-
-impl Drop for spir_sampling {
-    fn drop(&mut self) {
-        if !self._private.is_null() {
-            // SAFETY: a non-null `_private` came from `Box::into_raw` on a
-            // `Box<SamplingType>` and `drop` runs once, reclaiming it.
-            drop(unsafe { Box::from_raw(self._private.cast_mut().cast::<SamplingType>()) });
-        }
+        &self.inner
     }
 }
 

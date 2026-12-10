@@ -153,7 +153,7 @@ fn test_capi_custom_sampling_default_tau() {
     }
     // Get basis size
     let mut basis_size = 0;
-    let status_size = spir_basis_get_size(basis_f, &mut basis_size as *mut i32);
+    let status_size = unsafe { spir_basis_get_size(basis_f, &mut basis_size as *mut i32) };
     if status_size != SPIR_COMPUTATION_SUCCESS {
         unsafe {
             spir_basis_release(basis_f);
@@ -165,7 +165,7 @@ fn test_capi_custom_sampling_default_tau() {
 
     // Step 4: Get default tau sampling points from basis
     let mut n_tau_points = 0;
-    let status_n = spir_basis_get_n_default_taus(basis_f, &mut n_tau_points as *mut i32);
+    let status_n = unsafe { spir_basis_get_n_default_taus(basis_f, &mut n_tau_points as *mut i32) };
     if status_n != SPIR_COMPUTATION_SUCCESS {
         unsafe {
             spir_basis_release(basis_f);
@@ -179,7 +179,7 @@ fn test_capi_custom_sampling_default_tau() {
     }
 
     let mut sampling_points = vec![0.0; n_tau_points as usize];
-    let status_tau = spir_basis_get_default_taus(basis_f, sampling_points.as_mut_ptr());
+    let status_tau = unsafe { spir_basis_get_default_taus(basis_f, sampling_points.as_mut_ptr()) };
     if status_tau != SPIR_COMPUTATION_SUCCESS {
         unsafe {
             spir_basis_release(basis_f);
@@ -190,12 +190,14 @@ fn test_capi_custom_sampling_default_tau() {
     }
 
     // Step 5: Create tau sampling with default sampling points
-    let smpl_tau = spir_tau_sampling_new(
-        basis_f,
-        sampling_points.len() as i32,
-        sampling_points.as_ptr(),
-        &mut status as *mut i32,
-    );
+    let smpl_tau = unsafe {
+        spir_tau_sampling_new(
+            basis_f,
+            sampling_points.len() as i32,
+            sampling_points.as_ptr(),
+            &mut status as *mut i32,
+        )
+    };
     if status != SPIR_COMPUTATION_SUCCESS || smpl_tau.is_null() {
         unsafe {
             spir_basis_release(basis_f);

@@ -32,9 +32,7 @@ use sparse_ir::traits::StatisticsType;
 use sparse_ir::{Bosonic, Fermionic, TypedTensorView, TypedTensorViewMut};
 
 fn make_sampling(inner: SamplingType) -> spir_sampling {
-    spir_sampling {
-        _private: Box::into_raw(Box::new(inner)) as *mut std::ffi::c_void,
-    }
+    spir_sampling::new(inner)
 }
 
 /// Converts caller-supplied Matsubara indices, rejecting an invalid index
@@ -59,8 +57,12 @@ fn matsubara_freqs<S: StatisticsType>(
 }
 
 /// Manual release function (replaces macro-generated one)
+///
+/// # Safety
+/// `sampling` must be NULL or an owned `spir_sampling` handle not yet released
+/// and not used after this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_release(sampling: *mut spir_sampling) {
+pub unsafe extern "C" fn spir_sampling_release(sampling: *mut spir_sampling) {
     if !sampling.is_null() {
         // SAFETY: a non-null `sampling` is a handle boxed by this library and
         // released at most once by the caller; dropping it frees the inner
@@ -70,8 +72,12 @@ pub extern "C" fn spir_sampling_release(sampling: *mut spir_sampling) {
 }
 
 /// Manual clone function (replaces macro-generated one)
+///
+/// # Safety
+/// `src` must be NULL or a live `spir_sampling` handle. The returned handle
+/// must be freed with `spir_sampling_release()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_clone(src: *const spir_sampling) -> *mut spir_sampling {
+pub unsafe extern "C" fn spir_sampling_clone(src: *const spir_sampling) -> *mut spir_sampling {
     let result = crate::ffi_call(|| {
         // SAFETY: `src` is null or, by the C contract, an aligned live sampling
         // handle.
@@ -89,8 +95,11 @@ pub extern "C" fn spir_sampling_clone(src: *const spir_sampling) -> *mut spir_sa
 ///
 /// # Returns
 /// 1 if the pointer is non-null, 0 otherwise
+///
+/// # Safety
+/// Only inspects `obj` for null; does not dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_is_assigned(obj: *const spir_sampling) -> i32 {
+pub unsafe extern "C" fn spir_sampling_is_assigned(obj: *const spir_sampling) -> i32 {
     if obj.is_null() { 0 } else { 1 }
 }
 
@@ -124,7 +133,7 @@ pub extern "C" fn spir_sampling_is_assigned(obj: *const spir_sampling) -> i32 {
 /// # Safety
 /// Caller must ensure `b` is valid and `points` has `num_points` elements
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_tau_sampling_new(
+pub unsafe extern "C" fn spir_tau_sampling_new(
     b: *const spir_basis,
     num_points: libc::c_int,
     points: *const f64,
@@ -232,8 +241,13 @@ pub extern "C" fn spir_tau_sampling_new(
 /// are not sorted, `spir_sampling_get_matsus` returns `points` unchanged, and
 /// index i along the sampling-point axis of the evaluate and fit functions
 /// refers to `points[i]`.
+///
+/// # Safety
+/// `b` must be NULL or a live `spir_basis` handle, `status` must be NULL or
+/// aligned and valid for a write of one `StatusCode`, and `points` must be NULL
+/// or aligned and valid for reads of `num_points` `i64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_matsu_sampling_new(
+pub unsafe extern "C" fn spir_matsu_sampling_new(
     b: *const spir_basis,
     positive_only: bool,
     num_points: libc::c_int,
@@ -366,7 +380,7 @@ pub extern "C" fn spir_matsu_sampling_new(
 /// # Safety
 /// Caller must ensure `points` and `matrix` have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_tau_sampling_new_with_matrix(
+pub unsafe extern "C" fn spir_tau_sampling_new_with_matrix(
     order: libc::c_int,
     statistics: libc::c_int,
     basis_size: libc::c_int,
@@ -465,7 +479,7 @@ pub extern "C" fn spir_tau_sampling_new_with_matrix(
 /// # Safety
 /// Caller must ensure `points` and `matrix` have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_matsu_sampling_new_with_matrix(
+pub unsafe extern "C" fn spir_matsu_sampling_new_with_matrix(
     order: libc::c_int,
     statistics: libc::c_int,
     basis_size: libc::c_int,
@@ -581,8 +595,12 @@ pub extern "C" fn spir_matsu_sampling_new_with_matrix(
 ///
 /// - [`spir_sampling_get_taus`]
 /// - [`spir_sampling_get_matsus`]
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle, and `num_points` must be
+/// NULL or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_get_npoints(
+pub unsafe extern "C" fn spir_sampling_get_npoints(
     s: *const spir_sampling,
     num_points: *mut libc::c_int,
 ) -> StatusCode {
@@ -628,8 +646,15 @@ pub extern "C" fn spir_sampling_get_npoints(
 /// # See also
 ///
 /// - [`spir_sampling_get_npoints`]
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle, and `points` must be NULL
+/// or aligned and valid for writes of `spir_sampling_get_npoints(s)` `f64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_get_taus(s: *const spir_sampling, points: *mut f64) -> StatusCode {
+pub unsafe extern "C" fn spir_sampling_get_taus(
+    s: *const spir_sampling,
+    points: *mut f64,
+) -> StatusCode {
     status_call(|| {
         // SAFETY: `s` is null or, by the C contract, an aligned live sampling
         // handle.
@@ -692,8 +717,12 @@ pub extern "C" fn spir_sampling_get_taus(s: *const spir_sampling, points: *mut f
 ///
 /// - [`spir_sampling_get_npoints`]
 /// - [`spir_sampling_get_taus`]
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle, and `points` must be NULL
+/// or aligned and valid for writes of `spir_sampling_get_npoints(s)` `i64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_get_matsus(
+pub unsafe extern "C" fn spir_sampling_get_matsus(
     s: *const spir_sampling,
     points: *mut i64,
 ) -> StatusCode {
@@ -770,8 +799,12 @@ pub extern "C" fn spir_sampling_get_matsus(
 /// - The singular value decomposition is the one the fit functions use: it is
 ///   computed once per sampling object (shared with its clones), by the first
 ///   call to this function or to a fit function, and then reused.
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle, and `cond_num` must be
+/// NULL or aligned and valid for a write of one `f64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_get_cond_num(
+pub unsafe extern "C" fn spir_sampling_get_cond_num(
     s: *const spir_sampling,
     cond_num: *mut f64,
 ) -> StatusCode {
@@ -942,8 +975,14 @@ fn sampling_transform<
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle; `backend` must be NULL or
+/// a live `spir_gemm_backend` handle; `input_dims` must be aligned and valid
+/// for reads of `ndim` `c_int`s; `input` and `out` must be disjoint, aligned,
+/// and valid for the documented input and output tensor sizes.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_eval_dd(
+pub unsafe extern "C" fn spir_sampling_eval_dd(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -995,8 +1034,11 @@ pub extern "C" fn spir_sampling_eval_dd(
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// Same pointer and buffer requirements as [`spir_sampling_eval_dd`].
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_eval_dz(
+pub unsafe extern "C" fn spir_sampling_eval_dz(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -1048,8 +1090,11 @@ pub extern "C" fn spir_sampling_eval_dz(
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// Same pointer and buffer requirements as [`spir_sampling_eval_dd`].
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_eval_zz(
+pub unsafe extern "C" fn spir_sampling_eval_zz(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -1132,8 +1177,14 @@ pub extern "C" fn spir_sampling_eval_zz(
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// `s` must be NULL or a live `spir_sampling` handle; `backend` must be NULL or
+/// a live `spir_gemm_backend` handle; `input_dims` must be aligned and valid
+/// for reads of `ndim` `c_int`s; `input` and `out` must be disjoint, aligned,
+/// and valid for the documented input and output tensor sizes.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_fit_dd(
+pub unsafe extern "C" fn spir_sampling_fit_dd(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -1187,8 +1238,11 @@ pub extern "C" fn spir_sampling_fit_dd(
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// Same pointer and buffer requirements as [`spir_sampling_fit_dd`].
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_fit_zz(
+pub unsafe extern "C" fn spir_sampling_fit_zz(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -1273,8 +1327,11 @@ pub extern "C" fn spir_sampling_fit_zz(
 /// decides how that geometry is blocked. Bitwise agreement across axis
 /// placements is not guaranteed; the sampling transforms are well conditioned,
 /// so the difference stays at rounding level (SpM-lab/sparse-ir-rs#327).
+///
+/// # Safety
+/// Same pointer and buffer requirements as [`spir_sampling_fit_dd`].
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sampling_fit_zd(
+pub unsafe extern "C" fn spir_sampling_fit_zd(
     s: *const spir_sampling,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -1307,19 +1364,20 @@ mod tests {
     fn test_tau_sampling_creation() {
         // Create a basis
         let mut status = 0;
-        let kernel = crate::spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { crate::spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
-        let sve = crate::spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status);
+        let sve = unsafe { crate::spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Limit basis size to 5
-        let basis = crate::spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, 5, &mut status);
+        let basis =
+            unsafe { crate::spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, 5, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Get actual basis size
         let mut actual_basis_size = 0;
-        let ret = crate::spir_basis_get_size(basis, &mut actual_basis_size);
+        let ret = unsafe { crate::spir_basis_get_size(basis, &mut actual_basis_size) };
         assert_eq!(ret, SPIR_COMPUTATION_SUCCESS);
 
         // Create tau sampling with enough points (at least basis_size)
@@ -1327,24 +1385,26 @@ mod tests {
             .map(|i| (i as f64 + 1.0) * 10.0 / (actual_basis_size as f64 + 1.0))
             .collect();
 
-        let sampling = spir_tau_sampling_new(
-            basis,
-            tau_points.len() as i32,
-            tau_points.as_ptr(),
-            &mut status,
-        );
+        let sampling = unsafe {
+            spir_tau_sampling_new(
+                basis,
+                tau_points.len() as i32,
+                tau_points.as_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sampling.is_null());
 
         // Get number of points
         let mut n_points = 0;
-        let ret = spir_sampling_get_npoints(sampling, &mut n_points);
+        let ret = unsafe { spir_sampling_get_npoints(sampling, &mut n_points) };
         assert_eq!(ret, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(n_points, actual_basis_size);
 
         // Get tau points back
         let mut retrieved_points = vec![0.0; actual_basis_size as usize];
-        let ret = spir_sampling_get_taus(sampling, retrieved_points.as_mut_ptr());
+        let ret = unsafe { spir_sampling_get_taus(sampling, retrieved_points.as_mut_ptr()) };
         assert_eq!(ret, SPIR_COMPUTATION_SUCCESS);
 
         // Check that retrieved points match
@@ -1362,15 +1422,15 @@ mod tests {
 
         // Get condition number
         let mut cond = 0.0;
-        let ret = spir_sampling_get_cond_num(sampling, &mut cond);
+        let ret = unsafe { spir_sampling_get_cond_num(sampling, &mut cond) };
         assert_eq!(ret, SPIR_COMPUTATION_SUCCESS);
         assert!(cond >= 1.0); // Condition number >= 1
 
         // Clean up
-        crate::spir_sampling_release(sampling);
-        crate::spir_basis_release(basis);
-        crate::spir_sve_result_release(sve);
-        crate::spir_kernel_release(kernel);
+        unsafe { crate::spir_sampling_release(sampling) };
+        unsafe { crate::spir_basis_release(basis) };
+        unsafe { crate::spir_sve_result_release(sve) };
+        unsafe { crate::spir_kernel_release(kernel) };
     }
 
     /// The status of each invalid argument, and that a failing call leaves
@@ -1384,20 +1444,22 @@ mod tests {
         use std::ptr;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = crate::spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { crate::spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let sve = crate::spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status);
+        let sve = unsafe { crate::spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let basis = crate::spir_basis_new(
-            SPIR_STATISTICS_FERMIONIC,
-            10.0,
-            1.0,
-            1e-6,
-            kernel,
-            sve,
-            4,
-            &mut status,
-        );
+        let basis = unsafe {
+            crate::spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                10.0,
+                1.0,
+                1e-6,
+                kernel,
+                sve,
+                4,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let tau_pts = [1.0, 2.0, 3.0, 4.0];
@@ -1411,107 +1473,133 @@ mod tests {
         ];
 
         // Constructors with NULL status return NULL
-        assert!(spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), ptr::null_mut()).is_null());
         assert!(
-            spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), ptr::null_mut()).is_null()
+            unsafe { spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), ptr::null_mut()) }.is_null()
         );
         assert!(
-            spir_tau_sampling_new_with_matrix(
-                SPIR_ORDER_ROW_MAJOR,
-                SPIR_STATISTICS_FERMIONIC,
-                2,
-                2,
-                tau_pts.as_ptr(),
-                real_mat.as_ptr(),
-                ptr::null_mut(),
-            )
+            unsafe {
+                spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), ptr::null_mut())
+            }
             .is_null()
         );
         assert!(
-            spir_matsu_sampling_new_with_matrix(
-                SPIR_ORDER_ROW_MAJOR,
-                SPIR_STATISTICS_FERMIONIC,
-                2,
-                false,
-                2,
-                matsu_pts.as_ptr(),
-                cplx_mat.as_ptr(),
-                ptr::null_mut(),
-            )
+            unsafe {
+                spir_tau_sampling_new_with_matrix(
+                    SPIR_ORDER_ROW_MAJOR,
+                    SPIR_STATISTICS_FERMIONIC,
+                    2,
+                    2,
+                    tau_pts.as_ptr(),
+                    real_mat.as_ptr(),
+                    ptr::null_mut(),
+                )
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe {
+                spir_matsu_sampling_new_with_matrix(
+                    SPIR_ORDER_ROW_MAJOR,
+                    SPIR_STATISTICS_FERMIONIC,
+                    2,
+                    false,
+                    2,
+                    matsu_pts.as_ptr(),
+                    cplx_mat.as_ptr(),
+                    ptr::null_mut(),
+                )
+            }
             .is_null()
         );
 
         // Constructors with NULL inputs or invalid parameters set SPIR_INVALID_ARGUMENT
         status = SPIR_INTERNAL_ERROR;
-        assert!(spir_tau_sampling_new(ptr::null(), 4, tau_pts.as_ptr(), &mut status).is_null());
-        assert_eq!(status, SPIR_INVALID_ARGUMENT);
-        status = SPIR_INTERNAL_ERROR;
-        assert!(spir_tau_sampling_new(basis, 4, ptr::null(), &mut status).is_null());
-        assert_eq!(status, SPIR_INVALID_ARGUMENT);
-        status = SPIR_INTERNAL_ERROR;
-        assert!(spir_tau_sampling_new(basis, 0, tau_pts.as_ptr(), &mut status).is_null());
-        assert_eq!(status, SPIR_INVALID_ARGUMENT);
-        let nan_pts = [1.0, f64::NAN, 3.0, 4.0];
-        status = SPIR_INTERNAL_ERROR;
-        assert!(spir_tau_sampling_new(basis, 4, nan_pts.as_ptr(), &mut status).is_null());
-        assert_eq!(status, SPIR_INVALID_ARGUMENT);
-
-        status = SPIR_INTERNAL_ERROR;
         assert!(
-            spir_matsu_sampling_new(ptr::null(), false, 4, matsu_pts.as_ptr(), &mut status)
+            unsafe { spir_tau_sampling_new(ptr::null(), 4, tau_pts.as_ptr(), &mut status) }
                 .is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         status = SPIR_INTERNAL_ERROR;
-        assert!(spir_matsu_sampling_new(basis, false, 4, ptr::null(), &mut status).is_null());
+        assert!(unsafe { spir_tau_sampling_new(basis, 4, ptr::null(), &mut status) }.is_null());
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         status = SPIR_INTERNAL_ERROR;
         assert!(
-            spir_matsu_sampling_new(basis, false, 0, matsu_pts.as_ptr(), &mut status).is_null()
+            unsafe { spir_tau_sampling_new(basis, 0, tau_pts.as_ptr(), &mut status) }.is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        let nan_pts = [1.0, f64::NAN, 3.0, 4.0];
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            unsafe { spir_tau_sampling_new(basis, 4, nan_pts.as_ptr(), &mut status) }.is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
         status = SPIR_INTERNAL_ERROR;
         assert!(
-            spir_tau_sampling_new_with_matrix(
-                99,
-                SPIR_STATISTICS_FERMIONIC,
-                2,
-                2,
-                tau_pts.as_ptr(),
-                real_mat.as_ptr(),
-                &mut status,
-            )
+            unsafe {
+                spir_matsu_sampling_new(ptr::null(), false, 4, matsu_pts.as_ptr(), &mut status)
+            }
             .is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         status = SPIR_INTERNAL_ERROR;
         assert!(
-            spir_matsu_sampling_new_with_matrix(
-                SPIR_ORDER_ROW_MAJOR,
-                99,
-                2,
-                false,
-                2,
-                matsu_pts.as_ptr(),
-                cplx_mat.as_ptr(),
-                &mut status,
-            )
+            unsafe { spir_matsu_sampling_new(basis, false, 4, ptr::null(), &mut status) }.is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            unsafe { spir_matsu_sampling_new(basis, false, 0, matsu_pts.as_ptr(), &mut status) }
+                .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            unsafe {
+                spir_tau_sampling_new_with_matrix(
+                    99,
+                    SPIR_STATISTICS_FERMIONIC,
+                    2,
+                    2,
+                    tau_pts.as_ptr(),
+                    real_mat.as_ptr(),
+                    &mut status,
+                )
+            }
+            .is_null()
+        );
+        assert_eq!(status, SPIR_INVALID_ARGUMENT);
+        status = SPIR_INTERNAL_ERROR;
+        assert!(
+            unsafe {
+                spir_matsu_sampling_new_with_matrix(
+                    SPIR_ORDER_ROW_MAJOR,
+                    99,
+                    2,
+                    false,
+                    2,
+                    matsu_pts.as_ptr(),
+                    cplx_mat.as_ptr(),
+                    &mut status,
+                )
+            }
             .is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
         // Lifecycle helpers with NULL
-        assert_eq!(spir_sampling_is_assigned(ptr::null()), 0);
-        assert!(spir_sampling_clone(ptr::null()).is_null());
-        spir_sampling_release(ptr::null_mut());
+        assert_eq!(unsafe { spir_sampling_is_assigned(ptr::null()) }, 0);
+        assert!(unsafe { spir_sampling_clone(ptr::null()) }.is_null());
+        unsafe { spir_sampling_release(ptr::null_mut()) };
 
         // Build valid tau and matsu sampling objects
         status = SPIR_INTERNAL_ERROR;
-        let tau_s = spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), &mut status);
+        let tau_s = unsafe { spir_tau_sampling_new(basis, 4, tau_pts.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         status = SPIR_INTERNAL_ERROR;
-        let matsu_s = spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), &mut status);
+        let matsu_s =
+            unsafe { spir_matsu_sampling_new(basis, false, 4, matsu_pts.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Introspection: NULL handle, NULL output, wrong domain leave sentinels untouched
@@ -1520,43 +1608,43 @@ mod tests {
         let mut fbuf = [-1.0; 4];
         let mut ibuf = [-9_i64; 4];
         assert_eq!(
-            spir_sampling_get_npoints(ptr::null(), &mut n),
+            unsafe { spir_sampling_get_npoints(ptr::null(), &mut n) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_npoints(tau_s, ptr::null_mut()),
+            unsafe { spir_sampling_get_npoints(tau_s, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_cond_num(ptr::null(), &mut cond),
+            unsafe { spir_sampling_get_cond_num(ptr::null(), &mut cond) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_cond_num(tau_s, ptr::null_mut()),
+            unsafe { spir_sampling_get_cond_num(tau_s, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_taus(ptr::null(), fbuf.as_mut_ptr()),
+            unsafe { spir_sampling_get_taus(ptr::null(), fbuf.as_mut_ptr()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_taus(tau_s, ptr::null_mut()),
+            unsafe { spir_sampling_get_taus(tau_s, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_taus(matsu_s, fbuf.as_mut_ptr()),
+            unsafe { spir_sampling_get_taus(matsu_s, fbuf.as_mut_ptr()) },
             SPIR_NOT_SUPPORTED
         );
         assert_eq!(
-            spir_sampling_get_matsus(ptr::null(), ibuf.as_mut_ptr()),
+            unsafe { spir_sampling_get_matsus(ptr::null(), ibuf.as_mut_ptr()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_matsus(matsu_s, ptr::null_mut()),
+            unsafe { spir_sampling_get_matsus(matsu_s, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_get_matsus(tau_s, ibuf.as_mut_ptr()),
+            unsafe { spir_sampling_get_matsus(tau_s, ibuf.as_mut_ptr()) },
             SPIR_NOT_SUPPORTED
         );
         assert_eq!(n, 7);
@@ -1574,208 +1662,238 @@ mod tests {
         let mut zout = [Complex64::new(-1.0, -2.0); 4];
 
         assert_eq!(
-            spir_sampling_eval_dd(
-                ptr::null(),
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    ptr::null(),
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                ptr::null(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    ptr::null(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                ptr::null(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    ptr::null(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                din.as_ptr(),
-                ptr::null_mut(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    ptr::null_mut(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                99,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    99,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                0,
-                dims_ok.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    0,
+                    dims_ok.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                1,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    1,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_bad_ext.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_bad_ext.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_DIMENSION
         );
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_mismatch.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_mismatch.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INPUT_DIMENSION_MISMATCH
         );
         // Overlapping input and output buffer is rejected before writing
         assert_eq!(
-            spir_sampling_eval_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                dout.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    dout.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_eval_dz(
-                matsu_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_mismatch.as_ptr(),
-                0,
-                din.as_ptr(),
-                zout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_dz(
+                    matsu_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_mismatch.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    zout.as_mut_ptr(),
+                )
+            },
             SPIR_INPUT_DIMENSION_MISMATCH
         );
         assert_eq!(
-            spir_sampling_eval_zz(
-                matsu_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                -1,
-                zin.as_ptr(),
-                zout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_eval_zz(
+                    matsu_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    -1,
+                    zin.as_ptr(),
+                    zout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_fit_dd(
-                tau_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_mismatch.as_ptr(),
-                0,
-                din.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_fit_dd(
+                    tau_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_mismatch.as_ptr(),
+                    0,
+                    din.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INPUT_DIMENSION_MISMATCH
         );
         assert_eq!(
-            spir_sampling_fit_zz(
-                matsu_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_ok.as_ptr(),
-                0,
-                zout.as_ptr(),
-                zout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_fit_zz(
+                    matsu_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_ok.as_ptr(),
+                    0,
+                    zout.as_ptr(),
+                    zout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_sampling_fit_zd(
-                matsu_s,
-                ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                1,
-                dims_bad_ext.as_ptr(),
-                0,
-                zin.as_ptr(),
-                dout.as_mut_ptr(),
-            ),
+            unsafe {
+                spir_sampling_fit_zd(
+                    matsu_s,
+                    ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    1,
+                    dims_bad_ext.as_ptr(),
+                    0,
+                    zin.as_ptr(),
+                    dout.as_mut_ptr(),
+                )
+            },
             SPIR_INVALID_DIMENSION
         );
         assert!(dout.iter().all(|&x| x == -1.0));
         assert!(zout.iter().all(|&z| z == Complex64::new(-1.0, -2.0)));
 
-        spir_sampling_release(matsu_s);
-        spir_sampling_release(tau_s);
-        crate::spir_basis_release(basis);
-        crate::spir_sve_result_release(sve);
-        crate::spir_kernel_release(kernel);
+        unsafe { spir_sampling_release(matsu_s) };
+        unsafe { spir_sampling_release(tau_s) };
+        unsafe { crate::spir_basis_release(basis) };
+        unsafe { crate::spir_sve_result_release(sve) };
+        unsafe { crate::spir_kernel_release(kernel) };
     }
 }

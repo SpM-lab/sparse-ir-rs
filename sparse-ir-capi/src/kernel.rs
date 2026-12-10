@@ -49,7 +49,7 @@ fn check_epsilon(epsilon: f64) -> Result<(), StatusCode> {
 /// }
 /// ```
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_logistic_kernel_new(
+pub unsafe extern "C" fn spir_logistic_kernel_new(
     lambda: f64,
     status: *mut StatusCode,
 ) -> *mut spir_kernel {
@@ -74,8 +74,12 @@ pub extern "C" fn spir_logistic_kernel_new(
 ///
 /// # Returns
 /// * Pointer to the newly created kernel object, or NULL if creation fails
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// The returned handle must be freed with `spir_kernel_release()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_reg_bose_kernel_new(
+pub unsafe extern "C" fn spir_reg_bose_kernel_new(
     lambda: f64,
     status: *mut StatusCode,
 ) -> *mut spir_kernel {
@@ -97,8 +101,12 @@ pub extern "C" fn spir_reg_bose_kernel_new(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if kernel or lambda_out is null
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `kernel` must be NULL or a live `spir_kernel` handle, and `lambda_out` must
+/// be NULL or aligned and valid for a write of one `f64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_lambda(
+pub unsafe extern "C" fn spir_kernel_get_lambda(
     kernel: *const spir_kernel,
     lambda_out: *mut f64,
 ) -> StatusCode {
@@ -123,8 +131,12 @@ pub extern "C" fn spir_kernel_get_lambda(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if kernel or out is null
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `kernel` must be NULL or a live `spir_kernel` handle, and `out` must be NULL
+/// or aligned and valid for a write of one `f64`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_compute(
+pub unsafe extern "C" fn spir_kernel_compute(
     kernel: *const spir_kernel,
     x: f64,
     y: f64,
@@ -145,7 +157,7 @@ pub extern "C" fn spir_kernel_compute(
 /// This function drops the kernel. The inner KernelType data is automatically freed
 /// by the Drop implementation when the spir_kernel structure is dropped.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_release(kernel: *mut spir_kernel) {
+pub unsafe extern "C" fn spir_kernel_release(kernel: *mut spir_kernel) {
     if !kernel.is_null() {
         // SAFETY: a non-null `kernel` is a handle boxed by this library and
         // released at most once by the caller; dropping it frees the inner
@@ -155,8 +167,12 @@ pub extern "C" fn spir_kernel_release(kernel: *mut spir_kernel) {
 }
 
 /// Manual clone function (replaces macro-generated one)
+///
+/// # Safety
+/// `src` must be NULL or a live `spir_kernel` handle. The returned handle must
+/// be freed with `spir_kernel_release()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_clone(src: *const spir_kernel) -> *mut spir_kernel {
+pub unsafe extern "C" fn spir_kernel_clone(src: *const spir_kernel) -> *mut spir_kernel {
     let result = crate::ffi_call(|| {
         // SAFETY: `src` is null or, by the C contract, an aligned live kernel
         // handle.
@@ -174,8 +190,11 @@ pub extern "C" fn spir_kernel_clone(src: *const spir_kernel) -> *mut spir_kernel
 ///
 /// # Returns
 /// 1 if the pointer is non-null, 0 otherwise
+///
+/// # Safety
+/// Only inspects `obj` for null; does not dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_is_assigned(obj: *const spir_kernel) -> i32 {
+pub unsafe extern "C" fn spir_kernel_is_assigned(obj: *const spir_kernel) -> i32 {
     if obj.is_null() { 0 } else { 1 }
 }
 
@@ -192,8 +211,12 @@ pub extern "C" fn spir_kernel_is_assigned(obj: *const spir_kernel) -> i32 {
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if any pointer is null
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `k` must be NULL or a live `spir_kernel` handle; `xmin`, `xmax`, `ymin`, and
+/// `ymax` must be NULL or aligned and valid for writes of one `f64` each.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_domain(
+pub unsafe extern "C" fn spir_kernel_get_domain(
     k: *const spir_kernel,
     xmin: *mut f64,
     xmax: *mut f64,
@@ -284,8 +307,13 @@ fn sve_hint_segments(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if k or n_segments is null, or segments array is too small
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `k` must be NULL or a live `spir_kernel` handle, `n_segments` must be NULL
+/// or aligned and valid for reads/writes of one `c_int`, and if `segments` is
+/// non-NULL it must be aligned and valid for writes of `*n_segments + 1` `f64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_sve_hints_segments_x(
+pub unsafe extern "C" fn spir_kernel_get_sve_hints_segments_x(
     k: *const spir_kernel,
     epsilon: f64,
     segments: *mut f64,
@@ -312,8 +340,13 @@ pub extern "C" fn spir_kernel_get_sve_hints_segments_x(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if k or n_segments is null, or segments array is too small
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `k` must be NULL or a live `spir_kernel` handle, `n_segments` must be NULL
+/// or aligned and valid for reads/writes of one `c_int`, and if `segments` is
+/// non-NULL it must be aligned and valid for writes of `*n_segments + 1` `f64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_sve_hints_segments_y(
+pub unsafe extern "C" fn spir_kernel_get_sve_hints_segments_y(
     k: *const spir_kernel,
     epsilon: f64,
     segments: *mut f64,
@@ -333,8 +366,12 @@ pub extern "C" fn spir_kernel_get_sve_hints_segments_y(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if k or nsvals is null
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `k` must be NULL or a live `spir_kernel` handle, and `nsvals` must be NULL
+/// or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_sve_hints_nsvals(
+pub unsafe extern "C" fn spir_kernel_get_sve_hints_nsvals(
     k: *const spir_kernel,
     epsilon: f64,
     nsvals: *mut libc::c_int,
@@ -360,8 +397,12 @@ pub extern "C" fn spir_kernel_get_sve_hints_nsvals(
 /// * `SPIR_COMPUTATION_SUCCESS` on success
 /// * `SPIR_INVALID_ARGUMENT` if k or ngauss is null
 /// * `SPIR_INTERNAL_ERROR` if internal panic occurs
+///
+/// # Safety
+/// `k` must be NULL or a live `spir_kernel` handle, and `ngauss` must be NULL
+/// or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_kernel_get_sve_hints_ngauss(
+pub unsafe extern "C" fn spir_kernel_get_sve_hints_ngauss(
     k: *const spir_kernel,
     epsilon: f64,
     ngauss: *mut libc::c_int,
@@ -385,64 +426,64 @@ mod tests {
     #[test]
     fn test_logistic_kernel_creation() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
 
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_regularized_bose_kernel_creation() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_reg_bose_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_reg_bose_kernel_new(10.0, &mut status) };
 
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_kernel_lambda() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut lambda = 0.0;
-        let status = spir_kernel_get_lambda(kernel, &mut lambda);
+        let status = unsafe { spir_kernel_get_lambda(kernel, &mut lambda) };
 
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(lambda, 10.0);
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_kernel_compute() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut result = 0.0;
-        let status = spir_kernel_compute(kernel, 0.5, 0.5, &mut result);
+        let status = unsafe { spir_kernel_compute(kernel, 0.5, 0.5, &mut result) };
 
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(result > 0.0); // Kernel should be positive
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_null_pointer_errors() {
         // Null status pointer
-        let kernel = spir_logistic_kernel_new(10.0, ptr::null_mut());
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, ptr::null_mut()) };
         assert!(kernel.is_null());
 
         // Null kernel pointer
         let mut lambda = 0.0;
-        let status = spir_kernel_get_lambda(ptr::null(), &mut lambda);
+        let status = unsafe { spir_kernel_get_lambda(ptr::null(), &mut lambda) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
     }
 
@@ -451,22 +492,22 @@ mod tests {
         let mut status = SPIR_COMPUTATION_SUCCESS;
 
         // Zero lambda
-        let kernel = spir_logistic_kernel_new(0.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(0.0, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert!(kernel.is_null());
 
         // Negative lambda
-        let kernel = spir_logistic_kernel_new(-1.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(-1.0, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert!(kernel.is_null());
 
         // NaN lambda must not pass the <= 0.0 guard
-        let kernel = spir_logistic_kernel_new(f64::NAN, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(f64::NAN, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert!(kernel.is_null());
 
         // Same for the RegularizedBose kernel
-        let kernel = spir_reg_bose_kernel_new(f64::NAN, &mut status);
+        let kernel = unsafe { spir_reg_bose_kernel_new(f64::NAN, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert!(kernel.is_null());
     }
@@ -474,14 +515,15 @@ mod tests {
     #[test]
     fn test_kernel_domain() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut xmin = 0.0;
         let mut xmax = 0.0;
         let mut ymin = 0.0;
         let mut ymax = 0.0;
-        let status = spir_kernel_get_domain(kernel, &mut xmin, &mut xmax, &mut ymin, &mut ymax);
+        let status =
+            unsafe { spir_kernel_get_domain(kernel, &mut xmin, &mut xmax, &mut ymin, &mut ymax) };
 
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(xmin, -1.0);
@@ -489,7 +531,7 @@ mod tests {
         assert_eq!(ymin, -1.0);
         assert_eq!(ymax, 1.0);
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -498,18 +540,18 @@ mod tests {
         let epsilon = 1e-8;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         let mut nsvals = 0;
-        let status = spir_kernel_get_sve_hints_nsvals(kernel, epsilon, &mut nsvals);
+        let status = unsafe { spir_kernel_get_sve_hints_nsvals(kernel, epsilon, &mut nsvals) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(nsvals > 0);
         assert!(nsvals >= 10);
         assert!(nsvals <= 1000);
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -519,23 +561,25 @@ mod tests {
         let epsilon_fine = 1e-10;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         let mut ngauss_coarse = 0;
-        let status = spir_kernel_get_sve_hints_ngauss(kernel, epsilon_coarse, &mut ngauss_coarse);
+        let status =
+            unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon_coarse, &mut ngauss_coarse) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(ngauss_coarse > 0);
         assert_eq!(ngauss_coarse, 10); // For epsilon >= 1e-8, ngauss should be 10
 
         let mut ngauss_fine = 0;
-        let status = spir_kernel_get_sve_hints_ngauss(kernel, epsilon_fine, &mut ngauss_fine);
+        let status =
+            unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon_fine, &mut ngauss_fine) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(ngauss_fine > 0);
         assert_eq!(ngauss_fine, 16); // For epsilon < 1e-8, ngauss should be 16
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -544,26 +588,29 @@ mod tests {
         let epsilon = 1e-8;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // First call: get the number of segments
         let mut n_segments = 0;
-        let status =
-            spir_kernel_get_sve_hints_segments_x(kernel, epsilon, ptr::null_mut(), &mut n_segments);
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(kernel, epsilon, ptr::null_mut(), &mut n_segments)
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(n_segments > 0);
 
         // Second call: get the actual segments
         let mut segments = vec![0.0; (n_segments + 1) as usize];
         let mut n_segments_out = n_segments + 1;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            segments.as_mut_ptr(),
-            &mut n_segments_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                segments.as_mut_ptr(),
+                &mut n_segments_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(n_segments_out, n_segments);
 
@@ -577,7 +624,7 @@ mod tests {
             assert!(segments[i] > segments[i - 1]);
         }
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -586,26 +633,29 @@ mod tests {
         let epsilon = 1e-8;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // First call: get the number of segments
         let mut n_segments = 0;
-        let status =
-            spir_kernel_get_sve_hints_segments_y(kernel, epsilon, ptr::null_mut(), &mut n_segments);
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(kernel, epsilon, ptr::null_mut(), &mut n_segments)
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(n_segments > 0);
 
         // Second call: get the actual segments
         let mut segments = vec![0.0; (n_segments + 1) as usize];
         let mut n_segments_out = n_segments + 1;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            segments.as_mut_ptr(),
-            &mut n_segments_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                segments.as_mut_ptr(),
+                &mut n_segments_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(n_segments_out, n_segments);
 
@@ -619,7 +669,7 @@ mod tests {
             assert!(segments[i] > segments[i - 1]);
         }
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -628,45 +678,49 @@ mod tests {
         let epsilon = 1e-8;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_reg_bose_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_reg_bose_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Test nsvals
         let mut nsvals = 0;
-        let status = spir_kernel_get_sve_hints_nsvals(kernel, epsilon, &mut nsvals);
+        let status = unsafe { spir_kernel_get_sve_hints_nsvals(kernel, epsilon, &mut nsvals) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(nsvals > 0);
 
         // Test ngauss
         let mut ngauss = 0;
-        let status = spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut ngauss);
+        let status = unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut ngauss) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(ngauss > 0);
 
         // Test segments_x
         let mut n_segments_x = 0;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_x,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_x,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(n_segments_x > 0);
 
         // Test segments_y
         let mut n_segments_y = 0;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_y,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_y,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(n_segments_y > 0);
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -675,25 +729,25 @@ mod tests {
         let epsilon = 1e-8;
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Test with nullptr kernel
         let mut nsvals = 0;
-        let status = spir_kernel_get_sve_hints_nsvals(ptr::null(), epsilon, &mut nsvals);
+        let status = unsafe { spir_kernel_get_sve_hints_nsvals(ptr::null(), epsilon, &mut nsvals) };
         assert_ne!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Test with nullptr output parameter
-        let status = spir_kernel_get_sve_hints_nsvals(kernel, epsilon, ptr::null_mut());
+        let status = unsafe { spir_kernel_get_sve_hints_nsvals(kernel, epsilon, ptr::null_mut()) };
         assert_ne!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Test with invalid epsilon
         let mut nsvals = 0;
-        let status = spir_kernel_get_sve_hints_nsvals(kernel, -1.0, &mut nsvals);
+        let status = unsafe { spir_kernel_get_sve_hints_nsvals(kernel, -1.0, &mut nsvals) };
         assert_ne!(status, SPIR_COMPUTATION_SUCCESS);
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     /// The status of each invalid argument, and that a failing call leaves
@@ -704,80 +758,81 @@ mod tests {
         let epsilon = 1e-8;
 
         // Constructors: NULL status gives NULL; an invalid lambda is reported
-        assert!(spir_logistic_kernel_new(10.0, ptr::null_mut()).is_null());
-        assert!(spir_reg_bose_kernel_new(10.0, ptr::null_mut()).is_null());
+        assert!(unsafe { spir_logistic_kernel_new(10.0, ptr::null_mut()) }.is_null());
+        assert!(unsafe { spir_reg_bose_kernel_new(10.0, ptr::null_mut()) }.is_null());
         let mut status = SPIR_INTERNAL_ERROR;
-        assert!(spir_logistic_kernel_new(-1.0, &mut status).is_null());
+        assert!(unsafe { spir_logistic_kernel_new(-1.0, &mut status) }.is_null());
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         status = SPIR_INTERNAL_ERROR;
-        assert!(spir_reg_bose_kernel_new(-1.0, &mut status).is_null());
+        assert!(unsafe { spir_reg_bose_kernel_new(-1.0, &mut status) }.is_null());
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut v = 7.0;
         assert_eq!(
-            spir_kernel_get_lambda(ptr::null(), &mut v),
+            unsafe { spir_kernel_get_lambda(ptr::null(), &mut v) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_lambda(kernel, ptr::null_mut()),
+            unsafe { spir_kernel_get_lambda(kernel, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_compute(kernel, 0.5, 0.5, ptr::null_mut()),
+            unsafe { spir_kernel_compute(kernel, 0.5, 0.5, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_compute(ptr::null(), 0.5, 0.5, &mut v),
+            unsafe { spir_kernel_compute(ptr::null(), 0.5, 0.5, &mut v) },
             SPIR_INVALID_ARGUMENT
         );
         let (mut a, mut b, mut c, mut d) = (7.0, 7.0, 7.0, 7.0);
-        let status = spir_kernel_get_domain(kernel, &mut a, &mut b, &mut c, ptr::null_mut());
+        let status =
+            unsafe { spir_kernel_get_domain(kernel, &mut a, &mut b, &mut c, ptr::null_mut()) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
-        let status = spir_kernel_get_domain(ptr::null(), &mut a, &mut b, &mut c, &mut d);
+        let status = unsafe { spir_kernel_get_domain(ptr::null(), &mut a, &mut b, &mut c, &mut d) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert_eq!((v, a, b, c, d), (7.0, 7.0, 7.0, 7.0, 7.0));
 
         let mut n = 7;
         assert_eq!(
-            spir_kernel_get_sve_hints_nsvals(ptr::null(), epsilon, &mut n),
+            unsafe { spir_kernel_get_sve_hints_nsvals(ptr::null(), epsilon, &mut n) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_sve_hints_nsvals(kernel, epsilon, ptr::null_mut()),
+            unsafe { spir_kernel_get_sve_hints_nsvals(kernel, epsilon, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_sve_hints_nsvals(kernel, f64::NAN, &mut n),
+            unsafe { spir_kernel_get_sve_hints_nsvals(kernel, f64::NAN, &mut n) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_sve_hints_ngauss(ptr::null(), epsilon, &mut n),
+            unsafe { spir_kernel_get_sve_hints_ngauss(ptr::null(), epsilon, &mut n) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_sve_hints_ngauss(kernel, epsilon, ptr::null_mut()),
+            unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_kernel_get_sve_hints_ngauss(kernel, f64::NAN, &mut n),
+            unsafe { spir_kernel_get_sve_hints_ngauss(kernel, f64::NAN, &mut n) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(n, 7);
 
-        assert!(spir_kernel_clone(ptr::null()).is_null());
-        spir_kernel_release(ptr::null_mut());
+        assert!(unsafe { spir_kernel_clone(ptr::null()) }.is_null());
+        unsafe { spir_kernel_release(ptr::null_mut()) };
 
         type SegmentsFn =
-            extern "C" fn(*const spir_kernel, f64, *mut f64, *mut libc::c_int) -> StatusCode;
+            unsafe extern "C" fn(*const spir_kernel, f64, *mut f64, *mut libc::c_int) -> StatusCode;
         let x: SegmentsFn = spir_kernel_get_sve_hints_segments_x;
         let y: SegmentsFn = spir_kernel_get_sve_hints_segments_y;
         for segments_fn in [x, y] {
             let mut n = 0;
             assert_eq!(
-                segments_fn(kernel, epsilon, ptr::null_mut(), &mut n),
+                unsafe { segments_fn(kernel, epsilon, ptr::null_mut(), &mut n) },
                 SPIR_COMPUTATION_SUCCESS
             );
             assert!(n > 1);
@@ -785,37 +840,37 @@ mod tests {
 
             // NULL kernel or count, invalid epsilon
             let mut m = n;
-            let status = segments_fn(ptr::null(), epsilon, buf.as_mut_ptr(), &mut m);
+            let status = unsafe { segments_fn(ptr::null(), epsilon, buf.as_mut_ptr(), &mut m) };
             assert_eq!(status, SPIR_INVALID_ARGUMENT);
-            let status = segments_fn(kernel, epsilon, buf.as_mut_ptr(), ptr::null_mut());
+            let status = unsafe { segments_fn(kernel, epsilon, buf.as_mut_ptr(), ptr::null_mut()) };
             assert_eq!(status, SPIR_INVALID_ARGUMENT);
-            let status = segments_fn(kernel, 0.0, buf.as_mut_ptr(), &mut m);
+            let status = unsafe { segments_fn(kernel, 0.0, buf.as_mut_ptr(), &mut m) };
             assert_eq!(status, SPIR_INVALID_ARGUMENT);
             assert_eq!(m, n);
             assert!(buf.iter().all(|&s| s == -1.0));
 
             // A buffer one point too short (or negative count) is rejected before any write
             let mut short = n - 1;
-            let status = segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut short);
+            let status = unsafe { segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut short) };
             assert_eq!(status, SPIR_INVALID_ARGUMENT);
             assert_eq!(short, n - 1);
             assert!(buf.iter().all(|&s| s == -1.0));
 
             let mut neg = -1;
-            let status = segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut neg);
+            let status = unsafe { segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut neg) };
             assert_eq!(status, SPIR_INVALID_ARGUMENT);
             assert_eq!(neg, -1);
             assert!(buf.iter().all(|&s| s == -1.0));
 
             // The exact size is filled, from 0 to 1 (the half domain)
             let mut m = n;
-            let status = segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut m);
+            let status = unsafe { segments_fn(kernel, epsilon, buf.as_mut_ptr(), &mut m) };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
             assert_eq!(m, n);
             assert_eq!((buf[0], buf[n as usize]), (0.0, 1.0));
             assert!(buf.windows(2).all(|w| w[0] < w[1]));
         }
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 }

@@ -15,8 +15,11 @@ use std::sync::OnceLock;
 /// build on x86-64 and every aarch64 build), 0 if it was built without it,
 /// e.g. with `RUSTFLAGS="-C target-feature=-fma"`. A build that returns 0
 /// runs on any CPU of its architecture.
+///
+/// # Safety
+/// Takes no pointers and has no preconditions.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_build_uses_fma() -> libc::c_int {
+pub unsafe extern "C" fn spir_build_uses_fma() -> libc::c_int {
     // FMA is in the aarch64 base instruction set, which has no `fma` target
     // feature to test
     libc::c_int::from(cfg!(any(target_feature = "fma", target_arch = "aarch64")))
@@ -34,8 +37,11 @@ pub extern "C" fn spir_build_uses_fma() -> libc::c_int {
 /// # Returns
 /// 1 if the CPU can execute FMA instructions, 0 otherwise (and on
 /// architectures other than x86-64 and aarch64)
+///
+/// # Safety
+/// Takes no pointers and has no preconditions.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_cpu_has_fma() -> libc::c_int {
+pub unsafe extern "C" fn spir_cpu_has_fma() -> libc::c_int {
     static HAS_FMA: OnceLock<bool> = OnceLock::new();
     libc::c_int::from(*HAS_FMA.get_or_init(detect_fma))
 }
@@ -90,7 +96,8 @@ mod tests {
     #[test]
     fn build_uses_fma_matches_the_compile_flags() {
         let expected = cfg!(any(target_feature = "fma", target_arch = "aarch64"));
-        assert_eq!(spir_build_uses_fma(), i32::from(expected));
+        // SAFETY: `spir_build_uses_fma` takes no pointers.
+        assert_eq!(unsafe { spir_build_uses_fma() }, i32::from(expected));
     }
 
     /// The detection must not depend on how the library was compiled. In a
@@ -99,12 +106,14 @@ mod tests {
     /// Rosetta 2, for one, runs x86-64 code without advertising FMA.
     #[test]
     fn cpu_has_fma_asks_the_cpu() {
-        let has = spir_cpu_has_fma();
+        // SAFETY: `spir_cpu_has_fma` takes no pointers.
+        let has = unsafe { spir_cpu_has_fma() };
         assert!(has == 0 || has == 1);
         #[cfg(target_arch = "aarch64")]
         assert_eq!(has, 1);
         #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
         assert_eq!(has == 1, std::is_x86_feature_detected!("fma"));
-        assert_eq!(spir_cpu_has_fma(), has, "cached value");
+        // SAFETY: `spir_cpu_has_fma` takes no pointers.
+        assert_eq!(unsafe { spir_cpu_has_fma() }, has, "cached value");
     }
 }
