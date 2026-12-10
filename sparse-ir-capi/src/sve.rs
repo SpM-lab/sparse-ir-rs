@@ -13,8 +13,12 @@ use crate::utils::checked_len;
 use crate::{SPIR_INTERNAL_ERROR, SPIR_INVALID_ARGUMENT, SPIR_INVALID_DIMENSION, StatusCode};
 
 /// Manual release function (replaces macro-generated one)
+///
+/// # Safety
+/// `sve` must be NULL or an owned `spir_sve_result` handle not yet released and
+/// not used after this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_release(sve: *mut spir_sve_result) {
+pub unsafe extern "C" fn spir_sve_result_release(sve: *mut spir_sve_result) {
     if !sve.is_null() {
         // SAFETY: a non-null `sve` is a handle boxed by this library and
         // released at most once by the caller; dropping it frees the inner
@@ -24,8 +28,14 @@ pub extern "C" fn spir_sve_result_release(sve: *mut spir_sve_result) {
 }
 
 /// Manual clone function (replaces macro-generated one)
+///
+/// # Safety
+/// `src` must be NULL or a live `spir_sve_result` handle. The returned handle
+/// must be freed with `spir_sve_result_release()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_clone(src: *const spir_sve_result) -> *mut spir_sve_result {
+pub unsafe extern "C" fn spir_sve_result_clone(
+    src: *const spir_sve_result,
+) -> *mut spir_sve_result {
     let result = crate::ffi_call(|| {
         // SAFETY: `src` is null or, by the C contract, an aligned live SVE
         // result handle.
@@ -43,8 +53,11 @@ pub extern "C" fn spir_sve_result_clone(src: *const spir_sve_result) -> *mut spi
 ///
 /// # Returns
 /// 1 if the pointer is non-null, 0 otherwise
+///
+/// # Safety
+/// Only inspects `obj` for null; does not dereference it.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_is_assigned(obj: *const spir_sve_result) -> i32 {
+pub unsafe extern "C" fn spir_sve_result_is_assigned(obj: *const spir_sve_result) -> i32 {
     if obj.is_null() { 0 } else { 1 }
 }
 
@@ -134,7 +147,7 @@ fn sve_result_new_with_exec(
 /// as in libsparseir: singular values smaller than this cutoff times the largest
 /// singular value are discarded.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_new(
+pub unsafe extern "C" fn spir_sve_result_new(
     k: *const spir_kernel,
     epsilon: f64,
     _lmax: libc::c_int,
@@ -180,7 +193,7 @@ pub extern "C" fn spir_sve_result_new(
 /// The caller must ensure `status` is a valid pointer and `pool` remains alive
 /// for the duration of the call.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_new_threadpool(
+pub unsafe extern "C" fn spir_sve_result_new_threadpool(
     k: *const spir_kernel,
     epsilon: f64,
     _lmax: libc::c_int,
@@ -211,8 +224,12 @@ pub extern "C" fn spir_sve_result_new_threadpool(
 /// * `SPIR_COMPUTATION_SUCCESS` (0) on success
 /// * `SPIR_INVALID_ARGUMENT` (-6) if sve or size is null
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+///
+/// # Safety
+/// `sve` must be NULL or a live `spir_sve_result` handle, and `size` must be
+/// NULL or aligned and valid for a write of one `c_int`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_get_size(
+pub unsafe extern "C" fn spir_sve_result_get_size(
     sve: *const spir_sve_result,
     size: *mut libc::c_int,
 ) -> StatusCode {
@@ -263,7 +280,7 @@ pub extern "C" fn spir_sve_result_get_size(
 /// spir_sve_result_release(sve);
 /// ```
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_truncate(
+pub unsafe extern "C" fn spir_sve_result_truncate(
     sve: *const spir_sve_result,
     epsilon: f64,
     max_size: libc::c_int,
@@ -303,8 +320,12 @@ pub extern "C" fn spir_sve_result_truncate(
 /// * `SPIR_COMPUTATION_SUCCESS` (0) on success
 /// * `SPIR_INVALID_ARGUMENT` (-6) if sve or svals is null
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
+///
+/// # Safety
+/// `sve` must be NULL or a live `spir_sve_result` handle, and `svals` must be
+/// NULL or aligned and valid for writes of `spir_sve_result_get_size(sve)` `f64`s.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_get_svals(
+pub unsafe extern "C" fn spir_sve_result_get_svals(
     sve: *const spir_sve_result,
     svals: *mut f64,
 ) -> StatusCode {
@@ -453,8 +474,14 @@ fn df64_from_parts(hi: f64, lo: f64) -> Result<sparse_ir::Df64, StatusCode> {
 ///   overflows) or an internal error occurs
 ///
 /// The arrays are validated before the SVE is computed.
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// `K_high` (and `K_low` when non-NULL) must be aligned and valid for reads of
+/// `nx * ny` `f64`s; `segments_x` and `segments_y` must be aligned and valid
+/// for reads of `n_segments_x + 1` and `n_segments_y + 1` `f64`s respectively.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_from_matrix(
+pub unsafe extern "C" fn spir_sve_result_from_matrix(
     #[allow(non_snake_case)] K_high: *const f64,
     #[allow(non_snake_case)] K_low: *const f64,
     nx: libc::c_int,
@@ -681,8 +708,15 @@ pub extern "C" fn spir_sve_result_from_matrix(
 ///
 /// The low parts are read only if both are non-NULL. The arrays are validated
 /// before the SVE is computed.
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// `K_even_high` and `K_odd_high` (and `K_even_low`/`K_odd_low` when both are
+/// non-NULL) must be aligned and valid for reads of `nx * ny` `f64`s;
+/// `segments_x` and `segments_y` must be aligned and valid for reads of
+/// `n_segments_x + 1` and `n_segments_y + 1` `f64`s respectively.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_sve_result_from_matrix_centrosymmetric(
+pub unsafe extern "C" fn spir_sve_result_from_matrix_centrosymmetric(
     #[allow(non_snake_case)] K_even_high: *const f64,
     #[allow(non_snake_case)] K_even_low: *const f64,
     #[allow(non_snake_case)] K_odd_high: *const f64,
@@ -911,33 +945,35 @@ mod tests {
     fn test_sve_result_logistic() {
         // Create kernel
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut kernel_status) };
         assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Compute SVE
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(
-            kernel,
-            1e-6, // epsilon
-            -1,   // lmax (auto)
-            -1,   // n_gauss (auto)
-            -1,   // Twork (auto)
-            &mut sve_status,
-        );
+        let sve = unsafe {
+            spir_sve_result_new(
+                kernel,
+                1e-6, // epsilon
+                -1,   // lmax (auto)
+                -1,   // n_gauss (auto)
+                -1,   // Twork (auto)
+                &mut sve_status,
+            )
+        };
         assert_eq!(sve_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve.is_null());
 
         // Get size
         let mut size = 0;
-        let status = spir_sve_result_get_size(sve, &mut size);
+        let status = unsafe { spir_sve_result_get_size(sve, &mut size) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(size > 0);
         debug_println!("SVE size: {}", size);
 
         // Get singular values
         let mut svals = vec![0.0; size as usize];
-        let status = spir_sve_result_get_svals(sve, svals.as_mut_ptr());
+        let status = unsafe { spir_sve_result_get_svals(sve, svals.as_mut_ptr()) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Check singular values are positive and decreasing
@@ -947,34 +983,35 @@ mod tests {
         }
 
         // Cleanup
-        spir_sve_result_release(sve);
-        spir_kernel_release(kernel);
+        unsafe { spir_sve_result_release(sve) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_sve_result_truncate() {
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut kernel_status) };
 
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut sve_status);
+        let sve = unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut sve_status) };
 
         let mut size = 0;
-        spir_sve_result_get_size(sve, &mut size);
+        unsafe { spir_sve_result_get_size(sve, &mut size) };
 
         // Truncate to half size
         let mut truncate_status = SPIR_INTERNAL_ERROR;
-        let sve_truncated = spir_sve_result_truncate(sve, 1e-4, size / 2, &mut truncate_status);
+        let sve_truncated =
+            unsafe { spir_sve_result_truncate(sve, 1e-4, size / 2, &mut truncate_status) };
         assert_eq!(truncate_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve_truncated.is_null());
 
         let mut new_size = 0;
-        spir_sve_result_get_size(sve_truncated, &mut new_size);
+        unsafe { spir_sve_result_get_size(sve_truncated, &mut new_size) };
         assert!(new_size <= size / 2);
 
-        spir_sve_result_release(sve_truncated);
-        spir_sve_result_release(sve);
-        spir_kernel_release(kernel);
+        unsafe { spir_sve_result_release(sve_truncated) };
+        unsafe { spir_sve_result_release(sve) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     /// `spir_sve_result_new` truncates at the documented default cutoff,
@@ -1000,9 +1037,9 @@ mod tests {
             for bosonic in [false, true] {
                 let mut status = SPIR_INTERNAL_ERROR;
                 let kernel = if bosonic {
-                    spir_reg_bose_kernel_new(lambda, &mut status)
+                    unsafe { spir_reg_bose_kernel_new(lambda, &mut status) }
                 } else {
-                    spir_logistic_kernel_new(lambda, &mut status)
+                    unsafe { spir_logistic_kernel_new(lambda, &mut status) }
                 };
                 assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
                 let reference = |cutoff: f64| -> SVEResult {
@@ -1016,17 +1053,18 @@ mod tests {
                 };
 
                 let mut status = SPIR_INTERNAL_ERROR;
-                let sve = spir_sve_result_new(kernel, epsilon, -1, -1, twork, &mut status);
+                let sve =
+                    unsafe { spir_sve_result_new(kernel, epsilon, -1, -1, twork, &mut status) };
                 assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
                 assert!(!sve.is_null());
                 let mut size = 0;
                 assert_eq!(
-                    spir_sve_result_get_size(sve, &mut size),
+                    unsafe { spir_sve_result_get_size(sve, &mut size) },
                     SPIR_COMPUTATION_SUCCESS
                 );
                 let mut svals = vec![0.0; size as usize];
                 assert_eq!(
-                    spir_sve_result_get_svals(sve, svals.as_mut_ptr()),
+                    unsafe { spir_sve_result_get_svals(sve, svals.as_mut_ptr()) },
                     SPIR_COMPUTATION_SUCCESS
                 );
 
@@ -1043,8 +1081,8 @@ mod tests {
                      times s[0] (lambda={lambda}, twork={twork}, bosonic={bosonic})"
                 );
 
-                spir_sve_result_release(sve);
-                spir_kernel_release(kernel);
+                unsafe { spir_sve_result_release(sve) };
+                unsafe { spir_kernel_release(kernel) };
             }
         }
     }
@@ -1053,31 +1091,31 @@ mod tests {
     fn test_sve_null_pointers() {
         // Null kernel
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let sve = spir_sve_result_new(ptr::null(), 1e-6, -1, -1, -1, &mut status);
+        let sve = unsafe { spir_sve_result_new(ptr::null(), 1e-6, -1, -1, -1, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
         assert!(sve.is_null());
 
         // NaN epsilon must not pass the <= 0.0 guard
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut kernel_status) };
         assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, f64::NAN, -1, -1, -1, &mut sve_status);
+        let sve = unsafe { spir_sve_result_new(kernel, f64::NAN, -1, -1, -1, &mut sve_status) };
         assert_eq!(sve_status, SPIR_INVALID_ARGUMENT);
         assert!(sve.is_null());
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
 
         // Null size pointer
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut kernel_status) };
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut sve_status);
+        let sve = unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, -1, &mut sve_status) };
 
-        let status = spir_sve_result_get_size(sve, ptr::null_mut());
+        let status = unsafe { spir_sve_result_get_size(sve, ptr::null_mut()) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
-        spir_sve_result_release(sve);
-        spir_kernel_release(kernel);
+        unsafe { spir_sve_result_release(sve) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -1087,52 +1125,60 @@ mod tests {
 
         // Create kernel and get SVE hints
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut kernel_status) };
         assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Get SVE hints
         let mut n_gauss = 0;
-        let status = spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut n_gauss);
+        let status = unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut n_gauss) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut n_segments_x = 0;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_x,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_x,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut n_segments_y = 0;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_y,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_y,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Get segments
         let mut segments_x = vec![0.0; (n_segments_x + 1) as usize];
         let mut n_segments_x_out = n_segments_x + 1;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            segments_x.as_mut_ptr(),
-            &mut n_segments_x_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                segments_x.as_mut_ptr(),
+                &mut n_segments_x_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut segments_y = vec![0.0; (n_segments_y + 1) as usize];
         let mut n_segments_y_out = n_segments_y + 1;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            segments_y.as_mut_ptr(),
-            &mut n_segments_y_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                segments_y.as_mut_ptr(),
+                &mut n_segments_y_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         assert_eq!(segments_x.len(), (n_segments_x + 1) as usize);
@@ -1149,25 +1195,29 @@ mod tests {
         let mut w_y = vec![0.0; ny as usize];
 
         let mut status_gauss = SPIR_INTERNAL_ERROR;
-        let result = spir_gauss_legendre_rule_piecewise_double(
-            n_gauss,
-            segments_x.as_ptr(),
-            n_segments_x,
-            x.as_mut_ptr(),
-            w_x.as_mut_ptr(),
-            &mut status_gauss,
-        );
+        let result = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                n_gauss,
+                segments_x.as_ptr(),
+                n_segments_x,
+                x.as_mut_ptr(),
+                w_x.as_mut_ptr(),
+                &mut status_gauss,
+            )
+        };
         assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
 
         let mut status_gauss = SPIR_INTERNAL_ERROR;
-        let result = spir_gauss_legendre_rule_piecewise_double(
-            n_gauss,
-            segments_y.as_ptr(),
-            n_segments_y,
-            y.as_mut_ptr(),
-            w_y.as_mut_ptr(),
-            &mut status_gauss,
-        );
+        let result = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                n_gauss,
+                segments_y.as_ptr(),
+                n_segments_y,
+                y.as_mut_ptr(),
+                w_y.as_mut_ptr(),
+                &mut status_gauss,
+            )
+        };
         assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
 
         // Create a simple test kernel matrix
@@ -1187,36 +1237,9 @@ mod tests {
 
         // Create SVE result from matrix (row major)
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve_from_matrix = spir_sve_result_from_matrix(
-            k_high.as_ptr(),
-            ptr::null(),
-            nx,
-            ny,
-            SPIR_ORDER_ROW_MAJOR,
-            segments_x.as_ptr(),
-            n_segments_x,
-            segments_y.as_ptr(),
-            n_segments_y,
-            n_gauss,
-            epsilon,
-            &mut sve_status,
-        );
-
-        // Note: The test matrix is very simple, so the SVE result may not be meaningful
-        // But we can at least verify the function doesn't crash and returns a valid result
-        if sve_status == SPIR_COMPUTATION_SUCCESS && !sve_from_matrix.is_null() {
-            let mut sve_size = 0;
-            let status = spir_sve_result_get_size(sve_from_matrix, &mut sve_size);
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-
-            spir_sve_result_release(sve_from_matrix);
-        }
-
-        // Test error handling
-        {
-            let mut sve_status = SPIR_INTERNAL_ERROR;
-            let sve_err = spir_sve_result_from_matrix(
-                ptr::null(),
+        let sve_from_matrix = unsafe {
+            spir_sve_result_from_matrix(
+                k_high.as_ptr(),
                 ptr::null(),
                 nx,
                 ny,
@@ -1228,7 +1251,38 @@ mod tests {
                 n_gauss,
                 epsilon,
                 &mut sve_status,
-            );
+            )
+        };
+
+        // Note: The test matrix is very simple, so the SVE result may not be meaningful
+        // But we can at least verify the function doesn't crash and returns a valid result
+        if sve_status == SPIR_COMPUTATION_SUCCESS && !sve_from_matrix.is_null() {
+            let mut sve_size = 0;
+            let status = unsafe { spir_sve_result_get_size(sve_from_matrix, &mut sve_size) };
+            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+            unsafe { spir_sve_result_release(sve_from_matrix) };
+        }
+
+        // Test error handling
+        {
+            let mut sve_status = SPIR_INTERNAL_ERROR;
+            let sve_err = unsafe {
+                spir_sve_result_from_matrix(
+                    ptr::null(),
+                    ptr::null(),
+                    nx,
+                    ny,
+                    SPIR_ORDER_ROW_MAJOR,
+                    segments_x.as_ptr(),
+                    n_segments_x,
+                    segments_y.as_ptr(),
+                    n_segments_y,
+                    n_gauss,
+                    epsilon,
+                    &mut sve_status,
+                )
+            };
             assert_ne!(sve_status, SPIR_COMPUTATION_SUCCESS);
             assert!(sve_err.is_null());
         }
@@ -1249,27 +1303,29 @@ mod tests {
             }
 
             let mut sve_status = SPIR_INTERNAL_ERROR;
-            let sve_col = spir_sve_result_from_matrix(
-                k_col.as_ptr(),
-                ptr::null(),
-                nx,
-                ny,
-                SPIR_ORDER_COLUMN_MAJOR,
-                segments_x.as_ptr(),
-                n_segments_x,
-                segments_y.as_ptr(),
-                n_segments_y,
-                n_gauss,
-                epsilon,
-                &mut sve_status,
-            );
+            let sve_col = unsafe {
+                spir_sve_result_from_matrix(
+                    k_col.as_ptr(),
+                    ptr::null(),
+                    nx,
+                    ny,
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    segments_x.as_ptr(),
+                    n_segments_x,
+                    segments_y.as_ptr(),
+                    n_segments_y,
+                    n_gauss,
+                    epsilon,
+                    &mut sve_status,
+                )
+            };
 
             if sve_status == SPIR_COMPUTATION_SUCCESS && !sve_col.is_null() {
-                spir_sve_result_release(sve_col);
+                unsafe { spir_sve_result_release(sve_col) };
             }
         }
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -1279,52 +1335,60 @@ mod tests {
 
         // Create kernel and get SVE hints
         let mut kernel_status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(lambda, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(lambda, &mut kernel_status) };
         assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Get SVE hints
         let mut n_gauss = 0;
-        let status = spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut n_gauss);
+        let status = unsafe { spir_kernel_get_sve_hints_ngauss(kernel, epsilon, &mut n_gauss) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut n_segments_x = 0;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_x,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_x,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut n_segments_y = 0;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            ptr::null_mut(),
-            &mut n_segments_y,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                ptr::null_mut(),
+                &mut n_segments_y,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Get segments
         let mut segments_x = vec![0.0; (n_segments_x + 1) as usize];
         let mut n_segments_x_out = n_segments_x + 1;
-        let status = spir_kernel_get_sve_hints_segments_x(
-            kernel,
-            epsilon,
-            segments_x.as_mut_ptr(),
-            &mut n_segments_x_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_x(
+                kernel,
+                epsilon,
+                segments_x.as_mut_ptr(),
+                &mut n_segments_x_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut segments_y = vec![0.0; (n_segments_y + 1) as usize];
         let mut n_segments_y_out = n_segments_y + 1;
-        let status = spir_kernel_get_sve_hints_segments_y(
-            kernel,
-            epsilon,
-            segments_y.as_mut_ptr(),
-            &mut n_segments_y_out,
-        );
+        let status = unsafe {
+            spir_kernel_get_sve_hints_segments_y(
+                kernel,
+                epsilon,
+                segments_y.as_mut_ptr(),
+                &mut n_segments_y_out,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Get Gauss points and weights
@@ -1336,25 +1400,29 @@ mod tests {
         let mut w_y = vec![0.0; ny as usize];
 
         let mut status_gauss = SPIR_INTERNAL_ERROR;
-        let result = spir_gauss_legendre_rule_piecewise_double(
-            n_gauss,
-            segments_x.as_ptr(),
-            n_segments_x,
-            x.as_mut_ptr(),
-            w_x.as_mut_ptr(),
-            &mut status_gauss,
-        );
+        let result = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                n_gauss,
+                segments_x.as_ptr(),
+                n_segments_x,
+                x.as_mut_ptr(),
+                w_x.as_mut_ptr(),
+                &mut status_gauss,
+            )
+        };
         assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
 
         let mut status_gauss = SPIR_INTERNAL_ERROR;
-        let result = spir_gauss_legendre_rule_piecewise_double(
-            n_gauss,
-            segments_y.as_ptr(),
-            n_segments_y - 1,
-            y.as_mut_ptr(),
-            w_y.as_mut_ptr(),
-            &mut status_gauss,
-        );
+        let result = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                n_gauss,
+                segments_y.as_ptr(),
+                n_segments_y - 1,
+                y.as_mut_ptr(),
+                w_y.as_mut_ptr(),
+                &mut status_gauss,
+            )
+        };
         assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
 
         // Create even and odd symmetry matrices
@@ -1377,38 +1445,9 @@ mod tests {
 
         // Create SVE result from centrosymmetric matrices
         let mut sve_status = SPIR_INTERNAL_ERROR;
-        let sve_centrosymm = spir_sve_result_from_matrix_centrosymmetric(
-            k_even_high.as_ptr(),
-            ptr::null(),
-            k_odd_high.as_ptr(),
-            ptr::null(),
-            nx,
-            ny,
-            SPIR_ORDER_ROW_MAJOR,
-            segments_x.as_ptr(),
-            n_segments_x,
-            segments_y.as_ptr(),
-            n_segments_y,
-            n_gauss,
-            epsilon,
-            &mut sve_status,
-        );
-
-        // Note: The test matrices are very simple, so the SVE result may not be meaningful
-        // But we can at least verify the function doesn't crash and returns a valid result
-        if sve_status == SPIR_COMPUTATION_SUCCESS && !sve_centrosymm.is_null() {
-            let mut sve_size = 0;
-            let status = spir_sve_result_get_size(sve_centrosymm, &mut sve_size);
-            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-
-            spir_sve_result_release(sve_centrosymm);
-        }
-
-        // Test error handling
-        {
-            let mut sve_status = SPIR_INTERNAL_ERROR;
-            let sve_err = spir_sve_result_from_matrix_centrosymmetric(
-                ptr::null(),
+        let sve_centrosymm = unsafe {
+            spir_sve_result_from_matrix_centrosymmetric(
+                k_even_high.as_ptr(),
                 ptr::null(),
                 k_odd_high.as_ptr(),
                 ptr::null(),
@@ -1422,12 +1461,45 @@ mod tests {
                 n_gauss,
                 epsilon,
                 &mut sve_status,
-            );
+            )
+        };
+
+        // Note: The test matrices are very simple, so the SVE result may not be meaningful
+        // But we can at least verify the function doesn't crash and returns a valid result
+        if sve_status == SPIR_COMPUTATION_SUCCESS && !sve_centrosymm.is_null() {
+            let mut sve_size = 0;
+            let status = unsafe { spir_sve_result_get_size(sve_centrosymm, &mut sve_size) };
+            assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
+
+            unsafe { spir_sve_result_release(sve_centrosymm) };
+        }
+
+        // Test error handling
+        {
+            let mut sve_status = SPIR_INTERNAL_ERROR;
+            let sve_err = unsafe {
+                spir_sve_result_from_matrix_centrosymmetric(
+                    ptr::null(),
+                    ptr::null(),
+                    k_odd_high.as_ptr(),
+                    ptr::null(),
+                    nx,
+                    ny,
+                    SPIR_ORDER_ROW_MAJOR,
+                    segments_x.as_ptr(),
+                    n_segments_x,
+                    segments_y.as_ptr(),
+                    n_segments_y,
+                    n_gauss,
+                    epsilon,
+                    &mut sve_status,
+                )
+            };
             assert_ne!(sve_status, SPIR_COMPUTATION_SUCCESS);
             assert!(sve_err.is_null());
         }
 
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
@@ -1531,42 +1603,46 @@ mod tests {
 
         // Compute SVE using centrosymmetric function
         let mut status_centrosymm = SPIR_INTERNAL_ERROR;
-        let sve_centrosymm = spir_sve_result_from_matrix_centrosymmetric(
-            k_even_vec.as_ptr(),
-            ptr::null(), // K_even_low (double precision)
-            k_odd_vec.as_ptr(),
-            ptr::null(), // K_odd_low (double precision)
-            nx as libc::c_int,
-            ny as libc::c_int,
-            SPIR_ORDER_ROW_MAJOR,
-            segments_x_vec.as_ptr(),
-            (segments_x_vec.len() - 1) as libc::c_int,
-            segments_y_vec.as_ptr(),
-            (segments_y_vec.len() - 1) as libc::c_int,
-            n_gauss as libc::c_int,
-            epsilon,
-            &mut status_centrosymm,
-        );
+        let sve_centrosymm = unsafe {
+            spir_sve_result_from_matrix_centrosymmetric(
+                k_even_vec.as_ptr(),
+                ptr::null(), // K_even_low (double precision)
+                k_odd_vec.as_ptr(),
+                ptr::null(), // K_odd_low (double precision)
+                nx as libc::c_int,
+                ny as libc::c_int,
+                SPIR_ORDER_ROW_MAJOR,
+                segments_x_vec.as_ptr(),
+                (segments_x_vec.len() - 1) as libc::c_int,
+                segments_y_vec.as_ptr(),
+                (segments_y_vec.len() - 1) as libc::c_int,
+                n_gauss as libc::c_int,
+                epsilon,
+                &mut status_centrosymm,
+            )
+        };
 
         assert_eq!(status_centrosymm, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve_centrosymm.is_null());
 
         // Compute SVE using non-centrosymmetric function
         let mut status_noncentrosymm = SPIR_INTERNAL_ERROR;
-        let sve_noncentrosymm = spir_sve_result_from_matrix(
-            k_full_vec.as_ptr(),
-            ptr::null(), // K_low (double precision)
-            nx_full as libc::c_int,
-            ny_full as libc::c_int,
-            SPIR_ORDER_ROW_MAJOR,
-            segments_x_full_vec.as_ptr(),
-            (segments_x_full_vec.len() - 1) as libc::c_int,
-            segments_y_full_vec.as_ptr(),
-            (segments_y_full_vec.len() - 1) as libc::c_int,
-            n_gauss as libc::c_int,
-            epsilon,
-            &mut status_noncentrosymm,
-        );
+        let sve_noncentrosymm = unsafe {
+            spir_sve_result_from_matrix(
+                k_full_vec.as_ptr(),
+                ptr::null(), // K_low (double precision)
+                nx_full as libc::c_int,
+                ny_full as libc::c_int,
+                SPIR_ORDER_ROW_MAJOR,
+                segments_x_full_vec.as_ptr(),
+                (segments_x_full_vec.len() - 1) as libc::c_int,
+                segments_y_full_vec.as_ptr(),
+                (segments_y_full_vec.len() - 1) as libc::c_int,
+                n_gauss as libc::c_int,
+                epsilon,
+                &mut status_noncentrosymm,
+            )
+        };
 
         assert_eq!(status_noncentrosymm, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve_noncentrosymm.is_null());
@@ -1575,8 +1651,8 @@ mod tests {
         let mut size_centrosymm = 0;
         let mut size_noncentrosymm = 0;
 
-        spir_sve_result_get_size(sve_centrosymm, &mut size_centrosymm);
-        spir_sve_result_get_size(sve_noncentrosymm, &mut size_noncentrosymm);
+        unsafe { spir_sve_result_get_size(sve_centrosymm, &mut size_centrosymm) };
+        unsafe { spir_sve_result_get_size(sve_noncentrosymm, &mut size_noncentrosymm) };
 
         // Sizes should be similar (may differ slightly due to numerical precision)
         assert!(
@@ -1590,8 +1666,8 @@ mod tests {
         let mut svals_centrosymm = vec![0.0; size_centrosymm as usize];
         let mut svals_noncentrosymm = vec![0.0; size_noncentrosymm as usize];
 
-        spir_sve_result_get_svals(sve_centrosymm, svals_centrosymm.as_mut_ptr());
-        spir_sve_result_get_svals(sve_noncentrosymm, svals_noncentrosymm.as_mut_ptr());
+        unsafe { spir_sve_result_get_svals(sve_centrosymm, svals_centrosymm.as_mut_ptr()) };
+        unsafe { spir_sve_result_get_svals(sve_noncentrosymm, svals_noncentrosymm.as_mut_ptr()) };
 
         // Compare singular values (should match within tolerance)
         let min_size = size_centrosymm.min(size_noncentrosymm) as usize;
@@ -1617,8 +1693,8 @@ mod tests {
         );
 
         // Cleanup
-        spir_sve_result_release(sve_centrosymm);
-        spir_sve_result_release(sve_noncentrosymm);
+        unsafe { spir_sve_result_release(sve_centrosymm) };
+        unsafe { spir_sve_result_release(sve_noncentrosymm) };
     }
 
     /// Weighted discretizations of the logistic kernel (Λ = 10, ε = 1e-6) in
@@ -1716,20 +1792,22 @@ mod tests {
         segs_x: &[f64],
     ) -> (StatusCode, *mut spir_sve_result) {
         let mut status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_from_matrix(
-            k_high.as_ptr(),
-            k_low.map_or(ptr::null(), |low| low.as_ptr()),
-            m.nx_full as libc::c_int,
-            m.ny_full as libc::c_int,
-            order,
-            segs_x.as_ptr(),
-            (segs_x.len() - 1) as libc::c_int,
-            m.segs_y_full.as_ptr(),
-            (m.segs_y_full.len() - 1) as libc::c_int,
-            m.n_gauss,
-            MATRICES_EPSILON,
-            &mut status,
-        );
+        let sve = unsafe {
+            spir_sve_result_from_matrix(
+                k_high.as_ptr(),
+                k_low.map_or(ptr::null(), |low| low.as_ptr()),
+                m.nx_full as libc::c_int,
+                m.ny_full as libc::c_int,
+                order,
+                segs_x.as_ptr(),
+                (segs_x.len() - 1) as libc::c_int,
+                m.segs_y_full.as_ptr(),
+                (m.segs_y_full.len() - 1) as libc::c_int,
+                m.n_gauss,
+                MATRICES_EPSILON,
+                &mut status,
+            )
+        };
         (status, sve)
     }
 
@@ -1745,34 +1823,36 @@ mod tests {
     ) -> (StatusCode, *mut spir_sve_result) {
         let low = k_low.map_or(ptr::null(), |low| low.as_ptr());
         let mut status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_from_matrix_centrosymmetric(
-            k_even.as_ptr(),
-            low,
-            k_odd.as_ptr(),
-            low,
-            m.nx as libc::c_int,
-            m.ny as libc::c_int,
-            SPIR_ORDER_ROW_MAJOR,
-            segs_x.as_ptr(),
-            (segs_x.len() - 1) as libc::c_int,
-            m.segs_y.as_ptr(),
-            (m.segs_y.len() - 1) as libc::c_int,
-            m.n_gauss,
-            MATRICES_EPSILON,
-            &mut status,
-        );
+        let sve = unsafe {
+            spir_sve_result_from_matrix_centrosymmetric(
+                k_even.as_ptr(),
+                low,
+                k_odd.as_ptr(),
+                low,
+                m.nx as libc::c_int,
+                m.ny as libc::c_int,
+                SPIR_ORDER_ROW_MAJOR,
+                segs_x.as_ptr(),
+                (segs_x.len() - 1) as libc::c_int,
+                m.segs_y.as_ptr(),
+                (m.segs_y.len() - 1) as libc::c_int,
+                m.n_gauss,
+                MATRICES_EPSILON,
+                &mut status,
+            )
+        };
         (status, sve)
     }
 
     fn largest_singular_value(sve: *const spir_sve_result) -> f64 {
         let mut size = 0;
         assert_eq!(
-            spir_sve_result_get_size(sve, &mut size),
+            unsafe { spir_sve_result_get_size(sve, &mut size) },
             SPIR_COMPUTATION_SUCCESS
         );
         let mut svals = vec![0.0; size as usize];
         assert_eq!(
-            spir_sve_result_get_svals(sve, svals.as_mut_ptr()),
+            unsafe { spir_sve_result_get_svals(sve, svals.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         svals[0]
@@ -1815,7 +1895,7 @@ mod tests {
                 assert!(!sve.is_null());
                 let err = s0_relative_error(sve);
                 assert!(err < 1e-12, "s_0 relative error {err:e}");
-                spir_sve_result_release(sve);
+                unsafe { spir_sve_result_release(sve) };
             }
         }
 
@@ -1874,7 +1954,7 @@ mod tests {
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
             let err = s0_relative_error(sve);
             assert!(err < 1e-12, "s_0 relative error {err:e}");
-            spir_sve_result_release(sve);
+            unsafe { spir_sve_result_release(sve) };
         }
 
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
@@ -1942,12 +2022,12 @@ mod tests {
     fn singular_values(sve: *const spir_sve_result) -> Vec<f64> {
         let mut size = 0;
         assert_eq!(
-            spir_sve_result_get_size(sve, &mut size),
+            unsafe { spir_sve_result_get_size(sve, &mut size) },
             SPIR_COMPUTATION_SUCCESS
         );
         let mut svals = vec![0.0; size as usize];
         assert_eq!(
-            spir_sve_result_get_svals(sve, svals.as_mut_ptr()),
+            unsafe { spir_sve_result_get_svals(sve, svals.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         svals
@@ -1974,8 +2054,8 @@ mod tests {
         let expected: Vec<f64> = s_both.iter().step_by(2).copied().collect();
         assert_eq!(s_even, expected);
 
-        spir_sve_result_release(both);
-        spir_sve_result_release(even_only);
+        unsafe { spir_sve_result_release(both) };
+        unsafe { spir_sve_result_release(even_only) };
     }
 
     /// Both blocks of rank 0 leave no singular value at all: merge_results
@@ -1998,22 +2078,24 @@ mod tests {
         let (k_even, k_odd) = (&m.even, &m.odd);
         for epsilon in [1.0, 2.0] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix_centrosymmetric(
-                k_even.as_ptr(),
-                ptr::null(),
-                k_odd.as_ptr(),
-                ptr::null(),
-                m.nx as libc::c_int,
-                m.ny as libc::c_int,
-                SPIR_ORDER_ROW_MAJOR,
-                m.segs_x.as_ptr(),
-                (m.segs_x.len() - 1) as libc::c_int,
-                m.segs_y.as_ptr(),
-                (m.segs_y.len() - 1) as libc::c_int,
-                m.n_gauss,
-                epsilon,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix_centrosymmetric(
+                    k_even.as_ptr(),
+                    ptr::null(),
+                    k_odd.as_ptr(),
+                    ptr::null(),
+                    m.nx as libc::c_int,
+                    m.ny as libc::c_int,
+                    SPIR_ORDER_ROW_MAJOR,
+                    m.segs_x.as_ptr(),
+                    (m.segs_x.len() - 1) as libc::c_int,
+                    m.segs_y.as_ptr(),
+                    (m.segs_y.len() - 1) as libc::c_int,
+                    m.n_gauss,
+                    epsilon,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_INVALID_ARGUMENT, "epsilon = {epsilon}");
             assert!(sve.is_null());
         }
@@ -2034,22 +2116,24 @@ mod tests {
             (m.segs_x.clone(), shift(&m.segs_y, 0.25)),
         ] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix_centrosymmetric(
-                k_even.as_ptr(),
-                ptr::null(),
-                k_odd.as_ptr(),
-                ptr::null(),
-                m.nx as libc::c_int,
-                m.ny as libc::c_int,
-                SPIR_ORDER_ROW_MAJOR,
-                segs_x.as_ptr(),
-                (segs_x.len() - 1) as libc::c_int,
-                segs_y.as_ptr(),
-                (segs_y.len() - 1) as libc::c_int,
-                m.n_gauss,
-                1e-6,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix_centrosymmetric(
+                    k_even.as_ptr(),
+                    ptr::null(),
+                    k_odd.as_ptr(),
+                    ptr::null(),
+                    m.nx as libc::c_int,
+                    m.ny as libc::c_int,
+                    SPIR_ORDER_ROW_MAJOR,
+                    segs_x.as_ptr(),
+                    (segs_x.len() - 1) as libc::c_int,
+                    segs_y.as_ptr(),
+                    (segs_y.len() - 1) as libc::c_int,
+                    m.n_gauss,
+                    1e-6,
+                    &mut status,
+                )
+            };
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
                 "{:?}, {:?}",
@@ -2069,20 +2153,22 @@ mod tests {
         let segs_y = [-1.0, 1.0];
         for segs_x in [[-1e308, 1e308], [0.0, 1e-310]] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix(
-                k.as_ptr(),
-                ptr::null(),
-                2,
-                2,
-                SPIR_ORDER_ROW_MAJOR,
-                segs_x.as_ptr(),
-                1,
-                segs_y.as_ptr(),
-                1,
-                2,
-                1e-10,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix(
+                    k.as_ptr(),
+                    ptr::null(),
+                    2,
+                    2,
+                    SPIR_ORDER_ROW_MAJOR,
+                    segs_x.as_ptr(),
+                    1,
+                    segs_y.as_ptr(),
+                    1,
+                    2,
+                    1e-10,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_INVALID_ARGUMENT, "{segs_x:?}");
             assert!(sve.is_null());
         }
@@ -2140,35 +2226,37 @@ mod tests {
 
         let svals_of = |even_low: *const f64, odd_low: *const f64| -> Vec<f64> {
             let mut status = SPIR_INTERNAL_ERROR;
-            let sve = spir_sve_result_from_matrix_centrosymmetric(
-                k_even.as_ptr(),
-                even_low,
-                k_odd.as_ptr(),
-                odd_low,
-                n,
-                n,
-                SPIR_ORDER_ROW_MAJOR,
-                segments_x.as_ptr(),
-                1,
-                segments_y.as_ptr(),
-                1,
-                n,
-                epsilon,
-                &mut status,
-            );
+            let sve = unsafe {
+                spir_sve_result_from_matrix_centrosymmetric(
+                    k_even.as_ptr(),
+                    even_low,
+                    k_odd.as_ptr(),
+                    odd_low,
+                    n,
+                    n,
+                    SPIR_ORDER_ROW_MAJOR,
+                    segments_x.as_ptr(),
+                    1,
+                    segments_y.as_ptr(),
+                    1,
+                    n,
+                    epsilon,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
             assert!(!sve.is_null());
             let mut size = 0;
             assert_eq!(
-                spir_sve_result_get_size(sve, &mut size),
+                unsafe { spir_sve_result_get_size(sve, &mut size) },
                 SPIR_COMPUTATION_SUCCESS
             );
             let mut svals = vec![0.0; size as usize];
             assert_eq!(
-                spir_sve_result_get_svals(sve, svals.as_mut_ptr()),
+                unsafe { spir_sve_result_get_svals(sve, svals.as_mut_ptr()) },
                 SPIR_COMPUTATION_SUCCESS
             );
-            spir_sve_result_release(sve);
+            unsafe { spir_sve_result_release(sve) };
             svals
         };
 
@@ -2196,55 +2284,59 @@ mod tests {
     #[test]
     fn test_sve_invalid_arguments() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // Null status returns null without crashing
-        assert!(spir_sve_result_new(kernel, 1e-6, -1, -1, -1, ptr::null_mut()).is_null());
+        assert!(
+            unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, -1, ptr::null_mut()) }.is_null()
+        );
 
         // Invalid twork
         let mut status = SPIR_INTERNAL_ERROR;
-        assert!(spir_sve_result_new(kernel, 1e-6, -1, -1, 99, &mut status).is_null());
+        assert!(unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, 99, &mut status) }.is_null());
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
         // Null sve in truncate / getters / clone / release
         let mut status = SPIR_INTERNAL_ERROR;
-        assert!(spir_sve_result_truncate(ptr::null(), 1e-6, -1, &mut status).is_null());
+        assert!(unsafe { spir_sve_result_truncate(ptr::null(), 1e-6, -1, &mut status) }.is_null());
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
-        assert!(spir_sve_result_truncate(ptr::null(), 1e-6, -1, ptr::null_mut()).is_null());
-        assert!(spir_sve_result_clone(ptr::null()).is_null());
-        spir_sve_result_release(ptr::null_mut());
+        assert!(
+            unsafe { spir_sve_result_truncate(ptr::null(), 1e-6, -1, ptr::null_mut()) }.is_null()
+        );
+        assert!(unsafe { spir_sve_result_clone(ptr::null()) }.is_null());
+        unsafe { spir_sve_result_release(ptr::null_mut()) };
 
         let mut size = 7;
         assert_eq!(
-            spir_sve_result_get_size(ptr::null(), &mut size),
+            unsafe { spir_sve_result_get_size(ptr::null(), &mut size) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(size, 7);
 
         let mut sval = 7.0;
         assert_eq!(
-            spir_sve_result_get_svals(ptr::null(), &mut sval),
+            unsafe { spir_sve_result_get_svals(ptr::null(), &mut sval) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(sval, 7.0);
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut status);
+        let sve = unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve.is_null());
 
-        assert!(spir_sve_result_truncate(sve, 1e-4, -1, ptr::null_mut()).is_null());
+        assert!(unsafe { spir_sve_result_truncate(sve, 1e-4, -1, ptr::null_mut()) }.is_null());
         assert_eq!(
-            spir_sve_result_get_svals(sve, ptr::null_mut()),
+            unsafe { spir_sve_result_get_svals(sve, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
 
-        let cloned = spir_sve_result_clone(sve);
+        let cloned = unsafe { spir_sve_result_clone(sve) };
         assert!(!cloned.is_null());
-        spir_sve_result_release(cloned);
-        spir_sve_result_release(sve);
-        spir_kernel_release(kernel);
+        unsafe { spir_sve_result_release(cloned) };
+        unsafe { spir_sve_result_release(sve) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     fn assert_f64_bits_eq(lhs: &[f64], rhs: &[f64], ctx: &str) {
@@ -2266,58 +2358,61 @@ mod tests {
         use crate::threadpool::{spir_threadpool_destroy, spir_threadpool_new};
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let pool = spir_threadpool_new(4, &mut status);
+        let pool = unsafe { spir_threadpool_new(4, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!pool.is_null());
 
         // LogisticKernel at Lambda=100, eps=1e-10 exercises Float64X2 parallel SVE regions.
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(100.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(100.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let serial = spir_sve_result_new(kernel, 1e-10, -1, -1, SPIR_TWORK_AUTO, &mut status);
+        let serial =
+            unsafe { spir_sve_result_new(kernel, 1e-10, -1, -1, SPIR_TWORK_AUTO, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!serial.is_null());
 
         let mut serial_size = 0;
         assert_eq!(
-            spir_sve_result_get_size(serial, &mut serial_size),
+            unsafe { spir_sve_result_get_size(serial, &mut serial_size) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert!(serial_size > 0);
         let mut serial_svals = vec![0.0_f64; serial_size as usize];
         assert_eq!(
-            spir_sve_result_get_svals(serial, serial_svals.as_mut_ptr()),
+            unsafe { spir_sve_result_get_svals(serial, serial_svals.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
 
         // Test budget = 1, full pool width = 4, and budget > pool width (clamped to 4).
         for budget in [1, 4, 8] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let pooled = spir_sve_result_new_threadpool(
-                kernel,
-                1e-10,
-                -1,
-                -1,
-                SPIR_TWORK_AUTO,
-                pool,
-                budget,
-                &mut status,
-            );
+            let pooled = unsafe {
+                spir_sve_result_new_threadpool(
+                    kernel,
+                    1e-10,
+                    -1,
+                    -1,
+                    SPIR_TWORK_AUTO,
+                    pool,
+                    budget,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
             assert!(!pooled.is_null());
 
             let mut pooled_size = 0;
             assert_eq!(
-                spir_sve_result_get_size(pooled, &mut pooled_size),
+                unsafe { spir_sve_result_get_size(pooled, &mut pooled_size) },
                 SPIR_COMPUTATION_SUCCESS
             );
             assert_eq!(pooled_size, serial_size);
 
             let mut pooled_svals = vec![0.0_f64; pooled_size as usize];
             assert_eq!(
-                spir_sve_result_get_svals(pooled, pooled_svals.as_mut_ptr()),
+                unsafe { spir_sve_result_get_svals(pooled, pooled_svals.as_mut_ptr()) },
                 SPIR_COMPUTATION_SUCCESS
             );
             assert_f64_bits_eq(
@@ -2358,62 +2453,64 @@ mod tests {
                 );
             }
 
-            spir_sve_result_release(pooled);
+            unsafe { spir_sve_result_release(pooled) };
         }
 
-        spir_sve_result_release(serial);
-        spir_kernel_release(kernel);
+        unsafe { spir_sve_result_release(serial) };
+        unsafe { spir_kernel_release(kernel) };
 
         // Also check RegularizedBoseKernel with 4 threads vs serial.
         let mut status = SPIR_INTERNAL_ERROR;
-        let bose_kernel = spir_reg_bose_kernel_new(100.0, &mut status);
+        let bose_kernel = unsafe { spir_reg_bose_kernel_new(100.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut status = SPIR_INTERNAL_ERROR;
         let bose_serial =
-            spir_sve_result_new(bose_kernel, 1e-6, -1, -1, SPIR_TWORK_AUTO, &mut status);
+            unsafe { spir_sve_result_new(bose_kernel, 1e-6, -1, -1, SPIR_TWORK_AUTO, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let bose_pooled = spir_sve_result_new_threadpool(
-            bose_kernel,
-            1e-6,
-            -1,
-            -1,
-            SPIR_TWORK_AUTO,
-            pool,
-            4,
-            &mut status,
-        );
+        let bose_pooled = unsafe {
+            spir_sve_result_new_threadpool(
+                bose_kernel,
+                1e-6,
+                -1,
+                -1,
+                SPIR_TWORK_AUTO,
+                pool,
+                4,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut s_sz = 0;
         let mut p_sz = 0;
         assert_eq!(
-            spir_sve_result_get_size(bose_serial, &mut s_sz),
+            unsafe { spir_sve_result_get_size(bose_serial, &mut s_sz) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(
-            spir_sve_result_get_size(bose_pooled, &mut p_sz),
+            unsafe { spir_sve_result_get_size(bose_pooled, &mut p_sz) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(s_sz, p_sz);
         let mut s_vals = vec![0.0_f64; s_sz as usize];
         let mut p_vals = vec![0.0_f64; p_sz as usize];
         assert_eq!(
-            spir_sve_result_get_svals(bose_serial, s_vals.as_mut_ptr()),
+            unsafe { spir_sve_result_get_svals(bose_serial, s_vals.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(
-            spir_sve_result_get_svals(bose_pooled, p_vals.as_mut_ptr()),
+            unsafe { spir_sve_result_get_svals(bose_pooled, p_vals.as_mut_ptr()) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_f64_bits_eq(&s_vals, &p_vals, "reg_bose svals");
 
-        spir_sve_result_release(bose_pooled);
-        spir_sve_result_release(bose_serial);
-        spir_kernel_release(bose_kernel);
-        spir_threadpool_destroy(pool);
+        unsafe { spir_sve_result_release(bose_pooled) };
+        unsafe { spir_sve_result_release(bose_serial) };
+        unsafe { spir_kernel_release(bose_kernel) };
+        unsafe { spir_threadpool_destroy(pool) };
     }
 
     #[test]
@@ -2424,24 +2521,26 @@ mod tests {
         };
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let pool = spir_threadpool_new(4, &mut status);
+        let pool = unsafe { spir_threadpool_new(4, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // NULL pool
         let mut status = SPIR_COMPUTATION_SUCCESS;
         assert!(
-            spir_sve_result_new_threadpool(
-                kernel,
-                1e-6,
-                -1,
-                -1,
-                SPIR_TWORK_AUTO,
-                ptr::null(),
-                4,
-                &mut status
-            )
+            unsafe {
+                spir_sve_result_new_threadpool(
+                    kernel,
+                    1e-6,
+                    -1,
+                    -1,
+                    SPIR_TWORK_AUTO,
+                    ptr::null(),
+                    4,
+                    &mut status,
+                )
+            }
             .is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
@@ -2456,16 +2555,18 @@ mod tests {
         ] {
             let mut status = SPIR_COMPUTATION_SUCCESS;
             assert!(
-                spir_sve_result_new_threadpool(
-                    kernel,
-                    1e-6,
-                    -1,
-                    -1,
-                    SPIR_TWORK_AUTO,
-                    pool,
-                    bad,
-                    &mut status
-                )
+                unsafe {
+                    spir_sve_result_new_threadpool(
+                        kernel,
+                        1e-6,
+                        -1,
+                        -1,
+                        SPIR_TWORK_AUTO,
+                        pool,
+                        bad,
+                        &mut status,
+                    )
+                }
                 .is_null(),
                 "expected NULL for num_threads={bad}"
             );
@@ -2478,36 +2579,40 @@ mod tests {
         // NULL kernel with valid pool
         let mut status = SPIR_COMPUTATION_SUCCESS;
         assert!(
-            spir_sve_result_new_threadpool(
-                ptr::null(),
-                1e-6,
-                -1,
-                -1,
-                SPIR_TWORK_AUTO,
-                pool,
-                4,
-                &mut status
-            )
+            unsafe {
+                spir_sve_result_new_threadpool(
+                    ptr::null(),
+                    1e-6,
+                    -1,
+                    -1,
+                    SPIR_TWORK_AUTO,
+                    pool,
+                    4,
+                    &mut status,
+                )
+            }
             .is_null()
         );
         assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
         // NULL status
         assert!(
-            spir_sve_result_new_threadpool(
-                kernel,
-                1e-6,
-                -1,
-                -1,
-                SPIR_TWORK_AUTO,
-                pool,
-                4,
-                ptr::null_mut()
-            )
+            unsafe {
+                spir_sve_result_new_threadpool(
+                    kernel,
+                    1e-6,
+                    -1,
+                    -1,
+                    SPIR_TWORK_AUTO,
+                    pool,
+                    4,
+                    ptr::null_mut(),
+                )
+            }
             .is_null()
         );
 
-        spir_threadpool_destroy(pool);
-        spir_kernel_release(kernel);
+        unsafe { spir_threadpool_destroy(pool) };
+        unsafe { spir_kernel_release(kernel) };
     }
 }

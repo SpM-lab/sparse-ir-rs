@@ -104,7 +104,7 @@ impl Clone for spir_gemm_backend {
 ///
 /// The returned pointer must be released with `spir_gemm_backend_release` when no longer needed.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_gemm_backend_new_from_fblas_lp64(
+pub unsafe extern "C" fn spir_gemm_backend_new_from_fblas_lp64(
     dgemm: *const libc::c_void,
     zgemm: *const libc::c_void,
 ) -> *mut spir_gemm_backend {
@@ -157,7 +157,7 @@ pub extern "C" fn spir_gemm_backend_new_from_fblas_lp64(
 ///
 /// The returned pointer must be released with `spir_gemm_backend_release` when no longer needed.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_gemm_backend_new_from_fblas_ilp64(
+pub unsafe extern "C" fn spir_gemm_backend_new_from_fblas_ilp64(
     dgemm64: *const libc::c_void,
     zgemm64: *const libc::c_void,
 ) -> *mut spir_gemm_backend {
@@ -202,7 +202,7 @@ pub extern "C" fn spir_gemm_backend_new_from_fblas_ilp64(
 /// `spir_gemm_backend_new_from_fblas_ilp64`.
 /// After calling this function, the pointer must not be used again.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_gemm_backend_release(backend: *mut spir_gemm_backend) {
+pub unsafe extern "C" fn spir_gemm_backend_release(backend: *mut spir_gemm_backend) {
     if !backend.is_null() {
         // SAFETY: a non-null `backend` is a handle boxed by this library and
         // released at most once by the caller; dropping it frees the inner
@@ -303,26 +303,30 @@ mod tests {
 
     #[test]
     fn test_backend_new_from_fblas_lp64_success() {
-        let backend =
-            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, mock_zgemm as *const _);
+        let backend = unsafe {
+            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, mock_zgemm as *const _)
+        };
         assert!(!backend.is_null(), "Backend should not be null");
-        spir_gemm_backend_release(backend);
+        unsafe { spir_gemm_backend_release(backend) };
     }
 
     #[test]
     fn test_backend_new_from_fblas_ilp64_success() {
-        let backend = spir_gemm_backend_new_from_fblas_ilp64(
-            mock_dgemm64 as *const _,
-            mock_zgemm64 as *const _,
-        );
+        let backend = unsafe {
+            spir_gemm_backend_new_from_fblas_ilp64(
+                mock_dgemm64 as *const _,
+                mock_zgemm64 as *const _,
+            )
+        };
         assert!(!backend.is_null(), "Backend should not be null");
-        spir_gemm_backend_release(backend);
+        unsafe { spir_gemm_backend_release(backend) };
     }
 
     #[test]
     fn test_backend_new_from_fblas_lp64_null_dgemm() {
-        let backend =
-            spir_gemm_backend_new_from_fblas_lp64(std::ptr::null(), mock_zgemm as *const _);
+        let backend = unsafe {
+            spir_gemm_backend_new_from_fblas_lp64(std::ptr::null(), mock_zgemm as *const _)
+        };
         assert!(
             backend.is_null(),
             "Backend should be null when dgemm is null"
@@ -331,8 +335,9 @@ mod tests {
 
     #[test]
     fn test_backend_new_from_fblas_lp64_null_zgemm() {
-        let backend =
-            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, std::ptr::null());
+        let backend = unsafe {
+            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, std::ptr::null())
+        };
         assert!(
             backend.is_null(),
             "Backend should be null when zgemm is null"
@@ -341,7 +346,8 @@ mod tests {
 
     #[test]
     fn test_backend_new_from_fblas_ilp64_null_pointers() {
-        let backend = spir_gemm_backend_new_from_fblas_ilp64(std::ptr::null(), std::ptr::null());
+        let backend =
+            unsafe { spir_gemm_backend_new_from_fblas_ilp64(std::ptr::null(), std::ptr::null()) };
         assert!(
             backend.is_null(),
             "Backend should be null when pointers are null"
@@ -351,7 +357,7 @@ mod tests {
     #[test]
     fn test_backend_release_null() {
         // Should not panic when releasing null pointer
-        spir_gemm_backend_release(std::ptr::null_mut());
+        unsafe { spir_gemm_backend_release(std::ptr::null_mut()) };
     }
 
     /// Invalid/NULL pointer arguments to GEMM backend entry points and handle helpers
@@ -360,25 +366,37 @@ mod tests {
         use std::ptr;
 
         // LP64 constructor rejects any NULL function pointer
-        assert!(spir_gemm_backend_new_from_fblas_lp64(ptr::null(), ptr::null()).is_null());
         assert!(
-            spir_gemm_backend_new_from_fblas_lp64(ptr::null(), mock_zgemm as *const _).is_null()
+            unsafe { spir_gemm_backend_new_from_fblas_lp64(ptr::null(), ptr::null()) }.is_null()
         );
         assert!(
-            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, ptr::null()).is_null()
+            unsafe { spir_gemm_backend_new_from_fblas_lp64(ptr::null(), mock_zgemm as *const _) }
+                .is_null()
+        );
+        assert!(
+            unsafe { spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, ptr::null()) }
+                .is_null()
         );
 
         // ILP64 constructor rejects any NULL function pointer
-        assert!(spir_gemm_backend_new_from_fblas_ilp64(ptr::null(), ptr::null()).is_null());
         assert!(
-            spir_gemm_backend_new_from_fblas_ilp64(ptr::null(), mock_zgemm64 as *const _).is_null()
+            unsafe { spir_gemm_backend_new_from_fblas_ilp64(ptr::null(), ptr::null()) }.is_null()
         );
         assert!(
-            spir_gemm_backend_new_from_fblas_ilp64(mock_dgemm64 as *const _, ptr::null()).is_null()
+            unsafe {
+                spir_gemm_backend_new_from_fblas_ilp64(ptr::null(), mock_zgemm64 as *const _)
+            }
+            .is_null()
+        );
+        assert!(
+            unsafe {
+                spir_gemm_backend_new_from_fblas_ilp64(mock_dgemm64 as *const _, ptr::null())
+            }
+            .is_null()
         );
 
         // NULL handle is accepted as a no-op / default backend
-        spir_gemm_backend_release(ptr::null_mut());
+        unsafe { spir_gemm_backend_release(ptr::null_mut()) };
         // SAFETY: null is always accepted by `get_backend_handle`.
         assert!(unsafe { get_backend_handle(ptr::null()) }.is_none());
 
@@ -388,8 +406,9 @@ mod tests {
         });
 
         // Live handle borrows cleanly through `get_backend_handle`, clones, and releases
-        let backend =
-            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, mock_zgemm as *const _);
+        let backend = unsafe {
+            spir_gemm_backend_new_from_fblas_lp64(mock_dgemm as *const _, mock_zgemm as *const _)
+        };
         assert!(!backend.is_null());
         // SAFETY: `backend` is a live handle just returned by the constructor.
         assert!(unsafe { get_backend_handle(backend) }.is_some());
@@ -397,8 +416,8 @@ mod tests {
         let cloned = Box::into_raw(Box::new(unsafe { &*backend }.clone()));
         // SAFETY: `cloned` is a live boxed clone.
         assert!(unsafe { get_backend_handle(cloned) }.is_some());
-        spir_gemm_backend_release(cloned);
-        spir_gemm_backend_release(backend);
+        unsafe { spir_gemm_backend_release(cloned) };
+        unsafe { spir_gemm_backend_release(backend) };
     }
 
     // System BLAS integration tests (only when system-blas feature is enabled)

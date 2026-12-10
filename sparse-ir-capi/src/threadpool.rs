@@ -123,7 +123,7 @@ impl Drop for spir_threadpool {
 /// * The returned handle must be destroyed with `spir_threadpool_destroy` when
 ///   no longer needed, after all calls using it have returned.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_threadpool_new(
+pub unsafe extern "C" fn spir_threadpool_new(
     num_threads: libc::c_int,
     status: *mut StatusCode,
 ) -> *mut spir_threadpool {
@@ -144,7 +144,7 @@ pub extern "C" fn spir_threadpool_new(
 ///   not have been destroyed already, and must not be used concurrently by any
 ///   other thread during or after this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_threadpool_destroy(pool: *mut spir_threadpool) {
+pub unsafe extern "C" fn spir_threadpool_destroy(pool: *mut spir_threadpool) {
     if !pool.is_null() {
         let _ = crate::ffi_call(std::panic::AssertUnwindSafe(|| {
             // SAFETY: a non-null `pool` is a handle boxed by `spir_threadpool_new`
@@ -158,10 +158,13 @@ pub extern "C" fn spir_threadpool_destroy(pool: *mut spir_threadpool) {
 ///
 /// Note: This only performs a null check. It cannot detect dangling pointers.
 ///
+/// # Safety
+/// Only inspects `obj` for null; does not dereference it.
+///
 /// # Returns
 /// `1` if `obj` is non-null, `0` otherwise.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_threadpool_is_assigned(obj: *const spir_threadpool) -> i32 {
+pub unsafe extern "C" fn spir_threadpool_is_assigned(obj: *const spir_threadpool) -> i32 {
     if obj.is_null() { 0 } else { 1 }
 }
 
@@ -171,12 +174,16 @@ pub extern "C" fn spir_threadpool_is_assigned(obj: *const spir_threadpool) -> i3
 /// * `pool` - Thread pool handle
 /// * `num_threads` - Pointer to store the worker thread count
 ///
+/// # Safety
+/// `pool` must be NULL or a live `spir_threadpool` handle, and `num_threads`
+/// must be NULL or aligned and valid for a write of one `c_int`.
+///
 /// # Returns
 /// * `SPIR_COMPUTATION_SUCCESS` (0) on success
 /// * `SPIR_INVALID_ARGUMENT` (-6) if `pool` or `num_threads` is NULL
 /// * `SPIR_INTERNAL_ERROR` (-7) if an internal error occurs
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_threadpool_get_num_threads(
+pub unsafe extern "C" fn spir_threadpool_get_num_threads(
     pool: *const spir_threadpool,
     num_threads: *mut libc::c_int,
 ) -> StatusCode {
@@ -199,22 +206,22 @@ mod tests {
     #[test]
     fn threadpool_lifecycle_and_width() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let pool = spir_threadpool_new(4, &mut status);
+        let pool = unsafe { spir_threadpool_new(4, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(!pool.is_null());
-        assert_eq!(spir_threadpool_is_assigned(pool), 1);
+        assert_eq!(unsafe { spir_threadpool_is_assigned(pool) }, 1);
 
         let mut width = -1;
         assert_eq!(
-            spir_threadpool_get_num_threads(pool, &mut width),
+            unsafe { spir_threadpool_get_num_threads(pool, &mut width) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(width, 4);
 
-        spir_threadpool_destroy(pool);
+        unsafe { spir_threadpool_destroy(pool) };
         // Destroying NULL is a safe no-op.
-        spir_threadpool_destroy(ptr::null_mut());
-        assert_eq!(spir_threadpool_is_assigned(ptr::null()), 0);
+        unsafe { spir_threadpool_destroy(ptr::null_mut()) };
+        assert_eq!(unsafe { spir_threadpool_is_assigned(ptr::null()) }, 0);
     }
 
     #[test]
@@ -228,7 +235,7 @@ mod tests {
             libc::c_int::MAX,
         ] {
             let mut status = SPIR_COMPUTATION_SUCCESS;
-            let pool = spir_threadpool_new(bad, &mut status);
+            let pool = unsafe { spir_threadpool_new(bad, &mut status) };
             assert!(pool.is_null(), "expected NULL for num_threads={bad}");
             assert_eq!(
                 status, SPIR_INVALID_ARGUMENT,
@@ -237,21 +244,21 @@ mod tests {
         }
 
         // NULL status returns NULL without creating a pool.
-        assert!(spir_threadpool_new(4, ptr::null_mut()).is_null());
+        assert!(unsafe { spir_threadpool_new(4, ptr::null_mut()) }.is_null());
 
         // get_num_threads rejects NULL pool or NULL out pointer.
         let mut width = 0;
         assert_eq!(
-            spir_threadpool_get_num_threads(ptr::null(), &mut width),
+            unsafe { spir_threadpool_get_num_threads(ptr::null(), &mut width) },
             SPIR_INVALID_ARGUMENT
         );
         let mut status = SPIR_INTERNAL_ERROR;
-        let pool = spir_threadpool_new(2, &mut status);
+        let pool = unsafe { spir_threadpool_new(2, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert_eq!(
-            spir_threadpool_get_num_threads(pool, ptr::null_mut()),
+            unsafe { spir_threadpool_get_num_threads(pool, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
-        spir_threadpool_destroy(pool);
+        unsafe { spir_threadpool_destroy(pool) };
     }
 }

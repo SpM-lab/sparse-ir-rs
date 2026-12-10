@@ -78,8 +78,12 @@ unsafe fn new_dlr_handle(
 ///
 /// # Returns
 /// Pointer to the newly created DLR basis object, or NULL if creation fails
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// The returned handle must be freed with `spir_basis_release()`.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr_new_independent(
+pub unsafe extern "C" fn spir_dlr_new_independent(
     statistics: libc::c_int,
     beta: f64,
     omega_max: f64,
@@ -130,7 +134,10 @@ pub extern "C" fn spir_dlr_new_independent(
 /// # Safety
 /// Caller must ensure `b` is a valid IR basis pointer
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr_new(b: *const spir_basis, status: *mut StatusCode) -> *mut spir_basis {
+pub unsafe extern "C" fn spir_dlr_new(
+    b: *const spir_basis,
+    status: *mut StatusCode,
+) -> *mut spir_basis {
     let build = || {
         // SAFETY: `b` is null or, by the C contract, an aligned live basis handle.
         let basis_ref = unsafe { obj(b)? };
@@ -195,7 +202,7 @@ pub extern "C" fn spir_dlr_new(b: *const spir_basis, status: *mut StatusCode) ->
 /// # Safety
 /// Caller must ensure `b` is valid and `poles` has `npoles` elements
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr_new_with_poles(
+pub unsafe extern "C" fn spir_dlr_new_with_poles(
     b: *const spir_basis,
     npoles: libc::c_int,
     poles: *const f64,
@@ -262,7 +269,7 @@ pub extern "C" fn spir_dlr_new_with_poles(
 /// # Safety
 /// Caller must ensure `dlr` is a valid DLR basis pointer
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr_get_npoles(
+pub unsafe extern "C" fn spir_dlr_get_npoles(
     dlr: *const spir_basis,
     num_poles: *mut libc::c_int,
 ) -> StatusCode {
@@ -319,7 +326,7 @@ pub extern "C" fn spir_dlr_get_npoles(
 /// # See also
 /// * `spir_dlr_get_npoles` - the count to allocate
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr_get_poles(dlr: *const spir_basis, poles: *mut f64) -> StatusCode {
+pub unsafe extern "C" fn spir_dlr_get_poles(dlr: *const spir_basis, poles: *mut f64) -> StatusCode {
     status_call(|| {
         // SAFETY: `dlr` is null or, by the C contract, an aligned live basis
         // handle.
@@ -479,7 +486,7 @@ fn dlr_transform<T: sparse_ir::TensorScalar + Copy + std::panic::RefUnwindSafe>(
 /// # Safety
 /// Caller must ensure pointers are valid and arrays have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_ir2dlr_dd(
+pub unsafe extern "C" fn spir_ir2dlr_dd(
     dlr: *const spir_basis,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -548,7 +555,7 @@ pub extern "C" fn spir_ir2dlr_dd(
 /// # Safety
 /// Caller must ensure pointers are valid and arrays have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_ir2dlr_zz(
+pub unsafe extern "C" fn spir_ir2dlr_zz(
     dlr: *const spir_basis,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -617,7 +624,7 @@ pub extern "C" fn spir_ir2dlr_zz(
 /// # Safety
 /// Caller must ensure pointers are valid and arrays have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr2ir_dd(
+pub unsafe extern "C" fn spir_dlr2ir_dd(
     dlr: *const spir_basis,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -686,7 +693,7 @@ pub extern "C" fn spir_dlr2ir_dd(
 /// # Safety
 /// Caller must ensure pointers are valid and arrays have correct sizes
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_dlr2ir_zz(
+pub unsafe extern "C" fn spir_dlr2ir_zz(
     dlr: *const spir_basis,
     backend: *const spir_gemm_backend,
     order: libc::c_int,
@@ -736,38 +743,39 @@ mod tests {
         sparse_ir::gemm::clear_blas_backend();
         // Create kernel
         let mut kernel_status = crate::SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut kernel_status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut kernel_status) };
         assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!kernel.is_null());
 
         // Create SVE result
         let mut sve_status = crate::SPIR_INTERNAL_ERROR;
-        let sve = spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut sve_status);
+        let sve = unsafe { spir_sve_result_new(kernel, 1e-6, -1, -1, 0, &mut sve_status) };
         assert_eq!(sve_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!sve.is_null());
 
         // Create IR basis (Fermionic)
         let mut basis_status = crate::SPIR_INTERNAL_ERROR;
-        let basis = spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, -1, &mut basis_status);
+        let basis =
+            unsafe { spir_basis_new(1, 10.0, 1.0, 1e-6, kernel, sve, -1, &mut basis_status) };
         assert_eq!(basis_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!basis.is_null());
 
         // Create DLR
         let mut dlr_status = crate::SPIR_INTERNAL_ERROR;
-        let dlr = spir_dlr_new(basis, &mut dlr_status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut dlr_status) };
         assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
         assert!(!dlr.is_null());
 
         // Get number of poles
         let mut npoles = 0;
-        let status = spir_dlr_get_npoles(dlr, &mut npoles);
+        let status = unsafe { spir_dlr_get_npoles(dlr, &mut npoles) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         assert!(npoles > 0);
         debug_println!("DLR has {} poles", npoles);
 
         // Get poles
         let mut poles = vec![0.0; npoles as usize];
-        let status = spir_dlr_get_poles(dlr, poles.as_mut_ptr());
+        let status = unsafe { spir_dlr_get_poles(dlr, poles.as_mut_ptr()) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         debug_println!("First 3 poles: {:?}", &poles[0..3.min(npoles as usize)]);
 
@@ -782,7 +790,7 @@ mod tests {
         // Evaluate u at tau=0.5
         let tau = 0.5;
         let mut u_values = vec![0.0; npoles as usize];
-        let status = crate::funcs::spir_funcs_eval(u_funcs, tau, u_values.as_mut_ptr());
+        let status = unsafe { crate::funcs::spir_funcs_eval(u_funcs, tau, u_values.as_mut_ptr()) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         println!(
             "✓ Evaluated u at τ={}: {:?}",
@@ -801,8 +809,9 @@ mod tests {
         // Evaluate uhat at Matsubara frequency n=1
         let n_matsu = 1i64;
         let mut uhat_values = vec![num_complex::Complex64::new(0.0, 0.0); npoles as usize];
-        let status =
-            crate::funcs::spir_funcs_eval_matsu(uhat_funcs, n_matsu, uhat_values.as_mut_ptr());
+        let status = unsafe {
+            crate::funcs::spir_funcs_eval_matsu(uhat_funcs, n_matsu, uhat_values.as_mut_ptr())
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         println!(
             "✓ Evaluated uhat at n={}: |uhat|={:?}",
@@ -814,12 +823,12 @@ mod tests {
         );
 
         // Cleanup
-        crate::funcs::spir_funcs_release(uhat_funcs);
-        crate::funcs::spir_funcs_release(u_funcs);
-        crate::basis::spir_basis_release(dlr);
-        crate::basis::spir_basis_release(basis);
-        crate::sve::spir_sve_result_release(sve);
-        crate::kernel::spir_kernel_release(kernel);
+        unsafe { crate::funcs::spir_funcs_release(uhat_funcs) };
+        unsafe { crate::funcs::spir_funcs_release(u_funcs) };
+        unsafe { crate::basis::spir_basis_release(dlr) };
+        unsafe { crate::basis::spir_basis_release(basis) };
+        unsafe { crate::sve::spir_sve_result_release(sve) };
+        unsafe { crate::kernel::spir_kernel_release(kernel) };
     }
 
     // ------------------------------------------------------------------------
@@ -874,13 +883,13 @@ mod tests {
         // The trigger, observed through the C API.
         let mut size = -1;
         assert_eq!(
-            spir_basis_get_size(basis, &mut size),
+            unsafe { spir_basis_get_size(basis, &mut size) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(size, TRUNCATED_BASIS_SIZE as libc::c_int, "{}", case);
         let mut n_default_ws = -1;
         assert_eq!(
-            spir_basis_get_n_default_ws(basis, &mut n_default_ws),
+            unsafe { spir_basis_get_n_default_ws(basis, &mut n_default_ws) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert!(
@@ -892,28 +901,32 @@ mod tests {
         );
 
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let dlr = spir_dlr_new(basis, &mut status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut status) };
         assert_eq!(status, SPIR_INVALID_ARGUMENT, "{}", case);
         assert!(dlr.is_null(), "{}", case);
 
         // Without a status pointer the failure is still reported by NULL.
-        assert!(spir_dlr_new(basis, ptr::null_mut()).is_null(), "{}", case);
+        assert!(
+            unsafe { spir_dlr_new(basis, ptr::null_mut()) }.is_null(),
+            "{}",
+            case
+        );
 
         // Only the default poles are missing: explicit poles still work.
         let poles: Vec<f64> = (0..size)
             .map(|i| -0.9 + 1.8 * i as f64 / (size - 1) as f64)
             .collect();
         let mut status = SPIR_INTERNAL_ERROR;
-        let dlr = spir_dlr_new_with_poles(basis, size, poles.as_ptr(), &mut status);
+        let dlr = unsafe { spir_dlr_new_with_poles(basis, size, poles.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS, "{}", case);
         assert!(!dlr.is_null(), "{}", case);
         let mut npoles = -1;
         assert_eq!(
-            spir_dlr_get_npoles(dlr, &mut npoles),
+            unsafe { spir_dlr_get_npoles(dlr, &mut npoles) },
             SPIR_COMPUTATION_SUCCESS
         );
         assert_eq!(npoles, size, "{}", case);
-        spir_basis_release(dlr);
+        unsafe { spir_basis_release(dlr) };
     }
 
     #[test]
@@ -950,7 +963,7 @@ mod tests {
         for (case, basis) in handles {
             let basis = Box::into_raw(Box::new(basis));
             check_dlr_new_insufficient_default_poles(basis, case);
-            spir_basis_release(basis);
+            unsafe { spir_basis_release(basis) };
         }
     }
 
@@ -975,22 +988,24 @@ mod tests {
         )));
 
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let dlr = spir_dlr_new(basis, &mut status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut status) };
         assert_eq!(status, SPIR_NOT_SUPPORTED);
         assert!(dlr.is_null());
 
         let poles = [-2.0, 0.5, 3.0];
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let dlr = spir_dlr_new_with_poles(
-            basis,
-            poles.len() as libc::c_int,
-            poles.as_ptr(),
-            &mut status,
-        );
+        let dlr = unsafe {
+            spir_dlr_new_with_poles(
+                basis,
+                poles.len() as libc::c_int,
+                poles.as_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_NOT_SUPPORTED);
         assert!(dlr.is_null());
 
-        spir_basis_release(basis);
+        unsafe { spir_basis_release(basis) };
     }
 
     /// The argument checks documented for both DLR constructors.
@@ -1003,37 +1018,40 @@ mod tests {
         };
 
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let dlr = spir_dlr_new(ptr::null(), &mut status);
+        let dlr = unsafe { spir_dlr_new(ptr::null(), &mut status) };
         expect_invalid(dlr, status, "spir_dlr_new with NULL basis");
 
         let mut status = SPIR_COMPUTATION_SUCCESS;
-        let dlr = spir_dlr_new_with_poles(ptr::null(), 2, poles.as_ptr(), &mut status);
+        let dlr = unsafe { spir_dlr_new_with_poles(ptr::null(), 2, poles.as_ptr(), &mut status) };
         expect_invalid(dlr, status, "spir_dlr_new_with_poles with NULL basis");
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         for statistics in [SPIR_STATISTICS_FERMIONIC, SPIR_STATISTICS_BOSONIC] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let basis = spir_basis_new(
-                statistics,
-                10.0,
-                1.0,
-                1e-6,
-                kernel,
-                ptr::null(),
-                -1,
-                &mut status,
-            );
+            let basis = unsafe {
+                spir_basis_new(
+                    statistics,
+                    10.0,
+                    1.0,
+                    1e-6,
+                    kernel,
+                    ptr::null(),
+                    -1,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
             let mut status = SPIR_COMPUTATION_SUCCESS;
-            let dlr = spir_dlr_new_with_poles(basis, 2, ptr::null(), &mut status);
+            let dlr = unsafe { spir_dlr_new_with_poles(basis, 2, ptr::null(), &mut status) };
             expect_invalid(dlr, status, "spir_dlr_new_with_poles with NULL poles");
 
             for npoles in [0, -1] {
                 let mut status = SPIR_COMPUTATION_SUCCESS;
-                let dlr = spir_dlr_new_with_poles(basis, npoles, poles.as_ptr(), &mut status);
+                let dlr =
+                    unsafe { spir_dlr_new_with_poles(basis, npoles, poles.as_ptr(), &mut status) };
                 expect_invalid(
                     dlr,
                     status,
@@ -1043,22 +1061,23 @@ mod tests {
 
             // A DLR is not an IR basis.
             let mut status = SPIR_INTERNAL_ERROR;
-            let dlr = spir_dlr_new(basis, &mut status);
+            let dlr = unsafe { spir_dlr_new(basis, &mut status) };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
             assert!(!dlr.is_null());
 
             let mut status = SPIR_COMPUTATION_SUCCESS;
-            let dlr_of_dlr = spir_dlr_new(dlr, &mut status);
+            let dlr_of_dlr = unsafe { spir_dlr_new(dlr, &mut status) };
             expect_invalid(dlr_of_dlr, status, "spir_dlr_new on a DLR");
 
             let mut status = SPIR_COMPUTATION_SUCCESS;
-            let dlr_of_dlr = spir_dlr_new_with_poles(dlr, 2, poles.as_ptr(), &mut status);
+            let dlr_of_dlr =
+                unsafe { spir_dlr_new_with_poles(dlr, 2, poles.as_ptr(), &mut status) };
             expect_invalid(dlr_of_dlr, status, "spir_dlr_new_with_poles on a DLR");
 
-            spir_basis_release(dlr);
-            spir_basis_release(basis);
+            unsafe { spir_basis_release(dlr) };
+            unsafe { spir_basis_release(basis) };
         }
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     /// A pole outside [-omega_max, omega_max] of the basis, NaN or an
@@ -1068,37 +1087,39 @@ mod tests {
     #[test]
     fn test_dlr_new_with_poles_rejects_poles_outside_the_frequency_domain() {
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         for statistics in [SPIR_STATISTICS_FERMIONIC, SPIR_STATISTICS_BOSONIC] {
             let mut status = SPIR_INTERNAL_ERROR;
-            let basis = spir_basis_new(
-                statistics,
-                10.0,
-                1.0,
-                1e-6,
-                kernel,
-                ptr::null(),
-                -1,
-                &mut status,
-            );
+            let basis = unsafe {
+                spir_basis_new(
+                    statistics,
+                    10.0,
+                    1.0,
+                    1e-6,
+                    kernel,
+                    ptr::null(),
+                    -1,
+                    &mut status,
+                )
+            };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
             for pole in [2.0, -1.5, f64::NAN, f64::INFINITY] {
                 let poles = [0.5, pole];
                 let mut status = SPIR_COMPUTATION_SUCCESS;
-                let dlr = spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), &mut status);
+                let dlr = unsafe { spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), &mut status) };
                 assert_eq!(status, SPIR_INVALID_ARGUMENT, "pole = {pole}");
                 assert!(dlr.is_null());
             }
             let poles = [-1.0, 1.0];
             let mut status = SPIR_INTERNAL_ERROR;
-            let dlr = spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), &mut status);
+            let dlr = unsafe { spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), &mut status) };
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-            spir_basis_release(dlr);
-            spir_basis_release(basis);
+            unsafe { spir_basis_release(dlr) };
+            unsafe { spir_basis_release(basis) };
         }
-        spir_kernel_release(kernel);
+        unsafe { spir_kernel_release(kernel) };
     }
 
     /// A wrong input_dims[target_dim] made the core assert and panic
@@ -1110,28 +1131,33 @@ mod tests {
         use crate::{SPIR_INPUT_DIMENSION_MISMATCH, SPIR_ORDER_COLUMN_MAJOR, SPIR_ORDER_ROW_MAJOR};
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut status = SPIR_INTERNAL_ERROR;
-        let basis = spir_basis_new(
-            SPIR_STATISTICS_FERMIONIC,
-            10.0,
-            1.0,
-            1e-6,
-            kernel,
-            ptr::null(),
-            -1,
-            &mut status,
-        );
+        let basis = unsafe {
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                10.0,
+                1.0,
+                1e-6,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut status = SPIR_INTERNAL_ERROR;
-        let dlr = spir_dlr_new(basis, &mut status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut l = 0;
-        assert_eq!(spir_basis_get_size(basis, &mut l), SPIR_COMPUTATION_SUCCESS);
+        assert_eq!(
+            unsafe { spir_basis_get_size(basis, &mut l) },
+            SPIR_COMPUTATION_SUCCESS
+        );
         let mut n_poles = 0;
         assert_eq!(
-            spir_dlr_get_npoles(dlr, &mut n_poles),
+            unsafe { spir_dlr_get_npoles(dlr, &mut n_poles) },
             SPIR_COMPUTATION_SUCCESS
         );
 
@@ -1149,49 +1175,57 @@ mod tests {
                     let mut out_z = vec![z_sentinel; n_max];
                     let (status_d, status_z) = if name == "ir2dlr" {
                         (
-                            spir_ir2dlr_dd(
-                                dlr,
-                                ptr::null(),
-                                order,
-                                2,
-                                dims.as_ptr(),
-                                target_dim,
-                                input_d.as_ptr(),
-                                out_d.as_mut_ptr(),
-                            ),
-                            spir_ir2dlr_zz(
-                                dlr,
-                                ptr::null(),
-                                order,
-                                2,
-                                dims.as_ptr(),
-                                target_dim,
-                                input_z.as_ptr(),
-                                out_z.as_mut_ptr(),
-                            ),
+                            unsafe {
+                                spir_ir2dlr_dd(
+                                    dlr,
+                                    ptr::null(),
+                                    order,
+                                    2,
+                                    dims.as_ptr(),
+                                    target_dim,
+                                    input_d.as_ptr(),
+                                    out_d.as_mut_ptr(),
+                                )
+                            },
+                            unsafe {
+                                spir_ir2dlr_zz(
+                                    dlr,
+                                    ptr::null(),
+                                    order,
+                                    2,
+                                    dims.as_ptr(),
+                                    target_dim,
+                                    input_z.as_ptr(),
+                                    out_z.as_mut_ptr(),
+                                )
+                            },
                         )
                     } else {
                         (
-                            spir_dlr2ir_dd(
-                                dlr,
-                                ptr::null(),
-                                order,
-                                2,
-                                dims.as_ptr(),
-                                target_dim,
-                                input_d.as_ptr(),
-                                out_d.as_mut_ptr(),
-                            ),
-                            spir_dlr2ir_zz(
-                                dlr,
-                                ptr::null(),
-                                order,
-                                2,
-                                dims.as_ptr(),
-                                target_dim,
-                                input_z.as_ptr(),
-                                out_z.as_mut_ptr(),
-                            ),
+                            unsafe {
+                                spir_dlr2ir_dd(
+                                    dlr,
+                                    ptr::null(),
+                                    order,
+                                    2,
+                                    dims.as_ptr(),
+                                    target_dim,
+                                    input_d.as_ptr(),
+                                    out_d.as_mut_ptr(),
+                                )
+                            },
+                            unsafe {
+                                spir_dlr2ir_zz(
+                                    dlr,
+                                    ptr::null(),
+                                    order,
+                                    2,
+                                    dims.as_ptr(),
+                                    target_dim,
+                                    input_z.as_ptr(),
+                                    out_z.as_mut_ptr(),
+                                )
+                            },
                         )
                     };
                     let case =
@@ -1209,9 +1243,9 @@ mod tests {
                 }
             }
         }
-        spir_basis_release(dlr);
-        spir_basis_release(basis);
-        spir_kernel_release(kernel);
+        unsafe { spir_basis_release(dlr) };
+        unsafe { spir_basis_release(basis) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     /// spir_ir2dlr_* maps L IR coefficients to n_poles DLR coefficients, and
@@ -1224,22 +1258,27 @@ mod tests {
         use crate::{SPIR_INVALID_DIMENSION, SPIR_ORDER_COLUMN_MAJOR, SPIR_ORDER_ROW_MAJOR};
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut status = SPIR_INTERNAL_ERROR;
-        let basis = spir_basis_new(
-            SPIR_STATISTICS_FERMIONIC,
-            10.0,
-            1.0,
-            1e-6,
-            kernel,
-            ptr::null(),
-            -1,
-            &mut status,
-        );
+        let basis = unsafe {
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                10.0,
+                1.0,
+                1e-6,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut l = 0;
-        assert_eq!(spir_basis_get_size(basis, &mut l), SPIR_COMPUTATION_SUCCESS);
+        assert_eq!(
+            unsafe { spir_basis_get_size(basis, &mut l) },
+            SPIR_COMPUTATION_SUCCESS
+        );
 
         // 16 L distinct poles in [-omega_max, omega_max] = [-1, 1].
         let n_poles = 16 * l as usize;
@@ -1247,7 +1286,8 @@ mod tests {
             .map(|i| -1.0 + 2.0 * i as f64 / (n_poles - 1) as f64)
             .collect();
         let mut status = SPIR_INTERNAL_ERROR;
-        let dlr = spir_dlr_new_with_poles(basis, n_poles as i32, poles.as_ptr(), &mut status);
+        let dlr =
+            unsafe { spir_dlr_new_with_poles(basis, n_poles as i32, poles.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         // The input has l * 2^30 * (2^28 / l) <= 2^58 elements (at most 2^62
@@ -1261,101 +1301,109 @@ mod tests {
         for order in [SPIR_ORDER_ROW_MAJOR, SPIR_ORDER_COLUMN_MAJOR] {
             let mut out_d = [SENTINEL; 4];
             let mut out_z = [z_sentinel; 4];
-            let status_d = spir_ir2dlr_dd(
-                dlr,
-                ptr::null(),
-                order,
-                3,
-                dims.as_ptr(),
-                0,
-                input_d.as_ptr(),
-                out_d.as_mut_ptr(),
-            );
-            let status_z = spir_ir2dlr_zz(
-                dlr,
-                ptr::null(),
-                order,
-                3,
-                dims.as_ptr(),
-                0,
-                input_z.as_ptr(),
-                out_z.as_mut_ptr(),
-            );
+            let status_d = unsafe {
+                spir_ir2dlr_dd(
+                    dlr,
+                    ptr::null(),
+                    order,
+                    3,
+                    dims.as_ptr(),
+                    0,
+                    input_d.as_ptr(),
+                    out_d.as_mut_ptr(),
+                )
+            };
+            let status_z = unsafe {
+                spir_ir2dlr_zz(
+                    dlr,
+                    ptr::null(),
+                    order,
+                    3,
+                    dims.as_ptr(),
+                    0,
+                    input_z.as_ptr(),
+                    out_z.as_mut_ptr(),
+                )
+            };
             assert_eq!(status_d, SPIR_INVALID_DIMENSION, "order={order} (dd)");
             assert_eq!(status_z, SPIR_INVALID_DIMENSION, "order={order} (zz)");
             assert!(out_d.iter().all(|&x| x == SENTINEL));
             assert!(out_z.iter().all(|&x| x == z_sentinel));
         }
-        spir_basis_release(dlr);
-        spir_basis_release(basis);
-        spir_kernel_release(kernel);
+        unsafe { spir_basis_release(dlr) };
+        unsafe { spir_basis_release(basis) };
+        unsafe { spir_kernel_release(kernel) };
     }
 
     #[test]
     fn test_dlr_null_status_and_invalid_arguments() {
         // DLR constructors succeed when `status` is NULL (documented C contract)
-        let dlr_ind =
-            spir_dlr_new_independent(SPIR_STATISTICS_FERMIONIC, 10.0, 1.0, 1e-6, ptr::null_mut());
+        let dlr_ind = unsafe {
+            spir_dlr_new_independent(SPIR_STATISTICS_FERMIONIC, 10.0, 1.0, 1e-6, ptr::null_mut())
+        };
         assert!(!dlr_ind.is_null());
-        spir_basis_release(dlr_ind);
+        unsafe { spir_basis_release(dlr_ind) };
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let kernel = spir_logistic_kernel_new(10.0, &mut status);
+        let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut status = SPIR_INTERNAL_ERROR;
-        let basis = spir_basis_new(
-            SPIR_STATISTICS_FERMIONIC,
-            10.0,
-            1.0,
-            1e-6,
-            kernel,
-            ptr::null(),
-            -1,
-            &mut status,
-        );
+        let basis = unsafe {
+            spir_basis_new(
+                SPIR_STATISTICS_FERMIONIC,
+                10.0,
+                1.0,
+                1e-6,
+                kernel,
+                ptr::null(),
+                -1,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
-        let dlr = spir_dlr_new(basis, ptr::null_mut());
+        let dlr = unsafe { spir_dlr_new(basis, ptr::null_mut()) };
         assert!(!dlr.is_null());
 
         let poles = [-0.5, 0.5];
-        let dlr_poles = spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), ptr::null_mut());
+        let dlr_poles =
+            unsafe { spir_dlr_new_with_poles(basis, 2, poles.as_ptr(), ptr::null_mut()) };
         assert!(!dlr_poles.is_null());
 
         // Introspection getters reject null and non-DLR bases without writing
         let mut npoles = 7;
         assert_eq!(
-            spir_dlr_get_npoles(ptr::null(), &mut npoles),
+            unsafe { spir_dlr_get_npoles(ptr::null(), &mut npoles) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_dlr_get_npoles(dlr, ptr::null_mut()),
+            unsafe { spir_dlr_get_npoles(dlr, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_dlr_get_npoles(basis, &mut npoles),
+            unsafe { spir_dlr_get_npoles(basis, &mut npoles) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(npoles, 7);
 
         let mut pole_buf = [-1.0; 2];
         assert_eq!(
-            spir_dlr_get_poles(ptr::null(), pole_buf.as_mut_ptr()),
+            unsafe { spir_dlr_get_poles(ptr::null(), pole_buf.as_mut_ptr()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_dlr_get_poles(dlr, ptr::null_mut()),
+            unsafe { spir_dlr_get_poles(dlr, ptr::null_mut()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(
-            spir_dlr_get_poles(basis, pole_buf.as_mut_ptr()),
+            unsafe { spir_dlr_get_poles(basis, pole_buf.as_mut_ptr()) },
             SPIR_INVALID_ARGUMENT
         );
         assert_eq!(pole_buf, [-1.0; 2]);
 
-        spir_basis_release(dlr_poles);
-        spir_basis_release(dlr);
-        spir_basis_release(basis);
-        spir_kernel_release(kernel);
+        unsafe { spir_basis_release(dlr_poles) };
+        unsafe { spir_basis_release(dlr) };
+        unsafe { spir_basis_release(basis) };
+        unsafe { spir_kernel_release(kernel) };
     }
 }

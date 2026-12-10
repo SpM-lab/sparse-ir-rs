@@ -1467,13 +1467,15 @@ fn new_matsu_sampling(
     points: &[i64],
 ) -> *mut spir_sampling {
     let mut status = SPIR_INTERNAL_ERROR;
-    let sampling = spir_matsu_sampling_new(
-        basis,
-        positive_only,
-        points.len() as i32,
-        points.as_ptr(),
-        &mut status,
-    );
+    let sampling = unsafe {
+        spir_matsu_sampling_new(
+            basis,
+            positive_only,
+            points.len() as i32,
+            points.as_ptr(),
+            &mut status,
+        )
+    };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     assert!(!sampling.is_null());
     sampling
@@ -1481,7 +1483,7 @@ fn new_matsu_sampling(
 
 fn get_cond_num(sampling: *const spir_sampling) -> f64 {
     let mut cond = f64::NAN;
-    let status = spir_sampling_get_cond_num(sampling, &mut cond);
+    let status = unsafe { spir_sampling_get_cond_num(sampling, &mut cond) };
     assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
     cond
 }
@@ -1715,16 +1717,16 @@ fn test_sampling_cond_num_rejects_null_arguments() {
     let sampling = new_matsu_sampling(basis, true, &points);
 
     let mut cond = -1.0;
-    let status = spir_sampling_get_cond_num(std::ptr::null(), &mut cond);
+    let status = unsafe { spir_sampling_get_cond_num(std::ptr::null(), &mut cond) };
     assert_eq!(status, SPIR_INVALID_ARGUMENT);
     assert_eq!(cond, -1.0, "cond_num must be left untouched on failure");
-    let status = spir_sampling_get_cond_num(sampling, std::ptr::null_mut());
+    let status = unsafe { spir_sampling_get_cond_num(sampling, std::ptr::null_mut()) };
     assert_eq!(status, SPIR_INVALID_ARGUMENT);
 
-    spir_sampling_release(sampling);
-    spir_basis_release(basis);
-    spir_sve_result_release(sve);
-    spir_kernel_release(kernel);
+    unsafe { spir_sampling_release(sampling) };
+    unsafe { spir_basis_release(basis) };
+    unsafe { spir_sve_result_release(sve) };
+    unsafe { spir_kernel_release(kernel) };
 }
 
 // Validation of `input_dims` (SpM-lab/sparse-ir-rs#245)
@@ -1856,26 +1858,29 @@ impl InputDimsFixture {
 
         let taus = get_default_tau_points(basis);
         let mut status = SPIR_INTERNAL_ERROR;
-        let tau = spir_tau_sampling_new(basis, taus.len() as i32, taus.as_ptr(), &mut status);
+        let tau =
+            unsafe { spir_tau_sampling_new(basis, taus.len() as i32, taus.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let matsus = get_default_matsubara_points(basis, false);
         let mut status = SPIR_INTERNAL_ERROR;
-        let matsu = spir_matsu_sampling_new(
-            basis,
-            false,
-            matsus.len() as i32,
-            matsus.as_ptr(),
-            &mut status,
-        );
+        let matsu = unsafe {
+            spir_matsu_sampling_new(
+                basis,
+                false,
+                matsus.len() as i32,
+                matsus.as_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let mut status = SPIR_INTERNAL_ERROR;
-        let dlr = spir_dlr_new(basis, &mut status);
+        let dlr = unsafe { spir_dlr_new(basis, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut n_poles = 0;
         assert_eq!(
-            spir_dlr_get_npoles(dlr, &mut n_poles),
+            unsafe { spir_dlr_get_npoles(dlr, &mut n_poles) },
             SPIR_COMPUTATION_SUCCESS
         );
 
@@ -1896,12 +1901,12 @@ impl InputDimsFixture {
 
 impl Drop for InputDimsFixture {
     fn drop(&mut self) {
-        spir_basis_release(self.dlr);
-        spir_sampling_release(self.matsu);
-        spir_sampling_release(self.tau);
-        spir_basis_release(self.basis);
-        spir_sve_result_release(self.sve);
-        spir_kernel_release(self.kernel);
+        unsafe { spir_basis_release(self.dlr) };
+        unsafe { spir_sampling_release(self.matsu) };
+        unsafe { spir_sampling_release(self.tau) };
+        unsafe { spir_basis_release(self.basis) };
+        unsafe { spir_sve_result_release(self.sve) };
+        unsafe { spir_kernel_release(self.kernel) };
     }
 }
 
@@ -1919,7 +1924,7 @@ fn test_sampling_eval_dd_validates_input_dims() {
         fx.n_tau,
         OUT_SENTINEL,
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_eval_dd(
                 fx.tau,
                 std::ptr::null(),
@@ -1944,7 +1949,7 @@ fn test_sampling_eval_dz_validates_input_dims() {
         fx.n_matsu,
         complex_sentinel(),
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_eval_dz(
                 fx.matsu,
                 std::ptr::null(),
@@ -1969,7 +1974,7 @@ fn test_sampling_eval_zz_validates_input_dims() {
         fx.n_matsu,
         complex_sentinel(),
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_eval_zz(
                 fx.matsu,
                 std::ptr::null(),
@@ -1994,7 +1999,7 @@ fn test_sampling_fit_dd_validates_input_dims() {
         fx.basis_size,
         OUT_SENTINEL,
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_fit_dd(
                 fx.tau,
                 std::ptr::null(),
@@ -2019,7 +2024,7 @@ fn test_sampling_fit_zz_validates_input_dims() {
         fx.basis_size,
         complex_sentinel(),
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_fit_zz(
                 fx.matsu,
                 std::ptr::null(),
@@ -2044,7 +2049,7 @@ fn test_sampling_fit_zd_validates_input_dims() {
         fx.basis_size,
         OUT_SENTINEL,
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_sampling_fit_zd(
                 fx.matsu,
                 std::ptr::null(),
@@ -2069,7 +2074,7 @@ fn test_ir2dlr_dd_validates_input_dims() {
         fx.n_poles,
         OUT_SENTINEL,
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_ir2dlr_dd(
                 fx.dlr,
                 std::ptr::null(),
@@ -2094,7 +2099,7 @@ fn test_ir2dlr_zz_validates_input_dims() {
         fx.n_poles,
         complex_sentinel(),
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_ir2dlr_zz(
                 fx.dlr,
                 std::ptr::null(),
@@ -2119,7 +2124,7 @@ fn test_dlr2ir_dd_validates_input_dims() {
         fx.basis_size,
         OUT_SENTINEL,
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_dlr2ir_dd(
                 fx.dlr,
                 std::ptr::null(),
@@ -2144,7 +2149,7 @@ fn test_dlr2ir_zz_validates_input_dims() {
         fx.basis_size,
         complex_sentinel(),
         true,
-        |dims, target_dim, order, out| {
+        |dims, target_dim, order, out| unsafe {
             spir_dlr2ir_zz(
                 fx.dlr,
                 std::ptr::null(),
@@ -2186,9 +2191,9 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         // A reordered selection of poles: the last, the first and the second
         let selection = [n_poles as i32 - 1, 0, 1];
-        let u_slice = spir_funcs_get_slice(u, 3, selection.as_ptr(), &mut status);
+        let u_slice = unsafe { spir_funcs_get_slice(u, 3, selection.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let uhat_slice = spir_funcs_get_slice(uhat, 3, selection.as_ptr(), &mut status);
+        let uhat_slice = unsafe { spir_funcs_get_slice(uhat, 3, selection.as_ptr(), &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         let taus: Vec<f64> = (0..=1000)
@@ -2208,7 +2213,7 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
         ] {
             let mut out = vec![0.0; poles.len()];
             for (j, &tau) in taus.iter().enumerate() {
-                assert_eq!(spir_funcs_eval(funcs, tau, out.as_mut_ptr()), 0);
+                assert_eq!(unsafe { spir_funcs_eval(funcs, tau, out.as_mut_ptr()) }, 0);
                 for (k, &i) in poles.iter().enumerate() {
                     assert_eq!(
                         out[k].to_bits(),
@@ -2219,13 +2224,15 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
             }
             let mut batch = vec![0.0; poles.len() * taus.len()];
             assert_eq!(
-                spir_funcs_batch_eval(
-                    funcs,
-                    SPIR_ORDER_ROW_MAJOR,
-                    taus.len() as i32,
-                    taus.as_ptr(),
-                    batch.as_mut_ptr()
-                ),
+                unsafe {
+                    spir_funcs_batch_eval(
+                        funcs,
+                        SPIR_ORDER_ROW_MAJOR,
+                        taus.len() as i32,
+                        taus.as_ptr(),
+                        batch.as_mut_ptr(),
+                    )
+                },
                 0
             );
             for j in 0..taus.len() {
@@ -2243,7 +2250,10 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
         ] {
             let mut out = vec![num_complex::Complex64::new(0.0, 0.0); poles.len()];
             for (j, &n) in ns.iter().enumerate() {
-                assert_eq!(spir_funcs_eval_matsu(funcs, n, out.as_mut_ptr()), 0);
+                assert_eq!(
+                    unsafe { spir_funcs_eval_matsu(funcs, n, out.as_mut_ptr()) },
+                    0
+                );
                 for (k, &i) in poles.iter().enumerate() {
                     let (c, r) = (out[k], (*core_matsu.get(&[j, i]).unwrap()));
                     assert_eq!(
@@ -2255,7 +2265,7 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
             }
         }
         for funcs in [u, uhat, u_slice, uhat_slice] {
-            spir_funcs_release(funcs);
+            unsafe { spir_funcs_release(funcs) };
         }
     }
 
@@ -2267,37 +2277,41 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
         ("regularized bose", SPIR_STATISTICS_BOSONIC),
     ] {
         let kernel = if kernel_name == "logistic" {
-            spir_logistic_kernel_new(beta * wmax, &mut status)
+            unsafe { spir_logistic_kernel_new(beta * wmax, &mut status) }
         } else {
-            spir_reg_bose_kernel_new(beta * wmax, &mut status)
+            unsafe { spir_reg_bose_kernel_new(beta * wmax, &mut status) }
         };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let c_basis = spir_basis_new(
-            statistics,
-            beta,
-            wmax,
-            eps,
-            kernel,
-            std::ptr::null(),
-            -1,
-            &mut status,
-        );
+        let c_basis = unsafe {
+            spir_basis_new(
+                statistics,
+                beta,
+                wmax,
+                eps,
+                kernel,
+                std::ptr::null(),
+                -1,
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
-        let c_dlr = spir_dlr_new(c_basis, &mut status);
+        let c_dlr = unsafe { spir_dlr_new(c_basis, &mut status) };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
         let mut n_poles = 0;
-        assert_eq!(spir_dlr_get_npoles(c_dlr, &mut n_poles), 0);
+        assert_eq!(unsafe { spir_dlr_get_npoles(c_dlr, &mut n_poles) }, 0);
         let mut poles = vec![0.0; n_poles as usize];
-        assert_eq!(spir_dlr_get_poles(c_dlr, poles.as_mut_ptr()), 0);
+        assert_eq!(unsafe { spir_dlr_get_poles(c_dlr, poles.as_mut_ptr()) }, 0);
         // The default poles, and the default poles with one at 0
         let mut with_zero = poles.clone();
         with_zero.push(0.0);
-        let c_dlr_zero = spir_dlr_new_with_poles(
-            c_basis,
-            with_zero.len() as i32,
-            with_zero.as_ptr(),
-            &mut status,
-        );
+        let c_dlr_zero = unsafe {
+            spir_dlr_new_with_poles(
+                c_basis,
+                with_zero.len() as i32,
+                with_zero.as_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
         macro_rules! compare {
@@ -2328,10 +2342,10 @@ fn test_dlr_funcs_equal_the_core_dlr_bit_for_bit() {
                 compare!(kernel, Bosonic)
             }
         }
-        spir_basis_release(c_dlr_zero);
-        spir_basis_release(c_dlr);
-        spir_basis_release(c_basis);
-        spir_kernel_release(kernel);
+        unsafe { spir_basis_release(c_dlr_zero) };
+        unsafe { spir_basis_release(c_dlr) };
+        unsafe { spir_basis_release(c_basis) };
+        unsafe { spir_kernel_release(kernel) };
     }
 }
 
@@ -2439,16 +2453,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             n_tau,
             f64,
             f64,
-            |input, out, dims| spir_sampling_eval_dd(
-                tau,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_eval_dd(
+                    tau,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
         transform!(
             "spir_sampling_fit_dd",
@@ -2456,16 +2472,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             basis_size,
             f64,
             f64,
-            |input, out, dims| spir_sampling_fit_dd(
-                tau,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_fit_dd(
+                    tau,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
         transform!(
             "spir_sampling_eval_dz",
@@ -2473,16 +2491,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             n_matsu,
             f64,
             Complex64,
-            |input, out, dims| spir_sampling_eval_dz(
-                matsu,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_eval_dz(
+                    matsu,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
         transform!(
             "spir_sampling_eval_zz",
@@ -2490,16 +2510,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             n_matsu,
             Complex64,
             Complex64,
-            |input, out, dims| spir_sampling_eval_zz(
-                matsu,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_eval_zz(
+                    matsu,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
         transform!(
             "spir_sampling_fit_zz",
@@ -2507,16 +2529,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             basis_size,
             Complex64,
             Complex64,
-            |input, out, dims| spir_sampling_fit_zz(
-                matsu,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_fit_zz(
+                    matsu,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
         transform!(
             "spir_sampling_fit_zd",
@@ -2524,16 +2548,18 @@ fn transforms(fx: &InputDimsFixture) -> Vec<Transform> {
             basis_size,
             Complex64,
             f64,
-            |input, out, dims| spir_sampling_fit_zd(
-                matsu,
-                std::ptr::null(),
-                SPIR_ORDER_ROW_MAJOR,
-                2,
-                dims.as_ptr(),
-                0,
-                input,
-                out,
-            )
+            |input, out, dims| unsafe {
+                spir_sampling_fit_zd(
+                    matsu,
+                    std::ptr::null(),
+                    SPIR_ORDER_ROW_MAJOR,
+                    2,
+                    dims.as_ptr(),
+                    0,
+                    input,
+                    out,
+                )
+            }
         ),
     ]
 }

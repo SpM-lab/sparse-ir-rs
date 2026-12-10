@@ -456,8 +456,11 @@ pub(crate) unsafe fn create_view_mut_from_ptr<'a, T: sparse_ir::TensorScalar>(
 ///
 /// or SPIR_INVALID_ARGUMENT if `epsilon` is not in (0, 1): NaN, zero,
 /// negative, infinite, or 1 or more. No SVE accepts such an epsilon.
+///
+/// # Safety
+/// Takes no pointers and has no preconditions.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_choose_working_type(epsilon: f64) -> libc::c_int {
+pub unsafe extern "C" fn spir_choose_working_type(epsilon: f64) -> libc::c_int {
     match sparse_ir::TworkType::auto_for(epsilon) {
         Ok(twork) => twork as libc::c_int,
         Err(e) => crate::status::status_from(&e),
@@ -505,8 +508,13 @@ fn gauss_rule_sizes(n: libc::c_int, n_segments: libc::c_int) -> Result<(usize, u
 /// - SPIR_INTERNAL_ERROR if an internal error occurs
 ///
 /// The outputs are written only on success.
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// `segments` must be NULL or valid for reads of `n_segments + 1` `f64`s.
+/// `x` and `w` must be NULL or valid for writes of `n * n_segments` `f64`s each.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_gauss_legendre_rule_piecewise_double(
+pub unsafe extern "C" fn spir_gauss_legendre_rule_piecewise_double(
     n: libc::c_int,
     segments: *const f64,
     n_segments: libc::c_int,
@@ -603,8 +611,14 @@ pub extern "C" fn spir_gauss_legendre_rule_piecewise_double(
 /// - SPIR_INTERNAL_ERROR if an internal error occurs
 ///
 /// The outputs are written only on success.
+///
+/// # Safety
+/// `status` must be NULL or aligned and valid for a write of one `StatusCode`.
+/// `segments` must be NULL or valid for reads of `n_segments + 1` `f64`s.
+/// `x_high`, `x_low`, `w_high`, and `w_low` must be NULL or valid for writes of
+/// `n * n_segments` `f64`s each.
 #[unsafe(no_mangle)]
-pub extern "C" fn spir_gauss_legendre_rule_piecewise_ddouble(
+pub unsafe extern "C" fn spir_gauss_legendre_rule_piecewise_ddouble(
     n: libc::c_int,
     segments: *const f64,
     n_segments: libc::c_int,
@@ -851,41 +865,44 @@ mod tests {
     fn test_choose_working_type() {
         // Test with epsilon >= 1e-8 -> should return FLOAT64
         {
-            let twork = spir_choose_working_type(1e-6);
+            let twork = unsafe { spir_choose_working_type(1e-6) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64);
         }
 
         {
-            let twork = spir_choose_working_type(1e-8);
+            let twork = unsafe { spir_choose_working_type(1e-8) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64);
         }
 
         // Test with epsilon < 1e-8 -> should return FLOAT64X2
         {
-            let twork = spir_choose_working_type(1e-10);
+            let twork = unsafe { spir_choose_working_type(1e-10) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64X2);
         }
 
         {
-            let twork = spir_choose_working_type(1e-15);
+            let twork = unsafe { spir_choose_working_type(1e-15) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64X2);
         }
 
         // An epsilon that no SVE accepts is rejected, not given a precision
         // (#345)
         for eps in [f64::NAN, 0.0, -1.0, f64::INFINITY, 1.0] {
-            assert_eq!(spir_choose_working_type(eps), crate::SPIR_INVALID_ARGUMENT);
+            assert_eq!(
+                unsafe { spir_choose_working_type(eps) },
+                crate::SPIR_INVALID_ARGUMENT
+            );
         }
 
         // Test boundary case: epsilon = 1e-8 exactly
         {
-            let twork = spir_choose_working_type(1e-8);
+            let twork = unsafe { spir_choose_working_type(1e-8) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64);
         }
 
         // Test boundary case: epsilon just below 1e-8
         {
-            let twork = spir_choose_working_type(0.99e-8);
+            let twork = unsafe { spir_choose_working_type(0.99e-8) };
             assert_eq!(twork, SPIR_TWORK_FLOAT64X2);
         }
     }
@@ -901,14 +918,16 @@ mod tests {
             let mut w = vec![0.0; n as usize];
             let mut status = SPIR_INTERNAL_ERROR;
 
-            let result = spir_gauss_legendre_rule_piecewise_double(
-                n,
-                segments.as_ptr(),
-                n_segments,
-                x.as_mut_ptr(),
-                w.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    n,
+                    segments.as_ptr(),
+                    n_segments,
+                    x.as_mut_ptr(),
+                    w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
@@ -939,14 +958,16 @@ mod tests {
             let mut w = vec![0.0; (n * n_segments) as usize];
             let mut status = SPIR_INTERNAL_ERROR;
 
-            let result = spir_gauss_legendre_rule_piecewise_double(
-                n,
-                segments.as_ptr(),
-                n_segments,
-                x.as_mut_ptr(),
-                w.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    n,
+                    segments.as_ptr(),
+                    n_segments,
+                    x.as_mut_ptr(),
+                    w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
@@ -971,14 +992,16 @@ mod tests {
         // Test error handling
         {
             let mut status = SPIR_INTERNAL_ERROR;
-            let result = spir_gauss_legendre_rule_piecewise_double(
-                5,
-                std::ptr::null(),
-                1,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    5,
+                    std::ptr::null(),
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut status,
+                )
+            };
             assert_ne!(result, SPIR_COMPUTATION_SUCCESS);
         }
 
@@ -987,14 +1010,16 @@ mod tests {
             let mut x = vec![0.0; 5];
             let mut w = vec![0.0; 5];
             let mut status = SPIR_INTERNAL_ERROR;
-            let result = spir_gauss_legendre_rule_piecewise_double(
-                0,
-                segments.as_ptr(),
-                1,
-                x.as_mut_ptr(),
-                w.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    0,
+                    segments.as_ptr(),
+                    1,
+                    x.as_mut_ptr(),
+                    w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_ne!(result, SPIR_COMPUTATION_SUCCESS);
         }
 
@@ -1003,14 +1028,16 @@ mod tests {
             let mut x = vec![0.0; 5];
             let mut w = vec![0.0; 5];
             let mut status = SPIR_INTERNAL_ERROR;
-            let result = spir_gauss_legendre_rule_piecewise_double(
-                5,
-                segments.as_ptr(),
-                1,
-                x.as_mut_ptr(),
-                w.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    5,
+                    segments.as_ptr(),
+                    1,
+                    x.as_mut_ptr(),
+                    w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_ne!(result, SPIR_COMPUTATION_SUCCESS);
         }
     }
@@ -1031,14 +1058,16 @@ mod tests {
                 let len = n as usize;
                 let (mut x, mut w) = (vec![0.0; len], vec![0.0; len]);
                 let mut status = SPIR_INTERNAL_ERROR;
-                let result = spir_gauss_legendre_rule_piecewise_double(
-                    n,
-                    segments.as_ptr(),
-                    1,
-                    x.as_mut_ptr(),
-                    w.as_mut_ptr(),
-                    &mut status,
-                );
+                let result = unsafe {
+                    spir_gauss_legendre_rule_piecewise_double(
+                        n,
+                        segments.as_ptr(),
+                        1,
+                        x.as_mut_ptr(),
+                        w.as_mut_ptr(),
+                        &mut status,
+                    )
+                };
                 assert_eq!(
                     (result, status),
                     (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT),
@@ -1048,16 +1077,18 @@ mod tests {
                 let (mut xh, mut xl) = (vec![0.0; len], vec![0.0; len]);
                 let (mut wh, mut wl) = (vec![0.0; len], vec![0.0; len]);
                 let mut status = SPIR_INTERNAL_ERROR;
-                let result = spir_gauss_legendre_rule_piecewise_ddouble(
-                    n,
-                    segments.as_ptr(),
-                    1,
-                    xh.as_mut_ptr(),
-                    xl.as_mut_ptr(),
-                    wh.as_mut_ptr(),
-                    wl.as_mut_ptr(),
-                    &mut status,
-                );
+                let result = unsafe {
+                    spir_gauss_legendre_rule_piecewise_ddouble(
+                        n,
+                        segments.as_ptr(),
+                        1,
+                        xh.as_mut_ptr(),
+                        xl.as_mut_ptr(),
+                        wh.as_mut_ptr(),
+                        wl.as_mut_ptr(),
+                        &mut status,
+                    )
+                };
                 assert_eq!(
                     (result, status),
                     (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT),
@@ -1270,16 +1301,18 @@ mod tests {
             let mut w_low = vec![0.0; n as usize];
             let mut status = SPIR_INTERNAL_ERROR;
 
-            let result = spir_gauss_legendre_rule_piecewise_ddouble(
-                n,
-                segments.as_ptr(),
-                n_segments,
-                x_high.as_mut_ptr(),
-                x_low.as_mut_ptr(),
-                w_high.as_mut_ptr(),
-                w_low.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    n,
+                    segments.as_ptr(),
+                    n_segments,
+                    x_high.as_mut_ptr(),
+                    x_low.as_mut_ptr(),
+                    w_high.as_mut_ptr(),
+                    w_low.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
@@ -1317,16 +1350,18 @@ mod tests {
             let mut w_low = vec![0.0; (n * n_segments) as usize];
             let mut status = SPIR_INTERNAL_ERROR;
 
-            let result = spir_gauss_legendre_rule_piecewise_ddouble(
-                n,
-                segments.as_ptr(),
-                n_segments,
-                x_high.as_mut_ptr(),
-                x_low.as_mut_ptr(),
-                w_high.as_mut_ptr(),
-                w_low.as_mut_ptr(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    n,
+                    segments.as_ptr(),
+                    n_segments,
+                    x_high.as_mut_ptr(),
+                    x_low.as_mut_ptr(),
+                    w_high.as_mut_ptr(),
+                    w_low.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(result, SPIR_COMPUTATION_SUCCESS);
             assert_eq!(status, SPIR_COMPUTATION_SUCCESS);
 
@@ -1349,16 +1384,18 @@ mod tests {
         // Test error handling
         {
             let mut status = SPIR_INTERNAL_ERROR;
-            let result = spir_gauss_legendre_rule_piecewise_ddouble(
-                5,
-                std::ptr::null(),
-                1,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut status,
-            );
+            let result = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    5,
+                    std::ptr::null(),
+                    1,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    &mut status,
+                )
+            };
             assert_ne!(result, SPIR_COMPUTATION_SUCCESS);
         }
     }
@@ -1380,7 +1417,10 @@ mod tests {
             1.0,
             2.0,
         ] {
-            assert_eq!(spir_choose_working_type(eps), SPIR_INVALID_ARGUMENT);
+            assert_eq!(
+                unsafe { spir_choose_working_type(eps) },
+                SPIR_INVALID_ARGUMENT
+            );
         }
 
         let valid_segs = [-1.0, 1.0];
@@ -1390,54 +1430,62 @@ mod tests {
         let mut w = [-7.0; 4];
 
         // NULL status: returns SPIR_INVALID_ARGUMENT without touching x/w
-        let code = spir_gauss_legendre_rule_piecewise_double(
-            4,
-            valid_segs.as_ptr(),
-            1,
-            x.as_mut_ptr(),
-            w.as_mut_ptr(),
-            ptr::null_mut(),
-        );
+        let code = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                4,
+                valid_segs.as_ptr(),
+                1,
+                x.as_mut_ptr(),
+                w.as_mut_ptr(),
+                ptr::null_mut(),
+            )
+        };
         assert_eq!(code, SPIR_INVALID_ARGUMENT);
         assert_eq!(x, [-7.0; 4]);
         assert_eq!(w, [-7.0; 4]);
 
         // NULL segments / x / w individually
         let mut status = SPIR_INTERNAL_ERROR;
-        let code = spir_gauss_legendre_rule_piecewise_double(
-            4,
-            ptr::null(),
-            1,
-            x.as_mut_ptr(),
-            w.as_mut_ptr(),
-            &mut status,
-        );
+        let code = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                4,
+                ptr::null(),
+                1,
+                x.as_mut_ptr(),
+                w.as_mut_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(
             (code, status),
             (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
         );
         status = SPIR_INTERNAL_ERROR;
-        let code = spir_gauss_legendre_rule_piecewise_double(
-            4,
-            valid_segs.as_ptr(),
-            1,
-            ptr::null_mut(),
-            w.as_mut_ptr(),
-            &mut status,
-        );
+        let code = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                4,
+                valid_segs.as_ptr(),
+                1,
+                ptr::null_mut(),
+                w.as_mut_ptr(),
+                &mut status,
+            )
+        };
         assert_eq!(
             (code, status),
             (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
         );
         status = SPIR_INTERNAL_ERROR;
-        let code = spir_gauss_legendre_rule_piecewise_double(
-            4,
-            valid_segs.as_ptr(),
-            1,
-            x.as_mut_ptr(),
-            ptr::null_mut(),
-            &mut status,
-        );
+        let code = unsafe {
+            spir_gauss_legendre_rule_piecewise_double(
+                4,
+                valid_segs.as_ptr(),
+                1,
+                x.as_mut_ptr(),
+                ptr::null_mut(),
+                &mut status,
+            )
+        };
         assert_eq!(
             (code, status),
             (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
@@ -1446,14 +1494,16 @@ mod tests {
         // Invalid n and n_segments
         for (n, n_seg) in [(0, 1), (-1, 1), (4, 0), (4, -2)] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_double(
-                n,
-                valid_segs.as_ptr(),
-                n_seg,
-                x.as_mut_ptr(),
-                w.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    n,
+                    valid_segs.as_ptr(),
+                    n_seg,
+                    x.as_mut_ptr(),
+                    w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
@@ -1466,14 +1516,16 @@ mod tests {
         let mut short_w = [-7.0_f64; 1];
         for (n, n_seg) in [(1, i32::MAX), (i32::MAX, 1 << 30)] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_double(
-                n,
-                valid_segs.as_ptr(),
-                n_seg,
-                short_x.as_mut_ptr(),
-                short_w.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    n,
+                    valid_segs.as_ptr(),
+                    n_seg,
+                    short_x.as_mut_ptr(),
+                    short_w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_DIMENSION, SPIR_INVALID_DIMENSION)
@@ -1489,14 +1541,16 @@ mod tests {
             [-1e308, 1e308],
         ] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_double(
-                5,
-                bad_segs.as_ptr(),
-                1,
-                short_x.as_mut_ptr(),
-                short_w.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_double(
+                    5,
+                    bad_segs.as_ptr(),
+                    1,
+                    short_x.as_mut_ptr(),
+                    short_w.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
@@ -1514,16 +1568,18 @@ mod tests {
         let mut wl = [-7.0; 4];
 
         // NULL status
-        let code = spir_gauss_legendre_rule_piecewise_ddouble(
-            4,
-            valid_segs.as_ptr(),
-            1,
-            xh.as_mut_ptr(),
-            xl.as_mut_ptr(),
-            wh.as_mut_ptr(),
-            wl.as_mut_ptr(),
-            ptr::null_mut(),
-        );
+        let code = unsafe {
+            spir_gauss_legendre_rule_piecewise_ddouble(
+                4,
+                valid_segs.as_ptr(),
+                1,
+                xh.as_mut_ptr(),
+                xl.as_mut_ptr(),
+                wh.as_mut_ptr(),
+                wl.as_mut_ptr(),
+                ptr::null_mut(),
+            )
+        };
         assert_eq!(code, SPIR_INVALID_ARGUMENT);
 
         // Each pointer argument NULL individually
@@ -1565,16 +1621,18 @@ mod tests {
             ),
         ] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_ddouble(
-                4,
-                segs,
-                1,
-                xh_p,
-                xl_p,
-                wh_p,
-                wl_p,
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    4,
+                    segs,
+                    1,
+                    xh_p,
+                    xl_p,
+                    wh_p,
+                    wl_p,
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
@@ -1584,16 +1642,18 @@ mod tests {
         // Invalid n / n_segments
         for (n, n_seg) in [(0, 1), (-1, 1), (4, 0), (4, -2)] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_ddouble(
-                n,
-                valid_segs.as_ptr(),
-                n_seg,
-                xh.as_mut_ptr(),
-                xl.as_mut_ptr(),
-                wh.as_mut_ptr(),
-                wl.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    n,
+                    valid_segs.as_ptr(),
+                    n_seg,
+                    xh.as_mut_ptr(),
+                    xl.as_mut_ptr(),
+                    wh.as_mut_ptr(),
+                    wl.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)
@@ -1607,16 +1667,18 @@ mod tests {
         let mut s_wl = [-7.0_f64; 1];
         for (n, n_seg) in [(1, i32::MAX), (i32::MAX, 1 << 30)] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_ddouble(
-                n,
-                valid_segs.as_ptr(),
-                n_seg,
-                s_xh.as_mut_ptr(),
-                s_xl.as_mut_ptr(),
-                s_wh.as_mut_ptr(),
-                s_wl.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    n,
+                    valid_segs.as_ptr(),
+                    n_seg,
+                    s_xh.as_mut_ptr(),
+                    s_xl.as_mut_ptr(),
+                    s_wh.as_mut_ptr(),
+                    s_wl.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_DIMENSION, SPIR_INVALID_DIMENSION)
@@ -1629,16 +1691,18 @@ mod tests {
             [0.0, f64::INFINITY],
         ] {
             status = SPIR_INTERNAL_ERROR;
-            let code = spir_gauss_legendre_rule_piecewise_ddouble(
-                5,
-                bad_segs.as_ptr(),
-                1,
-                s_xh.as_mut_ptr(),
-                s_xl.as_mut_ptr(),
-                s_wh.as_mut_ptr(),
-                s_wl.as_mut_ptr(),
-                &mut status,
-            );
+            let code = unsafe {
+                spir_gauss_legendre_rule_piecewise_ddouble(
+                    5,
+                    bad_segs.as_ptr(),
+                    1,
+                    s_xh.as_mut_ptr(),
+                    s_xl.as_mut_ptr(),
+                    s_wh.as_mut_ptr(),
+                    s_wl.as_mut_ptr(),
+                    &mut status,
+                )
+            };
             assert_eq!(
                 (code, status),
                 (SPIR_INVALID_ARGUMENT, SPIR_INVALID_ARGUMENT)

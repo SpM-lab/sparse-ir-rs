@@ -23,7 +23,7 @@ macro_rules! unary {
     ($($name:ident => $f:path : $t:ty),* $(,)?) => {
         $(
             #[unsafe(no_mangle)]
-            pub extern "C" fn $name(x: $t) -> $t {
+            pub unsafe extern "C" fn $name(x: $t) -> $t {
                 $f(x)
             }
         )*
@@ -34,7 +34,7 @@ macro_rules! binary {
     ($($name:ident => $f:path : $t:ty),* $(,)?) => {
         $(
             #[unsafe(no_mangle)]
-            pub extern "C" fn $name(x: $t, y: $t) -> $t {
+            pub unsafe extern "C" fn $name(x: $t, y: $t) -> $t {
                 $f(x, y)
             }
         )*
@@ -105,7 +105,7 @@ mod tests {
 
     #[test]
     fn unary_and_binary_forward_bitwise() {
-        let pairs: [(extern "C" fn(f64) -> f64, fn(f64) -> f64); 13] = [
+        let pairs: [(unsafe extern "C" fn(f64) -> f64, fn(f64) -> f64); 13] = [
             (super::asin, libm::asin),
             (super::cos, libm::cos),
             (super::cosh, libm::cosh),
@@ -122,22 +122,26 @@ mod tests {
         ];
         for (ours, theirs) in pairs {
             for x in POINTS {
-                assert_eq!(ours(x).to_bits(), theirs(x).to_bits(), "x = {x}");
+                // SAFETY: unary math shims take only scalar values.
+                assert_eq!(unsafe { ours(x) }.to_bits(), theirs(x).to_bits(), "x = {x}");
             }
         }
         for x in POINTS {
-            assert_eq!(super::pow(x, 1.5).to_bits(), libm::pow(x, 1.5).to_bits());
-            assert_eq!(
-                super::atan2(x, -2.0).to_bits(),
-                libm::atan2(x, -2.0).to_bits()
-            );
-            assert_eq!(
-                super::hypot(x, 3.0).to_bits(),
-                libm::hypot(x, 3.0).to_bits()
-            );
-            let y = x as f32;
-            assert_eq!(super::expf(y).to_bits(), libm::expf(y).to_bits());
-            assert_eq!(super::powf(y, 0.5).to_bits(), libm::powf(y, 0.5).to_bits());
+            // SAFETY: scalar math shims take no pointers.
+            unsafe {
+                assert_eq!(super::pow(x, 1.5).to_bits(), libm::pow(x, 1.5).to_bits());
+                assert_eq!(
+                    super::atan2(x, -2.0).to_bits(),
+                    libm::atan2(x, -2.0).to_bits()
+                );
+                assert_eq!(
+                    super::hypot(x, 3.0).to_bits(),
+                    libm::hypot(x, 3.0).to_bits()
+                );
+                let y = x as f32;
+                assert_eq!(super::expf(y).to_bits(), libm::expf(y).to_bits());
+                assert_eq!(super::powf(y, 0.5).to_bits(), libm::powf(y, 0.5).to_bits());
+            }
         }
     }
 
