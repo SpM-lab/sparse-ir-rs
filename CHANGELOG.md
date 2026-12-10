@@ -25,6 +25,19 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `n_asymp` (β = 100, ωmax = 10, ε = 1e-10, L = 52: 2.8 ms → 88 µs per
   frequency). The values are bitwise those of evaluating each function on its
   own, as before.
+- Opaque C handle types and `unsafe` FFI exports (#416): the five handle
+  structs `spir_kernel`, `spir_sve_result`, `spir_basis`, `spir_funcs`, and
+  `spir_sampling` are now opaque in `sparseir.h` (the
+  `{ const void *_private; }` struct bodies are gone, and `spir_funcs` also
+  loses its `double beta` field), and all 116 exported `spir_*` functions are
+  now `unsafe extern "C" fn` to reflect their raw-pointer preconditions.
+  Breaking for C callers that apply `sizeof` to these structs, hold a handle
+  by value, or read a field of one; C code that only passes handles by
+  pointer compiles unchanged. Breaking for Rust callers of the
+  `sparse-ir-capi` rlib: every `spir_*` function must now be called inside
+  `unsafe` (from C nothing changes for calls). All function signatures,
+  exported symbols, header path, and the function ABI are otherwise
+  unchanged.
 
 ## [0.16.0] - 2026-11-16
 
