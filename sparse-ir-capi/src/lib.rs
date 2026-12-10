@@ -92,20 +92,95 @@ pub const SPIR_TWORK_AUTO: libc::c_int = -1;
 
 #[cfg(test)]
 mod tests {
-    /// A C API call using default sparse-ir entry points runs on the calling
-    /// thread without dispatching to any thread pool.
+    /// A C API call using a default `sparse-ir` entry point (`compute_sve`)
+    /// runs strictly on the calling thread without dispatching to any thread
+    /// pool.
     #[test]
     fn ffi_call_is_sequential() {
+        use sparse_ir::{
+            AbstractKernel, CustomNumeric, LogisticKernel, LogisticSVEHints, ReducedKernel,
+            SVEKernel, SymmetryType, TworkType, compute_sve,
+        };
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+        #[derive(Clone)]
+        struct TrackingKernel {
+            inner: LogisticKernel,
+            caller: std::thread::ThreadId,
+            calls: Arc<AtomicUsize>,
+            off_caller: Arc<AtomicBool>,
+        }
+
+        impl TrackingKernel {
+            fn record_thread(&self) {
+                self.calls.fetch_add(1, Ordering::Relaxed);
+                if std::thread::current().id() != self.caller {
+                    self.off_caller.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+
+        impl AbstractKernel for TrackingKernel {
+            fn compute<T: CustomNumeric + Copy + std::fmt::Debug>(&self, x: T, y: T) -> T {
+                self.record_thread();
+                self.inner.compute(x, y)
+            }
+        }
+
+        impl ReducedKernel for TrackingKernel {
+            fn compute_reduced<T: CustomNumeric + Copy + std::fmt::Debug>(
+                &self,
+                x: T,
+                y: T,
+                symmetry: SymmetryType,
+            ) -> T {
+                self.record_thread();
+                self.inner.compute_reduced(x, y, symmetry)
+            }
+        }
+
+        impl SVEKernel for TrackingKernel {
+            type SVEHintsType<T>
+                = LogisticSVEHints<T>
+            where
+                T: Copy + std::fmt::Debug + Send + Sync + CustomNumeric + 'static;
+
+            fn xmax(&self) -> f64 {
+                self.inner.xmax()
+            }
+
+            fn ymax(&self) -> f64 {
+                self.inner.ymax()
+            }
+
+            fn sve_hints<T>(&self, epsilon: f64) -> Self::SVEHintsType<T>
+            where
+                T: Copy + std::fmt::Debug + Send + Sync + CustomNumeric + 'static,
+            {
+                self.inner.sve_hints::<T>(epsilon)
+            }
+        }
+
         let caller = std::thread::current().id();
-        let threads = super::ffi_call(|| {
-            sparse_ir::parallel::map_on_pool(
-                sparse_ir::threadteam::Exec::serial(),
-                64,
-                usize::MAX,
-                |_, _| std::thread::current().id(),
-            )
-        })
-        .unwrap();
-        assert!(threads.iter().all(|id| *id == caller));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let off_caller = Arc::new(AtomicBool::new(false));
+        let kernel = TrackingKernel {
+            inner: LogisticKernel::new(10.0).unwrap(),
+            caller,
+            calls: Arc::clone(&calls),
+            off_caller: Arc::clone(&off_caller),
+        };
+
+        let sve = super::ffi_call(|| compute_sve(kernel, Some(1e-10), None, None, TworkType::Auto))
+            .unwrap()
+            .unwrap();
+
+        assert!(!sve.s().is_empty());
+        assert!(calls.load(Ordering::Relaxed) > 0);
+        assert!(
+            !off_caller.load(Ordering::Relaxed),
+            "default compute_sve inside ffi_call ran outside the calling thread"
+        );
     }
 }

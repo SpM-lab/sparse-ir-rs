@@ -140,13 +140,13 @@ impl<S: StatisticsType> PiecewiseLegendreFT<S> {
     /// Evaluate at multiple Matsubara indices
     ///
     /// Runs sequentially on the calling thread ([`Exec::serial`]). See
-    /// [`Self::evaluate_at_ns_with`] to run on a caller-supplied [`Exec`].
+    /// [`Self::evaluate_at_ns_with_exec`] to run on a caller-supplied [`Exec`].
     ///
     /// # Errors
     ///
     /// The error of [`Self::evaluate_at_n`] for the first invalid index
     pub fn evaluate_at_ns(&self, ns: &[i64]) -> Result<Vec<Complex64>, Error> {
-        self.evaluate_at_ns_with(ns, Exec::serial())
+        self.evaluate_at_ns_with_exec(ns, Exec::serial())
     }
 
     /// Evaluate at multiple Matsubara indices using `exec`
@@ -158,7 +158,11 @@ impl<S: StatisticsType> PiecewiseLegendreFT<S> {
     /// # Errors
     ///
     /// The error of [`Self::evaluate_at_n`] for the first invalid index
-    pub fn evaluate_at_ns_with(&self, ns: &[i64], exec: Exec<'_>) -> Result<Vec<Complex64>, Error> {
+    pub fn evaluate_at_ns_with_exec(
+        &self,
+        ns: &[i64],
+        exec: Exec<'_>,
+    ) -> Result<Vec<Complex64>, Error> {
         let freqs: Vec<MatsubaraFreq<S>> = ns
             .iter()
             .map(|&n| MatsubaraFreq::<S>::new(n))
@@ -544,9 +548,9 @@ impl<S: StatisticsType> PiecewiseLegendreFTVector<S> {
     /// Evaluate all polynomials at multiple Matsubara frequencies
     ///
     /// Runs sequentially on the calling thread ([`Exec::serial`]). See
-    /// [`Self::evaluate_at_many_with`] to run on a caller-supplied [`Exec`].
+    /// [`Self::evaluate_at_many_with_exec`] to run on a caller-supplied [`Exec`].
     pub fn evaluate_at_many(&self, omegas: &[MatsubaraFreq<S>]) -> Vec<Vec<Complex64>> {
-        self.evaluate_at_many_with(omegas, Exec::serial())
+        self.evaluate_at_many_with_exec(omegas, Exec::serial())
     }
 
     /// Evaluate all polynomials at multiple Matsubara frequencies using `exec`
@@ -554,7 +558,7 @@ impl<S: StatisticsType> PiecewiseLegendreFTVector<S> {
     /// Each frequency is evaluated independently with the same operations
     /// regardless of `exec`'s thread budget, so the result is bitwise identical
     /// across thread counts.
-    pub fn evaluate_at_many_with(
+    pub fn evaluate_at_many_with_exec(
         &self,
         omegas: &[MatsubaraFreq<S>],
         exec: Exec<'_>,

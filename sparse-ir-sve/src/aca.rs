@@ -447,23 +447,6 @@ where
 /// precision (`f64`) in which the SVE results are returned.
 const MAX_CHOLESKY_QR_LOSS: f64 = 1e-20;
 
-/// SVD of `U_a V_aᵀ` by Cholesky QR of the factors, or `None` where Cholesky QR
-/// would not keep orthogonality to [`MAX_CHOLESKY_QR_LOSS`].
-///
-/// With the column scalings `U_a = Ũ D_u` and `V_a = Ṽ D_v` and the Cholesky
-/// factors `ŨᵀŨ = R_uᵀR_u` and `ṼᵀṼ = R_vᵀR_v`, `Q_u = Ũ R_u⁻¹` and `Q_v`
-/// have orthonormal columns up to `κ(Ũ)²·ε` (Yamamoto et al., ETNA 44, 2015),
-/// and `U_a V_aᵀ = Q_u (R_u D_u D_v R_vᵀ) Q_vᵀ`. From the SVD `Û Σ V̂ᵀ` of the
-/// middle `k×k` matrix, `U = Ũ (R_u⁻¹ Û)` and `V = Ṽ (R_v⁻¹ V̂)`: two Gram
-/// products and two lifts, all matrix products, instead of two Householder
-/// QRs, the formation of their `Q`, and the lifts. The ACA factors are well
-/// conditioned once their columns are normalized (κ(Ũ) ≲ 10⁵, κ(Ṽ) ≲ 10² for
-/// the SVE blocks of e^{-Λy(x+1)/2} / (1 + e^{-Λy}) up to Λ = 10⁶), so this
-/// is taken in double-double precision when `κ²·ε` is small enough, and
-/// Householder QR otherwise; in `f64`, `κ²·ε` always exceeds the bound.
-///
-/// # Errors
-/// The errors of [`try_svd_decompose`] for the small SVD
 /// Scale columns of `a` to unit norm (`Ũ = a D⁻¹`) and take the Cholesky
 /// factor `R` of `ŨᵀŨ`, if `κ(R)² · eps <= MAX_CHOLESKY_QR_LOSS`.
 fn cholesky_factor<T>(
@@ -507,6 +490,23 @@ where
     (kappa * kappa * eps <= MAX_CHOLESKY_QR_LOSS).then_some((scaled, d, r))
 }
 
+/// SVD of `U_a V_aᵀ` by Cholesky QR of the factors, or `None` where Cholesky QR
+/// would not keep orthogonality to [`MAX_CHOLESKY_QR_LOSS`].
+///
+/// With the column scalings `U_a = Ũ D_u` and `V_a = Ṽ D_v` and the Cholesky
+/// factors `ŨᵀŨ = R_uᵀR_u` and `ṼᵀṼ = R_vᵀR_v`, `Q_u = Ũ R_u⁻¹` and `Q_v`
+/// have orthonormal columns up to `κ(Ũ)²·ε` (Yamamoto et al., ETNA 44, 2015),
+/// and `U_a V_aᵀ = Q_u (R_u D_u D_v R_vᵀ) Q_vᵀ`. From the SVD `Û Σ V̂ᵀ` of the
+/// middle `k×k` matrix, `U = Ũ (R_u⁻¹ Û)` and `V = Ṽ (R_v⁻¹ V̂)`: two Gram
+/// products and two lifts, all matrix products, instead of two Householder
+/// QRs, the formation of their `Q`, and the lifts. The ACA factors are well
+/// conditioned once their columns are normalized (κ(Ũ) ≲ 10⁵, κ(Ṽ) ≲ 10² for
+/// the SVE blocks of e^{-Λy(x+1)/2} / (1 + e^{-Λy}) up to Λ = 10⁶), so this
+/// is taken in double-double precision when `κ²·ε` is small enough, and
+/// Householder QR otherwise; in `f64`, `κ²·ε` always exceeds the bound.
+///
+/// # Errors
+/// The errors of [`try_svd_decompose`] for the small SVD
 fn recompress_cholesky<T>(
     mut exec: Exec<'_>,
     u_a: &DMatrix<T>,

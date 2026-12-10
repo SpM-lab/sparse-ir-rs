@@ -323,7 +323,7 @@ where
     /// * [`Error::InvalidParameter`] if `beta` is not positive and finite,
     ///   `epsilon` is not in (0, 1), or `max_size` is `Some(0)`. These are
     ///   checked before the SVE is computed.
-    /// * The errors of [`compute_sve`]: [`Error::NonFiniteInput`] if the
+    /// * The errors of [`crate::sve::compute_sve`]: [`Error::NonFiniteInput`] if the
     ///   discretized kernel has a non-finite entry, [`Error::DecompositionFailed`]
     ///   if an SVD of the SVE fails
     /// * The errors of [`from_sve_result`](Self::from_sve_result)
@@ -339,7 +339,7 @@ where
     /// Create a new FiniteTempBasis, running its SVE on the caller-supplied [`Exec`]
     ///
     /// Pass [`Exec::serial`] to run sequentially on the calling thread, or an
-    /// [`Exec`] minted from a caller-owned [`threadteam::Pool`] to parallelize
+    /// [`Exec`] minted from a caller-owned [`crate::threadteam::Pool`] to parallelize
     /// the SVE within that token's budget.
     ///
     /// # Errors
@@ -392,7 +392,7 @@ where
     /// # Mixed epsilon with a forced `Float64` SVE
     ///
     /// `epsilon` here is the truncation of the basis; the SVE has its own
-    /// accuracy (see [`compute_sve`]). With `TworkType::Float64` and a
+    /// accuracy (see [`crate::sve::compute_sve`]). With `TworkType::Float64` and a
     /// requested `epsilon` below `1e-8` (the floor of f64), the SVE runs at
     /// `1e-8` but this function truncates at the requested `epsilon`, so the
     /// basis keeps modes below the working accuracy of the SVE, which are f64
