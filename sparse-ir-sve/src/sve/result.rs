@@ -53,7 +53,8 @@ impl SVEResult {
     /// working-accuracy rank are made continuous at the interior knots as in
     /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
     /// fit is unchanged. Each singular-function pair `(u[l], v[l])` has its
-    /// sign fixed so that `u[l](xmax) >= 0`, matching [`compute_sve_with`] and
+    /// sign fixed so that `u[l](xmax) >= 0`, matching
+    /// [`compute_sve_with`](crate::sve::compute_sve_with) and
     /// [`Self::from_discretized_matrices_centrosymmetric`].
     ///
     /// # Errors

@@ -59,8 +59,10 @@ pub trait BasisKernel: ExpandableKernel + KernelProperties {
     ///
     /// Dimensionless kernels return `None`. Kernels built from physical
     /// parameters (such as [`LogisticKernelWindowed::from_physical`]) return
-    /// `Some(beta)`, and [`FiniteTempBasis::new`] /
-    /// [`FiniteTempBasis::from_sve_result`] reject a different `beta`.
+    /// `Some(beta)`, and
+    /// [`FiniteTempBasis::new`](crate::basis::FiniteTempBasis::new) /
+    /// [`FiniteTempBasis::from_sve_result`](crate::basis::FiniteTempBasis::from_sve_result)
+    /// reject a different `beta`.
     fn fixed_beta(&self) -> Option<f64> {
         None
     }

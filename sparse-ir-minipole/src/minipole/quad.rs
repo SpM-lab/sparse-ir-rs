@@ -143,7 +143,7 @@ mod tests {
     fn oscillatory_reports_non_convergence() {
         // Step discontinuity at an irrational point never converges to 1e-12
         // within a small panel budget.
-        let step = |t: f64| C64::new(if t < 1.0_f64.sqrt() { 0.0 } else { 1.0 }, 0.0);
+        let step = |t: f64| C64::new(if t < 2.0_f64.sqrt() { 0.0 } else { 1.0 }, 0.0);
         let err = oscillatory_with_max_panels(&step, 0.0, PI, 1.0, false, 1e-12, 8).unwrap_err();
         assert!(
             matches!(err, Error::DecompositionFailed { ref reason } if reason.contains("did not converge")),
