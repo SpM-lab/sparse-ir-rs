@@ -236,8 +236,9 @@ def test_a_dlr_transform_checks_the_target_extent_first():
     _lib.spir_basis_release(basis)
 
 
-def test_a_regularizer_undefined_at_half_of_omega_max():
-    """S11: u of a basis with omega_max = 1 is not defined at omega_max / 2 = 5."""
+def test_a_regularizer_is_ignored_unless_null():
+    """S11: spir_basis_new_from_sve_and_regularizer ignores regularizer_funcs
+    (even when undefined at omega_max / 2), while still rejecting NULL."""
     status = c_int(SPIR_COMPUTATION_SUCCESS)
     k1 = _lib.spir_logistic_kernel_new(1.0, byref(status))
     assert status.value == SPIR_COMPUTATION_SUCCESS
@@ -254,8 +255,15 @@ def test_a_regularizer_undefined_at_half_of_omega_max():
     basis = _lib.spir_basis_new_from_sve_and_regularizer(
         SPIR_STATISTICS_FERMIONIC, 1.0, 10.0, 1e-6, 10.0, 0, 0.0, sve, u, -1,
         byref(status))
+    assert status.value == SPIR_COMPUTATION_SUCCESS
+    assert basis
+    _lib.spir_basis_release(basis)
+
+    basis_null = _lib.spir_basis_new_from_sve_and_regularizer(
+        SPIR_STATISTICS_FERMIONIC, 1.0, 10.0, 1e-6, 10.0, 0, 0.0, sve, None, -1,
+        byref(status))
     assert status.value == SPIR_INVALID_ARGUMENT
-    assert not basis
+    assert not basis_null
 
     _lib.spir_sve_result_release(sve)
     _lib.spir_kernel_release(k10)

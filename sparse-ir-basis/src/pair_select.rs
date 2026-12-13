@@ -47,19 +47,27 @@ const RANK_TOL: f64 = 1e-12;
 /// `a.ncols()` rows, then `n_extra` more pairs (oversampling), each the one
 /// that most decreases `trace((F_SᵀF_S)⁻¹)`.
 ///
-/// Returns pair indices in selection order. Fewer pairs are returned if the
-/// rows of `a` do not have full column rank, or not enough pairs remain for
-/// the oversampling.
-pub(crate) fn select_pairs(a: &DMatrix<f64>, fixed: &DMatrix<f64>, n_extra: usize) -> Vec<usize> {
+/// Returns `(pairs, rank)`: pair indices in selection order and the numerical
+/// rank achieved by the greedy selection (including independent fixed rows).
+/// Fewer pairs (and `rank < a.ncols()`) are returned if the rows of `a` and
+/// `fixed` do not have full column rank, or not enough pairs remain for the
+/// oversampling.
+pub(crate) fn select_pairs(
+    a: &DMatrix<f64>,
+    fixed: &DMatrix<f64>,
+    n_extra: usize,
+) -> (Vec<usize>, usize) {
     assert_eq!(a.nrows() % 2, 0, "rows of `a` come in pairs");
     assert_eq!(a.ncols(), fixed.ncols());
     if a.ncols() == 0 {
-        return Vec::new();
+        return (Vec::new(), 0);
     }
     let (a, fixed) = (a.as_view(), fixed.as_view());
-    let mut pairs = greedy_pairs(&a, &fixed, a.ncols());
-    add_pairs_oversampling(&a, &fixed, &mut pairs, n_extra);
-    pairs
+    let (mut pairs, rank) = greedy_pairs(&a, &fixed, a.ncols());
+    if rank >= a.ncols() {
+        add_pairs_oversampling(&a, &fixed, &mut pairs, n_extra);
+    }
+    (pairs, rank)
 }
 
 /// Rows of the selection: `fixed` rows, then the selected pairs of `a`
@@ -80,7 +88,11 @@ fn selected_rows(a: &DMatrixView<f64>, fixed: &DMatrixView<f64>, pairs: &[usize]
 /// Gram–Schmidt that also chooses the Matsubara nodes of the DLR), after the
 /// `fixed` rows, until at least `n_rows` rows are selected or the rank is
 /// exhausted (residual rows below `RANK_TOL` times the largest row norm)
-fn greedy_pairs(a: &DMatrixView<f64>, fixed: &DMatrixView<f64>, n_rows: usize) -> Vec<usize> {
+fn greedy_pairs(
+    a: &DMatrixView<f64>,
+    fixed: &DMatrixView<f64>,
+    n_rows: usize,
+) -> (Vec<usize>, usize) {
     let (nf, n_pairs, m) = (fixed.nrows(), a.nrows() / 2, a.ncols());
     // The rows as contiguous vectors: fixed rows, then the pairs
     let mut rows = Vec::with_capacity((nf + 2 * n_pairs) * m);

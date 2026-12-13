@@ -7,6 +7,7 @@
 //! Gauss–Legendre quadrature with doubling of the number of panels until two
 //! successive results agree to that tolerance is used instead.
 
+use crate::error::{Error, Result};
 use num_complex::Complex;
 use std::sync::OnceLock;
 
@@ -66,6 +67,11 @@ fn composite(f: &dyn Fn(f64) -> C64, a: f64, b: f64, panels: usize) -> C64 {
 
 /// `∫_a^b f(θ) sin(ωθ) dθ` (`sine = true`) or `∫_a^b f(θ) cos(ωθ) dθ`, to
 /// the absolute or relative tolerance `eps`.
+///
+/// # Errors
+///
+/// [`Error::DecompositionFailed`] if doubling the panels up to [`MAX_PANELS`]
+/// does not meet `eps` or yields a non-finite estimate.
 pub(crate) fn oscillatory(
     f: &dyn Fn(f64) -> C64,
     a: f64,
@@ -73,7 +79,19 @@ pub(crate) fn oscillatory(
     omega: f64,
     sine: bool,
     eps: f64,
-) -> C64 {
+) -> Result<C64> {
+    oscillatory_with_max_panels(f, a, b, omega, sine, eps, MAX_PANELS)
+}
+
+fn oscillatory_with_max_panels(
+    f: &dyn Fn(f64) -> C64,
+    a: f64,
+    b: f64,
+    omega: f64,
+    sine: bool,
+    eps: f64,
+    max_panels: usize,
+) -> Result<C64> {
     let g = |t: f64| {
         let wt = if sine {
             (omega * t).sin()
@@ -84,13 +102,57 @@ pub(crate) fn oscillatory(
     };
     let mut panels = ((omega * (b - a) / std::f64::consts::PI).ceil() as usize).max(1);
     let mut prev = composite(&g, a, b, panels);
-    while panels < MAX_PANELS {
-        panels *= 2;
+    let mut last_diff = f64::NAN;
+    let mut last_tol = f64::NAN;
+    while panels < max_panels {
+        panels = panels.saturating_mul(2).min(max_panels);
         let next = composite(&g, a, b, panels);
-        if (next - prev).norm() <= eps.max(eps * next.norm()) {
-            return next;
+        let diff = (next - prev).norm();
+        let tol = eps.max(eps * next.norm());
+        if next.re.is_finite() && next.im.is_finite() && diff <= tol {
+            return Ok(next);
         }
+        last_diff = diff;
+        last_tol = tol;
         prev = next;
     }
-    prev
+    Err(Error::DecompositionFailed {
+        reason: format!(
+            "oscillatory quadrature on [{a}, {b}] with omega = {omega} did not converge \
+             within {max_panels} panels (last change {last_diff:e}, tolerance {last_tol:e})"
+        ),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    #[test]
+    fn oscillatory_converges_on_smooth_integrand() {
+        // ∫_0^π e^θ sin(3θ) dθ = 3 (e^π + 1) / 10
+        let f = |t: f64| C64::new(t.exp(), 0.0);
+        let got = oscillatory(&f, 0.0, PI, 3.0, true, 1e-12).unwrap();
+        let exact = 3.0 * (PI.exp() + 1.0) / 10.0;
+        assert!((got.re - exact).abs() < 1e-12, "got {got}, exact {exact}");
+        assert!(got.im.abs() < 1e-15);
+    }
+
+    #[test]
+    fn oscillatory_reports_non_convergence() {
+        // Step discontinuity at an irrational point never converges to 1e-12
+        // within a small panel budget.
+        let step = |t: f64| C64::new(if t < 1.0_f64.sqrt() { 0.0 } else { 1.0 }, 0.0);
+        let err = oscillatory_with_max_panels(&step, 0.0, PI, 1.0, false, 1e-12, 8).unwrap_err();
+        assert!(
+            matches!(err, Error::DecompositionFailed { ref reason } if reason.contains("did not converge")),
+            "{err:?}"
+        );
+
+        // Non-finite integrand also fails instead of silently returning NaN.
+        let nan_f = |_: f64| C64::new(f64::NAN, 0.0);
+        let err = oscillatory_with_max_panels(&nan_f, 0.0, PI, 1.0, true, 1e-6, 4).unwrap_err();
+        assert!(matches!(err, Error::DecompositionFailed { .. }), "{err:?}");
+    }
 }

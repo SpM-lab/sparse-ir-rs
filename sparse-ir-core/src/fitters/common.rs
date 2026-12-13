@@ -539,6 +539,10 @@ impl<T: GemmScalar> PinvFactors<T> {
         post: usize,
         out: &mut [T],
     ) -> Result<()> {
+        if self.rank == 0 {
+            out.fill(T::zero());
+            return Ok(());
+        }
         let mut tmp = vec![T::zero(); pre * self.rank * post];
         apply_along_axis(
             backend, &self.uh, self.rank, self.n, values, pre, post, &mut tmp,
@@ -562,6 +566,7 @@ pub trait SvdScalar: GemmScalar + tenferro_linalg::LinalgScalar {
     fn conj_(self) -> Self;
     fn scale(self, s: f64) -> Self;
     fn real_part(v: <Self as tenferro_tensor::TensorScalar>::Real) -> f64;
+    fn is_zero(self) -> bool;
 }
 
 impl SvdScalar for f64 {
@@ -574,6 +579,9 @@ impl SvdScalar for f64 {
     fn real_part(v: f64) -> f64 {
         v
     }
+    fn is_zero(self) -> bool {
+        self == 0.0
+    }
 }
 
 impl SvdScalar for Complex<f64> {
@@ -585,6 +593,9 @@ impl SvdScalar for Complex<f64> {
     }
     fn real_part(v: f64) -> f64 {
         v
+    }
+    fn is_zero(self) -> bool {
+        self.re == 0.0 && self.im == 0.0
     }
 }
 
@@ -668,7 +679,8 @@ fn svd_failed(matrix: String, err: impl std::fmt::Display) -> Error {
 }
 
 /// Number of the descending singular values `s` kept in the pseudo-inverse:
-/// those with `s_l > rtol * s_0`, or all of them without `rtol`
+/// those with `s_l > rtol * s_0`, or all positive singular values (`s_l > 0`)
+/// without `rtol`
 ///
 /// # Errors
 /// A message naming the first non-finite value: with a NaN s_0 every
@@ -683,7 +695,7 @@ pub(super) fn pinv_rank(s: &[f64], rtol: Option<f64>) -> std::result::Result<usi
             let s0 = s.first().copied().unwrap_or(0.0);
             s.iter().take_while(|&&v| v > rtol * s0).count()
         }
-        None => s.len(),
+        None => s.iter().take_while(|&&v| v > 0.0).count(),
     })
 }
 
@@ -727,18 +739,48 @@ fn compute_pinv_impl<T: SvdScalar>(
     // Protect FPU state during SVD computation (required for Intel Fortran compatibility)
     let _guard = FpuGuard::new_protect_computation();
 
-    let rank = n.min(m);
-    if rank == 0 {
+    let full_rank = n.min(m);
+    if full_rank == 0 {
         return Ok(PinvFactors {
             uh: Vec::new(),
-            v_scaled: vec![T::zero(); m * rank],
+            v_scaled: Vec::new(),
             s: Vec::new(),
             n,
             m,
-            rank,
+            rank: 0,
         });
     }
-    let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m], a.to_vec())?;
+
+    // Strip identically zero columns before the SVD so a zero column gets an
+    // exact zero singular value (and exact zero row in A^+) instead of
+    // rounding noise ~1e-17 that 1/s amplifies into O(1) garbage. Non-finite
+    // entries are non-zero and stay in `nz_cols`, so they still fail the SVD.
+    let nz_cols: Vec<usize> = (0..m)
+        .filter(|&j| a[j * n..(j + 1) * n].iter().any(|&v| !v.is_zero()))
+        .collect();
+    if nz_cols.is_empty() {
+        return Ok(PinvFactors {
+            uh: Vec::new(),
+            v_scaled: Vec::new(),
+            s: vec![0.0; full_rank],
+            n,
+            m,
+            rank: 0,
+        });
+    }
+
+    let m_eff = nz_cols.len();
+    let svd_rank = n.min(m_eff);
+    let data = if m_eff == m {
+        a.to_vec()
+    } else {
+        let mut reduced = Vec::with_capacity(n * m_eff);
+        for &col in &nz_cols {
+            reduced.extend_from_slice(&a[col * n..(col + 1) * n]);
+        }
+        reduced
+    };
+    let tensor = TypedTensor::<T>::from_vec_col_major(vec![n, m_eff], data)?;
     let Svd { u, s, vh: vt } = match tensor.svd(engine) {
         Ok(f) => f,
         Err(e) => return Err(svd_failed(name(), e)),
@@ -746,14 +788,15 @@ fn compute_pinv_impl<T: SvdScalar>(
 
     let (u_shape, vt_shape) = (u.shape().to_vec(), vt.shape().to_vec());
     let (u, s, vt) = (u.host_data()?, s.host_data()?, vt.host_data()?);
-    if u_shape[0] != n || u_shape[1] < rank || vt_shape[1] != m || vt_shape[0] < rank {
+    if u_shape[0] != n || u_shape[1] < svd_rank || vt_shape[1] != m_eff || vt_shape[0] < svd_rank {
         return Err(svd_failed(
             name(),
             format!("factors U {u_shape:?}, Vt {vt_shape:?}"),
         ));
     }
     let (ldu, ldvt) = (u_shape[0], vt_shape[0]);
-    let singular_values: Vec<f64> = s[..rank].iter().map(|&v| T::real_part(v)).collect();
+    let mut singular_values: Vec<f64> = s[..svd_rank].iter().map(|&v| T::real_part(v)).collect();
+    singular_values.resize(full_rank, 0.0);
     let rank = pinv_rank(&singular_values, rtol).map_err(|err| svd_failed(name(), err))?;
 
     // U^H: uh[l + r*i] = conj(U[i, l])
@@ -763,12 +806,12 @@ fn compute_pinv_impl<T: SvdScalar>(
             uh[l + rank * i] = u[i + ldu * l].conj_();
         }
     }
-    // V diag(1/s): V[j, l] = conj(Vt[l, j])
+    // V diag(1/s): V[j, l] = conj(Vt[l, j]); identically zero columns stay 0.
     let mut v_scaled = vec![T::zero(); m * rank];
     for l in 0..rank {
         let inv_s = 1.0 / T::real_part(s[l]);
-        for j in 0..m {
-            v_scaled[j + m * l] = vt[l + ldvt * j].conj_().scale(inv_s);
+        for (k, &col) in nz_cols.iter().enumerate() {
+            v_scaled[col + m * l] = vt[l + ldvt * k].conj_().scale(inv_s);
         }
     }
     Ok(PinvFactors {

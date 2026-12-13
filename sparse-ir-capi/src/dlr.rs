@@ -264,7 +264,11 @@ pub unsafe extern "C" fn spir_dlr_new_with_poles(
 /// * `num_poles` - Pointer to store the number of poles
 ///
 /// # Returns
-/// Status code
+/// * `SPIR_COMPUTATION_SUCCESS` (0) on success
+/// * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `num_poles` is null; nothing is
+///   written
+/// * `SPIR_NOT_SUPPORTED` (-5) if `dlr` is not a DLR basis; nothing is written
+/// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
 ///
 /// # Safety
 /// Caller must ensure `dlr` is a valid DLR basis pointer
@@ -282,7 +286,7 @@ pub unsafe extern "C" fn spir_dlr_get_npoles(
         let npoles = match dlr_ref.inner() {
             BasisType::DLRFermionic(dlr) => dlr.poles().len(),
             BasisType::DLRBosonic(dlr) => dlr.poles().len(),
-            _ => return Err(SPIR_INVALID_ARGUMENT), // Not a DLR
+            _ => return Err(SPIR_NOT_SUPPORTED), // Not a DLR
         };
 
         num_poles.write(npoles as libc::c_int);
@@ -315,8 +319,9 @@ pub unsafe extern "C" fn spir_dlr_get_npoles(
 ///
 /// # Returns
 /// * `SPIR_COMPUTATION_SUCCESS` (0) on success
-/// * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null, or if `dlr` is
-///   not a DLR basis; nothing is written
+/// * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null; nothing is
+///   written
+/// * `SPIR_NOT_SUPPORTED` (-5) if `dlr` is not a DLR basis; nothing is written
 /// * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
 ///
 /// # Safety
@@ -339,7 +344,7 @@ pub unsafe extern "C" fn spir_dlr_get_poles(dlr: *const spir_basis, poles: *mut 
         let pole_vec = match dlr_ref.inner() {
             BasisType::DLRFermionic(dlr) => dlr.poles(),
             BasisType::DLRBosonic(dlr) => dlr.poles(),
-            _ => return Err(SPIR_INVALID_ARGUMENT), // Not a DLR
+            _ => return Err(SPIR_NOT_SUPPORTED), // Not a DLR
         };
 
         // SAFETY: `poles` is non-null (checked above), aligned, non-overlapping
@@ -1382,7 +1387,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { spir_dlr_get_npoles(basis, &mut npoles) },
-            SPIR_INVALID_ARGUMENT
+            SPIR_NOT_SUPPORTED
         );
         assert_eq!(npoles, 7);
 
@@ -1397,7 +1402,7 @@ mod tests {
         );
         assert_eq!(
             unsafe { spir_dlr_get_poles(basis, pole_buf.as_mut_ptr()) },
-            SPIR_INVALID_ARGUMENT
+            SPIR_NOT_SUPPORTED
         );
         assert_eq!(pole_buf, [-1.0; 2]);
 

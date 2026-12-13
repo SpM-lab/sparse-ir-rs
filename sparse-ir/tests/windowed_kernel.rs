@@ -353,3 +353,40 @@ fn windowed_matsubara_round_trip() {
         );
     }
 }
+
+/// `LogisticKernelWindowed::from_physical` remembers `beta`, and both
+/// `FiniteTempBasis::new` and `FiniteTempBasis::from_sve_result` reject a
+/// mismatched `beta` instead of silently rescaling the frequency window.
+#[test]
+fn windowed_basis_rejects_mismatched_beta() {
+    let kernel = windowed(10.0, -0.3, 1.0);
+    let err = FiniteTempBasis::<_, Fermionic>::new(kernel, 20.0, Some(1e-6), None)
+        .err()
+        .expect("new must reject mismatched beta");
+    assert!(
+        matches!(err, Error::InvalidParameter { name: "beta", .. }),
+        "new: {err:?}"
+    );
+
+    let sve = compute_sve(kernel, Some(1e-6), None, None, TworkType::Auto).unwrap();
+    let err = FiniteTempBasis::<_, Fermionic>::from_sve_result(
+        kernel,
+        20.0,
+        sve.clone(),
+        Some(1e-6),
+        None,
+    )
+    .err()
+    .expect("from_sve_result must reject mismatched beta");
+    assert!(
+        matches!(err, Error::InvalidParameter { name: "beta", .. }),
+        "from_sve_result: {err:?}"
+    );
+
+    // Matching beta succeeds and preserves the physical window [-0.3, 1.0].
+    let basis =
+        FiniteTempBasis::<_, Fermionic>::from_sve_result(kernel, 10.0, sve, Some(1e-6), None)
+            .unwrap();
+    assert!((basis.v().xmin() - (-0.3)).abs() < 1e-14);
+    assert!((basis.v().xmax() - 1.0).abs() < 1e-14);
+}

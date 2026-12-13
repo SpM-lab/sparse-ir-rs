@@ -272,11 +272,12 @@ struct spir_basis *spir_basis_new_threadpool(int statistics,
                                              StatusCode *status);
 
 /**
- * Create a finite temperature basis from SVE result and custom regularizer function
+ * Create a finite temperature basis from a pre-computed SVE result
  *
- * This function creates a basis from a pre-computed SVE result and a custom
- * regularizer function. The regularizer function is used to scale the basis
- * functions in the frequency domain.
+ * The kernel and its built-in regularizer are determined solely by `ypower`:
+ * 0 selects `LogisticKernel` and 1 selects `RegularizedBoseKernel`. Both
+ * `conv_radius` and `regularizer_funcs` are currently ignored (except that
+ * `regularizer_funcs` must be non-NULL for C ABI compatibility).
  *
  * # Arguments
  * * `statistics` - 0 for Bosonic, 1 for Fermionic
@@ -286,9 +287,9 @@ struct spir_basis *spir_basis_new_threadpool(int statistics,
  * * `lambda` - Kernel parameter Λ = β * ωmax (must be > 0)
  * * `ypower` - Power of y in kernel: 0 for `LogisticKernel`, 1 for `RegularizedBoseKernel`.
  *              Other values return `SPIR_INVALID_ARGUMENT`.
- * * `conv_radius` - Convergence radius for Fourier transform (currently unused)
+ * * `conv_radius` - Currently ignored (kept for C ABI compatibility)
  * * `sve` - Pre-computed SVE result (must not be NULL)
- * * `regularizer_funcs` - Custom regularizer function (must not be NULL)
+ * * `regularizer_funcs` - Currently ignored (must not be NULL for C ABI compatibility)
  * * `max_size` - Maximum basis size (-1 for no limit)
  * * `status` - Pointer to store status code
  *
@@ -301,19 +302,15 @@ struct spir_basis *spir_basis_new_threadpool(int statistics,
  *     `lambda` is not positive and finite, `epsilon` is 1 or more,
  *     `max_size` is 0, `lambda` differs from `beta * omega_max` by more
  *     than `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative
- *     1e-10 with an absolute floor), `sve` is not an SVE on [-1, 1] × [-1, 1], or
- *     `regularizer_funcs` holds τ or ω functions that are not defined at
- *     `omega_max / 2`, the point at which they are evaluated for validity
- *     (e.g. the u of a basis whose β is less than `omega_max / 2`)
+ *     1e-10 with an absolute floor), or `sve` is not an SVE on [-1, 1] × [-1, 1]
  *   - `SPIR_NOT_SUPPORTED` (-5) if `ypower` is 1 (`RegularizedBoseKernel`)
  *     and `statistics` is fermionic: that kernel supports bosonic statistics
  *     only
  *   - `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
  *
  * # Note
- * The kernel type is determined by `ypower`: 0 selects `LogisticKernel`, 1 selects
- * `RegularizedBoseKernel`. The regularizer function is evaluated for validity but
- * the custom weight is not yet fully integrated into basis construction.
+ * Both `conv_radius` and `regularizer_funcs` are ignored: the basis always
+ * uses the built-in kernel and regularizer selected by `ypower`.
  *
  * # Safety
  * The caller must ensure `status` is a valid pointer.
@@ -653,7 +650,13 @@ StatusCode spir_basis_get_default_matsus(const struct spir_basis *b,
  * * `status` - Pointer to store the status code
  *
  * # Returns
- * Pointer to the basis functions object, or NULL if creation fails
+ * Pointer to the basis functions object (`spir_funcs`), or NULL on failure.
+ *
+ * * `SPIR_COMPUTATION_SUCCESS` (0) on success
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `b` is NULL
+ * * `SPIR_NOT_SUPPORTED` (-5) if `b` is a DLR basis (only IR bases have
+ *   `uhat_full`); NULL is returned
+ * * `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
  *
  * # Note
  * The returned object must be freed using `spir_funcs_release`
@@ -949,7 +952,11 @@ struct spir_basis *spir_dlr_new_with_poles(const struct spir_basis *b,
  * * `num_poles` - Pointer to store the number of poles
  *
  * # Returns
- * Status code
+ * * `SPIR_COMPUTATION_SUCCESS` (0) on success
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `num_poles` is null; nothing is
+ *   written
+ * * `SPIR_NOT_SUPPORTED` (-5) if `dlr` is not a DLR basis; nothing is written
+ * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
  *
  * # Safety
  * Caller must ensure `dlr` is a valid DLR basis pointer
@@ -982,8 +989,9 @@ struct spir_basis *spir_dlr_new_with_poles(const struct spir_basis *b,
  *
  * # Returns
  * * `SPIR_COMPUTATION_SUCCESS` (0) on success
- * * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null, or if `dlr` is
- *   not a DLR basis; nothing is written
+ * * `SPIR_INVALID_ARGUMENT` (-6) if `dlr` or `poles` is null; nothing is
+ *   written
+ * * `SPIR_NOT_SUPPORTED` (-5) if `dlr` is not a DLR basis; nothing is written
  * * `SPIR_INTERNAL_ERROR` (-7) if internal panic occurs
  *
  * # Safety

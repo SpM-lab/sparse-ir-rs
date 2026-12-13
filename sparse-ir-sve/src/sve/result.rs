@@ -52,7 +52,9 @@ impl SVEResult {
     /// With the `f64` working precision the singular functions in the
     /// working-accuracy rank are made continuous at the interior knots as in
     /// [`compute_sve_with`](crate::sve::compute_sve_with); the double-double
-    /// fit is unchanged.
+    /// fit is unchanged. Each singular-function pair `(u[l], v[l])` has its
+    /// sign fixed so that `u[l](xmax) >= 0`, matching [`compute_sve_with`] and
+    /// [`Self::from_discretized_matrices_centrosymmetric`].
     ///
     /// # Errors
     ///
@@ -96,6 +98,7 @@ impl SVEResult {
             crate::sve::utils::enforce_c0_continuity(&mut u_polys, &s_f64, epsilon);
             crate::sve::utils::enforce_c0_continuity(&mut v_polys, &s_f64, epsilon);
         }
+        let (u_polys, v_polys) = crate::sve::utils::canonicalize_signs(u_polys, v_polys);
 
         // A matrix of rank 0 has no singular functions. The vectors are built
         // through the field (`PiecewiseLegendrePolyVector::new` rejects an

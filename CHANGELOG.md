@@ -5,6 +5,37 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ## [Unreleased]
 
+### Changed
+
+- `SVEResult::from_discretized_matrix` (and `spir_sve_result_from_matrix` in
+  the C API) now canonicalizes singular-function signs so that
+  `u[l](xmax) >= 0`, matching `compute_sve` and
+  `SVEResult::from_discretized_matrices_centrosymmetric`. Each pair
+  `(u[l], v[l])` is flipped together so the kernel expansion is unchanged.
+- `LogisticKernelWindowed::from_physical` now keeps `beta`, and
+  `FiniteTempBasis::new` / `FiniteTempBasis::from_sve_result` return
+  `Error::InvalidParameter` when given a different `beta` instead of silently
+  rescaling the frequency window.
+- MiniPole's oscillatory contour quadrature (`sparse-ir-minipole`) now returns
+  `Error::DecompositionFailed` if doubling panels up to `MAX_PANELS` does not
+  meet the target tolerance, instead of silently returning its last estimate.
+
+### Fixed
+
+- Least-squares fitters (`sparse-ir-core`) now drop exact-zero singular values
+  and strip identically zero columns before the SVD, so fitting with a zero
+  column or an all-zero matrix returns the finite minimum-norm solution
+  (exact zero for zero columns) instead of `Inf`, `NaN`, or rounding-amplified
+  garbage. Full-rank and ill-conditioned matrices without zero columns (such as
+  DLR transforms) keep every positive singular value unchanged.
+- Pair Gram–Schmidt Matsubara point selection (`pivoted_pair_gram_schmidt` and
+  `pair_sampling_points`) now counts only the linearly independent directions
+  actually contributed by each pair (testing each column's residual against the
+  rank tolerance and falling back to the largest Gram eigenvalue when no pair
+  spans two dimensions) and reports `Error::DecompositionFailed` when the
+  candidate rows are rank-deficient. Default points of full-rank bases are
+  unchanged.
+
 ### Added in the C API
 
 - The `bundled-libm` feature of `sparse-ir-capi`: the library computes the
@@ -38,6 +69,18 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `unsafe` (from C nothing changes for calls). All function signatures,
   exported symbols, header path, and the function ABI are otherwise
   unchanged.
+- `spir_dlr_get_npoles` and `spir_dlr_get_poles` now return
+  `SPIR_NOT_SUPPORTED` (instead of `SPIR_INVALID_ARGUMENT`) when passed a
+  non-DLR `spir_basis`, matching `spir_basis_get_v`,
+  `spir_basis_get_uhat_full`, and the four IR↔DLR conversion functions.
+- `spir_basis_new_from_sve_and_regularizer` now documents plainly that both
+  `conv_radius` and `regularizer_funcs` are ignored (with `regularizer_funcs`
+  still required to be non-NULL for ABI compatibility) and no longer evaluates
+  `regularizer_funcs` at `omega_max / 2`.
+- `spir_sve_result_from_matrix` now canonicalizes singular-function signs
+  (`u[l](xmax) >= 0`), matching `spir_sve_result_new` and
+  `spir_sve_result_from_matrix_centrosymmetric`; individual `u_l` and `v_l`
+  outputs can change sign together.
 
 ## [0.16.0] - 2026-11-16
 

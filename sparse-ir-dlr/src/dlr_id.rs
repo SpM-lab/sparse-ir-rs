@@ -282,6 +282,13 @@ impl<'a, T: GsScalar> BlockGramSchmidt<'a, T> {
     /// normalize it and orthogonalize the active columns against it. `false`
     /// (and nothing taken) if its residual vanishes.
     fn take(&mut self, j: usize) -> bool {
+        self.take_above(j, 0.0)
+    }
+
+    /// Like [`Self::take`], but skip the column when its residual norm after
+    /// orthogonalization is at most `tol` (so a zero or numerically dependent
+    /// column is never normalized and does not enter `self.q`).
+    fn take_above(&mut self, j: usize, tol: f64) -> bool {
         self.active[j] = false;
         let mut v = self.col(j).to_vec();
         for qk in &self.q {
@@ -289,7 +296,7 @@ impl<'a, T: GsScalar> BlockGramSchmidt<'a, T> {
             axpy_neg(c, qk, &mut v);
         }
         let nv = v.iter().map(|x| x.norm_sqr()).sum::<f64>().sqrt();
-        if nv == 0.0 {
+        if nv == 0.0 || nv <= tol {
             return false;
         }
         v.iter_mut().for_each(|x| *x = x.scale(1.0 / nv));
@@ -309,16 +316,22 @@ impl<'a, T: GsScalar> BlockGramSchmidt<'a, T> {
 /// pairs `(2p, 2p + 1)` of the `n_pairs` pairs that follow `n_fixed` leading
 /// columns, which are taken first: each step takes the pair whose residual
 /// columns span the largest area (determinant of their Gram matrix), the
-/// pivoted QR in blocks of two. When a single vector is still needed, it
-/// takes the pair with the longest residual combination (largest eigenvalue
-/// of the Gram matrix) instead. Used for the Matsubara points of bases
-/// without parity (pairs `(Re û(n), Im û(n))`, i.e. `±n`).
+/// pivoted QR in blocks of two. When a single vector is still needed, or when
+/// no active pair has two linearly independent residual columns above `rtol`
+/// times the largest initial column norm, it takes the pair with the longest
+/// residual combination (largest eigenvalue of the Gram matrix) instead. Used
+/// for the Matsubara points of bases without parity (pairs `(Re û(n), Im û(n))`,
+/// i.e. `±n`).
 ///
-/// Taking stops after `max_rank` vectors (the fixed columns and two per
-/// pair), or once a pair's residual columns are both below `rtol` times the
-/// largest initial column norm (rank exhausted). A pair column whose residual
-/// vanishes is skipped. Returns the taken pairs (0-based, after the fixed
-/// columns) in order.
+/// Taking stops once `max_rank` independent vectors have been taken (counting
+/// only columns whose residual exceeds `rtol` times the largest initial column
+/// norm), or once no active pair has a residual column above that tolerance
+/// (rank exhausted). A pair column whose residual is at or below the tolerance
+/// is skipped and does not count toward the rank.
+///
+/// Returns `(pairs, rank)`: the taken pairs (0-based, after the fixed columns)
+/// in order, and the total number of linearly independent vectors taken
+/// (including independent fixed columns).
 pub fn pivoted_pair_gram_schmidt(
     a: &mut [f64],
     m: usize,
@@ -326,12 +339,16 @@ pub fn pivoted_pair_gram_schmidt(
     n_pairs: usize,
     rtol: f64,
     max_rank: usize,
-) -> Vec<usize> {
+) -> (Vec<usize>, usize) {
     let mut gs = BlockGramSchmidt::new(a, m, n_fixed + 2 * n_pairs);
+    let tol = rtol * gs.nrm0;
+    let tol2 = tol * tol;
+    let mut taken = 0;
     for j in 0..n_fixed {
-        gs.take(j);
+        if gs.take_above(j, tol) {
+            taken += 1;
+        }
     }
-    let mut taken = n_fixed;
     let mut pairs = Vec::new();
     while taken < max_rank {
         let one_vector = taken + 1 == max_rank;
@@ -340,40 +357,49 @@ pub fn pivoted_pair_gram_schmidt(
             let g01 = dot(gs.col(i), gs.col(j));
             (gs.norms2[i], g01, gs.norms2[j])
         };
-        let score = |p: usize| {
-            let (g00, g01, g11) = gram(&gs, p);
-            let det = g00 * g11 - g01 * g01;
-            if one_vector {
-                let half = (g00 + g11) / 2.0;
-                half + (half * half - det).max(0.0).sqrt()
-            } else {
-                det
-            }
-        };
-        // Pairs are tracked by their first column
-        let Some((first, _)) = gs.best(|j| {
-            if j >= n_fixed && (j - n_fixed).is_multiple_of(2) {
-                score((j - n_fixed) / 2)
-            } else {
-                f64::NEG_INFINITY
-            }
-        }) else {
-            break;
-        };
-        if first < n_fixed || !(first - n_fixed).is_multiple_of(2) {
+        // Pick the best active pair. When >= 2 directions are still needed,
+        // prefer any pair with two independent residual columns above `tol`
+        // (det / max(g00, g11) > tol^2), ranked by determinant; if every
+        // active pair is rank <= 1, rank by the largest Gram eigenvalue.
+        let best_pair = (0..n_pairs)
+            .filter(|&p| gs.active[n_fixed + 2 * p])
+            .map(|p| {
+                let (g00, g01, g11) = gram(&gs, p);
+                let det = (g00 * g11 - g01 * g01).max(0.0);
+                let big = g00.max(g11);
+                let half = 0.5 * (g00 + g11);
+                let eig_max = half + (half * half - det).max(0.0).sqrt();
+                let key = if !one_vector && big > tol2 && det > tol2 * big {
+                    (true, det)
+                } else {
+                    (false, eig_max)
+                };
+                (p, key)
+            })
+            .max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        let Some((p, _)) = best_pair else {
             break; // no pair left
-        }
-        let p = (first - n_fixed) / 2;
+        };
+        let first = n_fixed + 2 * p;
         let (g00, _, g11) = gram(&gs, p);
-        if gs.nrm0 == 0.0 || g00.max(g11).sqrt() <= rtol * gs.nrm0 {
+        if gs.nrm0 == 0.0 || g00.max(g11).sqrt() <= tol {
             break; // rank exhausted
         }
-        gs.take(first);
-        gs.take(first + 1);
-        taken += 2;
+        // Take the larger-norm column first for numerical stability when the
+        // pair is nearly collinear or one column vanishes.
+        let (c0, c1) = if g00 >= g11 {
+            (first, first + 1)
+        } else {
+            (first + 1, first)
+        };
+        let added = usize::from(gs.take_above(c0, tol)) + usize::from(gs.take_above(c1, tol));
+        if added == 0 {
+            break;
+        }
+        taken += added;
         pairs.push(p);
     }
-    pairs
+    (pairs, taken)
 }
 
 /// Select dimensionless DLR poles `ω ∈ [-Λ, Λ]` for accuracy `eps`

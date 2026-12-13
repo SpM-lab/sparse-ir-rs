@@ -1031,11 +1031,12 @@ TEST_CASE("Status: a DLR transform checks the target extent first", "[status]")
     spir_basis_release(basis);
 }
 
-TEST_CASE("Status: a regularizer undefined at omega_max / 2", "[status]")
+TEST_CASE("Status: regularizer_funcs is ignored unless null", "[status]")
 {
     int status = SPIR_COMPUTATION_SUCCESS;
     // u of a basis with omega_max = 1 is defined on [-1, 1], not at
-    // omega_max / 2 = 5 of the basis built below
+    // omega_max / 2 = 5; spir_basis_new_from_sve_and_regularizer ignores
+    // regularizer_funcs (other than rejecting nullptr).
     spir_kernel* k1 = spir_logistic_kernel_new(1.0, &status);
     REQUIRE(status == SPIR_COMPUTATION_SUCCESS);
     spir_basis* b1 = spir_basis_new(SPIR_STATISTICS_FERMIONIC, 1.0, 1.0, 1e-6, k1,
@@ -1052,8 +1053,15 @@ TEST_CASE("Status: a regularizer undefined at omega_max / 2", "[status]")
     spir_basis* basis = spir_basis_new_from_sve_and_regularizer(
         SPIR_STATISTICS_FERMIONIC, 1.0, 10.0, 1e-6, 10.0, 0, 0.0, sve, u, -1,
         &status);
+    REQUIRE(status == SPIR_COMPUTATION_SUCCESS);
+    REQUIRE(basis != nullptr);
+    spir_basis_release(basis);
+
+    spir_basis* basis_null = spir_basis_new_from_sve_and_regularizer(
+        SPIR_STATISTICS_FERMIONIC, 1.0, 10.0, 1e-6, 10.0, 0, 0.0, sve, nullptr, -1,
+        &status);
     REQUIRE(status == SPIR_INVALID_ARGUMENT);
-    REQUIRE(basis == nullptr);
+    REQUIRE(basis_null == nullptr);
 
     spir_sve_result_release(sve);
     spir_kernel_release(k10);
