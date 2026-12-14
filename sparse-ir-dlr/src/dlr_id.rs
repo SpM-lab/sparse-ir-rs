@@ -394,7 +394,7 @@ pub fn pivoted_pair_gram_schmidt(
         };
         let added = usize::from(gs.take_above(c0, tol)) + usize::from(gs.take_above(c1, tol));
         if added == 0 {
-            break;
+            continue;
         }
         taken += added;
         pairs.push(p);
