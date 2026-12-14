@@ -1107,6 +1107,54 @@ fn test_canonicalize_signs_uses_the_end_of_the_domain() {
     assert!(v[0].evaluate(1.0) > 0.0);
 }
 
+/// `SVEResult::from_discretized_matrix` fixes the sign gauge `u[l](xmax) >= 0`
+/// like `compute_sve` and `from_discretized_matrices_centrosymmetric`, while
+/// preserving the kernel expansion `Σ s[l] u[l](x) v[l](y)`.
+#[test]
+fn test_from_discretized_matrix_canonicalizes_signs() {
+    let k = |x: f64, y: f64| (-2.0 * (x - y).powi(2)).exp();
+    let segments = [-1.0_f64, 0.0, 1.0];
+    let n_gauss = 12;
+    let rule = crate::gauss::legendre::<f64>(n_gauss)
+        .piecewise(&segments)
+        .unwrap();
+    let n = rule.x.len();
+    for sign in [1.0_f64, -1.0_f64] {
+        let matrix = Mat::<f64>::from_fn([n, n], |idx| {
+            let x = rule.x[idx[0]];
+            let y = rule.x[idx[1]];
+            sign * rule.w[idx[0]].sqrt() * k(x, y) * rule.w[idx[1]].sqrt()
+        });
+        let sve = SVEResult::from_discretized_matrix(
+            &matrix, &rule, &rule, &segments, &segments, n_gauss, 1e-10,
+        )
+        .unwrap();
+        assert!(sve.s().len() >= 8);
+        for (l, u) in sve.u().polys().iter().enumerate() {
+            let end = u.evaluate(u.xmax);
+            assert!(
+                end >= 0.0,
+                "sign {sign}: u[{l}](xmax) = {end:e} must be non-negative"
+            );
+        }
+        // Reconstruct K(x, y) at interior test points to verify u and v were
+        // flipped together.
+        for &(x, y) in &[(-0.7, 0.3), (0.2, -0.5), (0.8, 0.6)] {
+            let recon: f64 = sve
+                .s()
+                .iter()
+                .enumerate()
+                .map(|(l, &s)| s * sve.u().polys()[l].evaluate(x) * sve.v().polys()[l].evaluate(y))
+                .sum();
+            let exact = sign * k(x, y);
+            assert!(
+                (recon - exact).abs() < 1e-8,
+                "sign {sign} at ({x}, {y}): recon {recon} vs exact {exact}"
+            );
+        }
+    }
+}
+
 /// `svd_to_polynomials` needs at least one segment; before, an empty segment
 /// list underflowed `segments.len() - 1`.
 #[test]

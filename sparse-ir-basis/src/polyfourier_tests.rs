@@ -1221,3 +1221,60 @@ fn test_polyfourier_exec_matches_serial() {
             .is_err()
     );
 }
+
+/// Pair selection rejects a rank-deficient `uhat` on the candidate grid
+/// (even when each degenerate pair has one non-zero component) and counts
+/// only the linearly independent directions actually contributed by each pair.
+#[test]
+fn pair_sampling_points_rejects_rank_deficient_uhat() {
+    use super::{PiecewiseLegendreFTVector, pair_sampling_points};
+    use crate::error::Error;
+    use crate::matrix::Mat;
+    use crate::poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
+
+    // Single-segment Legendre polynomials P_k on [-1, 1] with symm = 0
+    // (no declared parity). For even k, P_k(-x) = P_k(x), so its fermionic
+    // Matsubara transform is purely imaginary (Re == 0) or purely real
+    // depending on the convention; either way each (Re, Im) pair has rank 1.
+    let legendre_poly = |deg: usize, l: i32| {
+        let mut data = Mat::<f64>::zeros([7, 1]);
+        data[[deg, 0]] = 1.0;
+        PiecewiseLegendrePoly::new(data, vec![-1.0, 1.0], l, None, 0).unwrap()
+    };
+
+    // 4 functions spanning only a 2D subspace: [P_0, P_2, P_0, P_2].
+    // Before the fix, each 1D pair incremented `taken` by 2, so two pairs
+    // reached `taken == 4` and pair_sampling_points returned Ok instead of
+    // DecompositionFailed.
+    let polyvec_rank2 = PiecewiseLegendrePolyVector::new(vec![
+        legendre_poly(0, 0),
+        legendre_poly(2, 1),
+        legendre_poly(0, 2),
+        legendre_poly(2, 3),
+    ])
+    .unwrap();
+    let uhat_rank2 =
+        PiecewiseLegendreFTVector::<Fermionic>::from_poly_vector(&polyvec_rank2, Fermionic, None)
+            .unwrap();
+    let err = pair_sampling_points(&uhat_rank2, 4, false, false).unwrap_err();
+    assert!(
+        matches!(err, Error::DecompositionFailed { .. }),
+        "expected DecompositionFailed for rank-2 uhat, got {err:?}"
+    );
+
+    // 4 linearly independent even functions [P_0, P_2, P_4, P_6]: each pair
+    // contributes only 1 independent direction, so 4 positive frequencies
+    // (8 signed) are required to reach full rank 4.
+    let polyvec_rank4 = PiecewiseLegendrePolyVector::new(vec![
+        legendre_poly(0, 0),
+        legendre_poly(2, 1),
+        legendre_poly(4, 2),
+        legendre_poly(6, 3),
+    ])
+    .unwrap();
+    let uhat_rank4 =
+        PiecewiseLegendreFTVector::<Fermionic>::from_poly_vector(&polyvec_rank4, Fermionic, None)
+            .unwrap();
+    let pts = pair_sampling_points(&uhat_rank4, 4, true, false).unwrap();
+    assert_eq!(pts.len(), 4, "expected 4 positive frequencies, got {pts:?}");
+}

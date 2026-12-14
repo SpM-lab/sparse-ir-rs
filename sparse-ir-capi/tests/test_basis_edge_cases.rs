@@ -988,3 +988,143 @@ fn dlr_get_v_is_not_supported() {
     }
     unsafe { spir_kernel_release(kernel) };
 }
+
+/// Every DLR / not-a-DLR mismatch reports `SPIR_NOT_SUPPORTED` (-5) and leaves
+/// caller output buffers untouched (#369 item 4):
+/// - DLR basis: `spir_basis_get_v`, `spir_basis_get_uhat_full`
+/// - IR (non-DLR) basis: `spir_dlr_get_npoles`, `spir_dlr_get_poles`,
+///   `spir_ir2dlr_dd`, `spir_ir2dlr_zz`, `spir_dlr2ir_dd`, `spir_dlr2ir_zz`
+#[test]
+fn dlr_and_non_dlr_unsupported_operations_return_not_supported() {
+    use num_complex::Complex64;
+
+    let mut kernel_status = SPIR_INTERNAL_ERROR;
+    let kernel = unsafe { spir_logistic_kernel_new(BETA * WMAX, &mut kernel_status) };
+    assert_eq!(kernel_status, SPIR_COMPUTATION_SUCCESS);
+
+    for statistics in STATISTICS {
+        let ir = new_basis(statistics, kernel, -1);
+        let mut dlr_status = SPIR_INTERNAL_ERROR;
+        let dlr = unsafe { spir_dlr_new(ir, &mut dlr_status) };
+        assert_eq!(dlr_status, SPIR_COMPUTATION_SUCCESS);
+
+        // DLR basis: get_v and get_uhat_full are not supported
+        let mut st = SPIR_INTERNAL_ERROR;
+        let v_dlr = unsafe { spir_basis_get_v(dlr, &mut st) };
+        assert_eq!(st, SPIR_NOT_SUPPORTED, "get_v on DLR, stat {statistics}");
+        assert!(v_dlr.is_null());
+
+        let mut st = SPIR_INTERNAL_ERROR;
+        let uhat_full_dlr = unsafe { spir_basis_get_uhat_full(dlr, &mut st) };
+        assert_eq!(
+            st, SPIR_NOT_SUPPORTED,
+            "get_uhat_full on DLR, stat {statistics}"
+        );
+        assert!(uhat_full_dlr.is_null());
+
+        // Non-DLR (IR) basis: dlr_get_npoles and dlr_get_poles are not supported
+        let mut npoles = -77;
+        assert_eq!(
+            unsafe { spir_dlr_get_npoles(ir, &mut npoles) },
+            SPIR_NOT_SUPPORTED,
+            "dlr_get_npoles on IR, stat {statistics}"
+        );
+        assert_eq!(npoles, -77);
+
+        let mut poles = [-99.0; 4];
+        assert_eq!(
+            unsafe { spir_dlr_get_poles(ir, poles.as_mut_ptr()) },
+            SPIR_NOT_SUPPORTED,
+            "dlr_get_poles on IR, stat {statistics}"
+        );
+        assert_eq!(poles, [-99.0; 4]);
+
+        // Non-DLR (IR) basis: the four IR <-> DLR conversions are not supported
+        let mut ir_size = 0;
+        assert_eq!(
+            unsafe { spir_basis_get_size(ir, &mut ir_size) },
+            SPIR_COMPUTATION_SUCCESS
+        );
+        let dims = [ir_size];
+        let in_d = vec![1.0_f64; ir_size as usize];
+        let mut out_d = vec![-42.0_f64; ir_size as usize];
+        let in_z = vec![Complex64::new(1.0, 2.0); ir_size as usize];
+        let mut out_z = vec![Complex64::new(-42.0, 7.0); ir_size as usize];
+
+        assert_eq!(
+            unsafe {
+                spir_ir2dlr_dd(
+                    ir,
+                    ptr::null(),
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    in_d.as_ptr(),
+                    out_d.as_mut_ptr(),
+                )
+            },
+            SPIR_NOT_SUPPORTED,
+            "ir2dlr_dd on IR, stat {statistics}"
+        );
+        assert!(out_d.iter().all(|&x| x == -42.0));
+
+        assert_eq!(
+            unsafe {
+                spir_ir2dlr_zz(
+                    ir,
+                    ptr::null(),
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    in_z.as_ptr(),
+                    out_z.as_mut_ptr(),
+                )
+            },
+            SPIR_NOT_SUPPORTED,
+            "ir2dlr_zz on IR, stat {statistics}"
+        );
+        assert!(out_z.iter().all(|&x| x == Complex64::new(-42.0, 7.0)));
+
+        assert_eq!(
+            unsafe {
+                spir_dlr2ir_dd(
+                    ir,
+                    ptr::null(),
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    in_d.as_ptr(),
+                    out_d.as_mut_ptr(),
+                )
+            },
+            SPIR_NOT_SUPPORTED,
+            "dlr2ir_dd on IR, stat {statistics}"
+        );
+        assert!(out_d.iter().all(|&x| x == -42.0));
+
+        assert_eq!(
+            unsafe {
+                spir_dlr2ir_zz(
+                    ir,
+                    ptr::null(),
+                    SPIR_ORDER_COLUMN_MAJOR,
+                    1,
+                    dims.as_ptr(),
+                    0,
+                    in_z.as_ptr(),
+                    out_z.as_mut_ptr(),
+                )
+            },
+            SPIR_NOT_SUPPORTED,
+            "dlr2ir_zz on IR, stat {statistics}"
+        );
+        assert!(out_z.iter().all(|&x| x == Complex64::new(-42.0, 7.0)));
+
+        unsafe { spir_basis_release(dlr) };
+        unsafe { spir_basis_release(ir) };
+    }
+    unsafe { spir_kernel_release(kernel) };
+}

@@ -154,7 +154,9 @@ fn moment_row_work(
 /// # Errors
 /// [`Error::ShapeMismatch`] for inconsistent shapes,
 /// [`Error::InvalidParameter`] for a grid that is not finite, increasing,
-/// uniform and non-negative or invalid parameters, and ESPRIT errors.
+/// uniform and non-negative or invalid parameters,
+/// [`Error::DecompositionFailed`] if contour quadrature does not converge, and
+/// ESPRIT errors.
 pub fn mini_pole(
     g_w: &TypedTensor<C64>,
     w: &[f64],
@@ -365,14 +367,14 @@ pub(crate) fn mini_pole_with_exec_inner(
             |k, c| {
                 on_task();
                 let f = |x: f64| head(c, w_m + dw_h * x.sin());
-                let v = oscillatory(&f, -0.5 * PI, 0.5 * PI, (k + 1) as f64, k & 1 == 0, qerr);
-                if k & 1 == 0 {
+                let v = oscillatory(&f, -0.5 * PI, 0.5 * PI, (k + 1) as f64, k & 1 == 0, qerr)?;
+                Ok(if k & 1 == 0 {
                     v * C64::new(0.0, 1.0 / PI)
                 } else {
                     v / PI
-                }
+                })
             },
-        );
+        )?;
         (&generic, h, nk)
     } else {
         // Complex poles for the data in [iω_max, i∞).
@@ -404,25 +406,25 @@ pub(crate) fn mini_pole_with_exec_inner(
         let theta0 = (w_min / w[nw - 1]).asin();
         let (ha, hb) = (theta0 + 1e-12, 0.5 * PI);
         let (ta, tb) = (1e-6, theta0 - 1e-12);
-        let integral = |f: &dyn Fn(f64) -> C64, a: f64, b: f64, k: usize| {
+        let integral = |f: &dyn Fn(f64) -> C64, a: f64, b: f64, k: usize| -> Result<C64> {
             oscillatory(f, a, b, (k + 1) as f64, k & 1 == 0, qerr)
         };
         // cal_hk_gapless_symmetric_indiv on one function
-        let sym = |gf: &dyn Fn(f64) -> C64, k: usize, a: f64, b: f64| -> C64 {
+        let sym = |gf: &dyn Fn(f64) -> C64, k: usize, a: f64, b: f64| -> Result<C64> {
             if k & 1 == 0 {
                 let f = |x: f64| C64::new(gf(w_min / x.sin()).im, 0.0);
-                integral(&f, a, b, k) * (-2.0 / PI)
+                Ok(integral(&f, a, b, k)? * (-2.0 / PI))
             } else {
                 let f = |x: f64| C64::new(gf(w_min / x.sin()).re, 0.0);
-                integral(&f, a, b, k) * (2.0 / PI)
+                Ok(integral(&f, a, b, k)? * (2.0 / PI))
             }
         };
-        let raw_int = |gf: &dyn Fn(f64) -> C64, k: usize, a: f64, b: f64| -> C64 {
+        let raw_int = |gf: &dyn Fn(f64) -> C64, k: usize, a: f64, b: f64| -> Result<C64> {
             let f = |x: f64| gf(w_min / x.sin());
             integral(&f, a, b, k)
         };
-        let sym_hk = |c: usize, k: usize| -> C64 {
-            sym(&|x| head(c, x), k, ha, hb) + sym(&|x| tail(c, x), k, ta, tb)
+        let sym_hk = |c: usize, k: usize| -> Result<C64> {
+            Ok(sym(&|x| head(c, x), k, ha, hb)? + sym(&|x| tail(c, x), k, ta, tb)?)
         };
         let m_gapless = avg_m.saturating_add(r_sub);
         let (h, nk) = if params.g_symmetric {
@@ -436,36 +438,36 @@ pub(crate) fn mini_pole_with_exec_inner(
                     on_task();
                     sym_hk(c, k)
                 },
-            )
+            )?
         } else {
             let pairs: Vec<(usize, usize)> = (0..n_orb)
                 .flat_map(|i| (i..n_orb).map(move |j| (i, j)))
                 .collect();
             moments_rows(params.k_max, d, cutoff, |k| {
                 let mut row = vec![C64::new(0.0, 0.0); d];
-                let eval_pair = |pair_idx: usize| {
+                let eval_pair = |pair_idx: usize| -> Result<(usize, C64, usize, C64)> {
                     on_task();
                     let (i, j) = pairs[pair_idx];
                     let c1 = i + n_orb * j;
                     let c2 = j + n_orb * i;
                     if i == j {
-                        let v = sym_hk(c1, k);
-                        (c1, v, c2, v)
+                        let v = sym_hk(c1, k)?;
+                        Ok((c1, v, c2, v))
                     } else {
-                        let h1 = raw_int(&|x| head(c1, x), k, ha, hb)
-                            + raw_int(&|x| tail(c1, x), k, ta, tb);
-                        let h2 = raw_int(&|x| head(c2, x), k, ha, hb)
-                            + raw_int(&|x| tail(c2, x), k, ta, tb);
+                        let h1 = raw_int(&|x| head(c1, x), k, ha, hb)?
+                            + raw_int(&|x| tail(c1, x), k, ta, tb)?;
+                        let h2 = raw_int(&|x| head(c2, x), k, ha, hb)?
+                            + raw_int(&|x| tail(c2, x), k, ta, tb)?;
                         let (v1, v2) = if k & 1 == 0 {
                             let f = C64::new(0.0, 1.0 / PI);
                             (f * (h1 - h2.conj()), f * (h2 - h1.conj()))
                         } else {
                             ((h1 + h2.conj()) / PI, (h2 + h1.conj()) / PI)
                         };
-                        (c1, v1, c2, v2)
+                        Ok((c1, v1, c2, v2))
                     }
                 };
-                let pair_vals: Vec<_> = if pairs.len() <= 1 {
+                let pair_vals: Vec<Result<_>> = if pairs.len() <= 1 {
                     (0..pairs.len()).map(eval_pair).collect()
                 } else {
                     let row_work = moment_row_work(pairs.len(), k, 0.5 * PI, m_gapless, 4);
@@ -473,12 +475,13 @@ pub(crate) fn mini_pole_with_exec_inner(
                         eval_pair(pair_idx)
                     })
                 };
-                for (c1, v1, c2, v2) in pair_vals {
+                for res in pair_vals {
+                    let (c1, v1, c2, v2) = res?;
                     row[c1] = v1;
                     row[c2] = v2;
                 }
-                row
-            })
+                Ok(row)
+            })?
         };
         (&gapless, h, nk)
     };
@@ -597,13 +600,15 @@ fn moments_with_exec(
     cutoff: f64,
     mut exec: Exec<'_>,
     row_work: impl Fn(usize) -> usize,
-    f: impl Fn(usize, usize) -> C64 + Sync,
-) -> (Vec<C64>, usize) {
+    f: impl Fn(usize, usize) -> Result<C64> + Sync,
+) -> Result<(Vec<C64>, usize)> {
     moments_rows(k_max, d, cutoff, |k| {
         if d <= 1 {
             (0..d).map(|c| f(k, c)).collect()
         } else {
             parallel::map_on_pool(exec.reborrow(), d, row_work(k), |c, _| f(k, c))
+                .into_iter()
+                .collect()
         }
     })
 }
@@ -612,11 +617,11 @@ fn moments_rows(
     k_max: usize,
     d: usize,
     cutoff: f64,
-    mut f: impl FnMut(usize) -> Vec<C64>,
-) -> (Vec<C64>, usize) {
+    mut f: impl FnMut(usize) -> Result<Vec<C64>>,
+) -> Result<(Vec<C64>, usize)> {
     let mut rows: Vec<Vec<C64>> = Vec::new();
     for k in 0..k_max {
-        rows.push(f(k));
+        rows.push(f(k)?);
         if k >= 1 && (0..d).all(|c| rows[k][c].norm() < cutoff && rows[k - 1][c].norm() < cutoff) {
             break;
         }
@@ -628,5 +633,5 @@ fn moments_rows(
             h[k + nk * c] = row[c];
         }
     }
-    (h, nk)
+    Ok((h, nk))
 }

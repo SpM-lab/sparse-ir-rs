@@ -1969,12 +1969,12 @@ fn basis_with_regularizer(statistics: i32, regularizer: &Funcs) -> StatusCode {
     status
 }
 
-/// The regularizer is evaluated at omega_max / 2 for validity. A τ function
-/// whose domain [-β, β] does not contain that point, or an ω function whose
-/// knots do not, panicked there (SPIR_INTERNAL_ERROR, -7); it is an invalid
-/// argument now. Matsubara functions are not evaluated, as before.
+/// `spir_basis_new_from_sve_and_regularizer` ignores `regularizer_funcs` (and
+/// `conv_radius`) and builds the kernel selected by `ypower`, without
+/// evaluating `regularizer_funcs` at `omega_max / 2` (#369 item 3). Passing a
+/// NULL `regularizer_funcs` still returns `SPIR_INVALID_ARGUMENT`.
 #[test]
-fn basis_new_from_sve_and_regularizer_rejects_a_regularizer_undefined_at_half_of_wmax() {
+fn basis_new_from_sve_and_regularizer_ignores_regularizer_domain_and_rejects_null() {
     // v on [-1, 1]: beta = 10, omega_max = 1
     let mut status = SPIR_INTERNAL_ERROR;
     let kernel = unsafe { spir_logistic_kernel_new(10.0, &mut status) };
@@ -1999,19 +1999,43 @@ fn basis_new_from_sve_and_regularizer_rejects_a_regularizer_undefined_at_half_of
         let v = get_funcs(fx.basis, spir_basis_get_v);
         let uhat = get_funcs(fx.basis, spir_basis_get_uhat);
         let dlr_u = get_funcs(fx.dlr, spir_basis_get_u);
-        for (name, regularizer, expected) in [
-            ("u on [-1, 1]", &u, SPIR_INVALID_ARGUMENT),
-            ("DLR u on [-1, 1]", &dlr_u, SPIR_INVALID_ARGUMENT),
-            ("v on [-1, 1]", &narrow_v, SPIR_INVALID_ARGUMENT),
-            ("v on [-10, 10]", &v, SPIR_COMPUTATION_SUCCESS),
-            ("uhat", &uhat, SPIR_COMPUTATION_SUCCESS),
+        for (name, regularizer) in [
+            ("u on [-1, 1]", &u),
+            ("DLR u on [-1, 1]", &dlr_u),
+            ("v on [-1, 1]", &narrow_v),
+            ("v on [-10, 10]", &v),
+            ("uhat", &uhat),
         ] {
             assert_eq!(
                 basis_with_regularizer(statistics, regularizer),
-                expected,
+                SPIR_COMPUTATION_SUCCESS,
                 "{name}, statistics {statistics}"
             );
         }
+
+        // NULL regularizer_funcs is still rejected as SPIR_INVALID_ARGUMENT.
+        let mut st = SPIR_INTERNAL_ERROR;
+        let sve = unsafe { spir_sve_result_new(kernel, EPS, -1, -1, SPIR_TWORK_AUTO, &mut st) };
+        assert_eq!(st, SPIR_COMPUTATION_SUCCESS);
+        let mut st = SPIR_INTERNAL_ERROR;
+        let basis = unsafe {
+            spir_basis_new_from_sve_and_regularizer(
+                statistics,
+                BETA,
+                WMAX,
+                EPS,
+                BETA * WMAX,
+                0,
+                0.0,
+                sve,
+                ptr::null(),
+                -1,
+                &mut st,
+            )
+        };
+        assert_eq!(st, SPIR_INVALID_ARGUMENT, "null regularizer, {statistics}");
+        assert!(basis.is_null());
+        unsafe { spir_sve_result_release(sve) };
     }
     drop(narrow_v);
     unsafe { spir_basis_release(narrow) };

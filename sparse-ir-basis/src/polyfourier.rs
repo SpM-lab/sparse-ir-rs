@@ -1025,12 +1025,11 @@ pub(crate) fn pair_sampling_points<S: StatisticsType + 'static>(
     } else {
         0
     };
-    let selected_pairs = select_pairs(&pairs, &fixed, n_extra);
-    if first + 2 * selected_pairs.len() < n_points {
+    let (selected_pairs, rank) = select_pairs(&pairs, &fixed, n_extra);
+    if rank < n_points {
         return Err(Error::DecompositionFailed {
             reason: format!(
-                "the functions have rank {} below {n_points} on the candidate frequencies",
-                first + 2 * selected_pairs.len()
+                "the functions have rank {rank} below {n_points} on the candidate frequencies"
             ),
         });
     }

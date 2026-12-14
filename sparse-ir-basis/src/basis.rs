@@ -85,6 +85,20 @@ where
     _phantom: std::marker::PhantomData<S>,
 }
 
+/// Check that `beta` exactly matches the kernel's fixed inverse temperature, if any.
+fn check_kernel_beta<K: BasisKernel>(kernel: &K, beta: f64) -> Result<(), Error> {
+    if let Some(expected) = kernel.fixed_beta()
+        && beta != expected
+    {
+        return Err(Error::InvalidParameter {
+            name: "beta",
+            value: format!("{beta:?}"),
+            reason: format!("must match the kernel's beta = {expected:?}"),
+        });
+    }
+    Ok(())
+}
+
 /// Check that `sve_result` is an SVE on the domain `[xmin, xmax] × [ymin, ymax]`
 /// of `kernel` (up to 1e-12, as from `spir_sve_result_from_matrix`)
 fn check_kernel_domain<K: KernelProperties>(
@@ -321,6 +335,8 @@ where
     /// # Errors
     ///
     /// * [`Error::InvalidParameter`] if `beta` is not positive and finite,
+    ///   `beta` does not match `kernel.fixed_beta()` (when set, e.g. for
+    ///   [`LogisticKernelWindowed`](crate::kernel::LogisticKernelWindowed)),
     ///   `epsilon` is not in (0, 1), or `max_size` is `Some(0)`. These are
     ///   checked before the SVE is computed.
     /// * The errors of [`crate::sve::compute_sve`]: [`Error::NonFiniteInput`] if the
@@ -354,6 +370,7 @@ where
     ) -> Result<Self, Error> {
         // Validate before the (expensive) SVE
         require_positive_finite("beta", beta)?;
+        check_kernel_beta(&kernel, beta)?;
         require_accuracy("epsilon", epsilon)?;
         require_nonzero_size("max_size", max_size)?;
 
@@ -409,6 +426,8 @@ where
     /// # Errors
     ///
     /// * [`Error::InvalidParameter`] if `beta` is not positive and finite,
+    ///   `beta` does not match `kernel.fixed_beta()` (when set, e.g. for
+    ///   [`LogisticKernelWindowed`](crate::kernel::LogisticKernelWindowed)),
     ///   `epsilon` is not in [0, 1) (0 keeps every singular value), `max_size`
     ///   is `Some(0)`, or `sve_result` is not an SVE on the kernel's domain
     ///   `[xmin, xmax] × [ymin, ymax]`
@@ -423,6 +442,7 @@ where
         max_size: Option<usize>,
     ) -> Result<Self, Error> {
         require_positive_finite("beta", beta)?;
+        check_kernel_beta(&kernel, beta)?;
         require_threshold("epsilon", epsilon)?;
         require_nonzero_size("max_size", max_size)?;
         check_kernel_domain(&kernel, &sve_result)?;

@@ -54,6 +54,18 @@ pub trait BasisKernel: ExpandableKernel + KernelProperties {
     /// centrosymmetric kernel; named apart from it so that both traits can
     /// be in scope)
     fn kernel_lambda(&self) -> f64;
+
+    /// Inverse temperature β fixed when the kernel was constructed, if any.
+    ///
+    /// Dimensionless kernels return `None`. Kernels built from physical
+    /// parameters (such as [`LogisticKernelWindowed::from_physical`]) return
+    /// `Some(beta)`, and
+    /// [`FiniteTempBasis::new`](crate::basis::FiniteTempBasis::new) /
+    /// [`FiniteTempBasis::from_sve_result`](crate::basis::FiniteTempBasis::from_sve_result)
+    /// reject a different `beta`.
+    fn fixed_beta(&self) -> Option<f64> {
+        None
+    }
 }
 
 impl<K> BasisKernel for K
@@ -190,6 +202,8 @@ impl CentrosymmKernel for LogisticKernel {
 pub struct LogisticKernelWindowed {
     /// The kernel on the symmetric domain, whose formula this one shares
     logistic: LogisticKernel,
+    /// Inverse temperature β passed to [`Self::from_physical`]
+    beta: f64,
     ymin: f64,
     ymax: f64,
 }
@@ -197,6 +211,11 @@ pub struct LogisticKernelWindowed {
 impl LogisticKernelWindowed {
     /// Create the kernel for inverse temperature `beta` and the frequency
     /// window `[omega_min, omega_max]`
+    ///
+    /// Keeps `beta` so that [`FiniteTempBasis::new`](crate::basis::FiniteTempBasis::new)
+    /// and [`FiniteTempBasis::from_sve_result`](crate::basis::FiniteTempBasis::from_sve_result)
+    /// reject a mismatched inverse temperature instead of silently rescaling
+    /// the frequency window.
     ///
     /// # Errors
     ///
@@ -218,6 +237,7 @@ impl LogisticKernelWindowed {
         require_positive_finite("beta * max(|omega_min|, |omega_max|)", lambda)?;
         Ok(Self {
             logistic: LogisticKernel { lambda },
+            beta,
             ymin: omega_min / wmax,
             ymax: omega_max / wmax,
         })
@@ -226,6 +246,11 @@ impl LogisticKernelWindowed {
     /// Get the cutoff parameter Λ = β·wmax with wmax = max(|ωmin|, |ωmax|)
     pub fn lambda(&self) -> f64 {
         self.logistic.lambda
+    }
+
+    /// Get the inverse temperature β passed to [`Self::from_physical`]
+    pub fn beta(&self) -> f64 {
+        self.beta
     }
 }
 
@@ -270,6 +295,10 @@ impl ExpandableKernel for LogisticKernelWindowed {}
 impl BasisKernel for LogisticKernelWindowed {
     fn kernel_lambda(&self) -> f64 {
         self.lambda()
+    }
+
+    fn fixed_beta(&self) -> Option<f64> {
+        Some(self.beta)
     }
 }
 

@@ -327,8 +327,14 @@ contains
       basis = c_spir_basis_new_from_sve_and_regularizer(SPIR_STATISTICS_FERMIONIC, &
          1.0_c_double, 10.0_c_double, 1.0e-6_c_double, 10.0_c_double, 0_c_int, &
          0.0_c_double, sve, u, -1_c_int, c_loc(status))
-      call check(status, INVALID_ARGUMENT, "a regularizer undefined at omega_max / 2")
-      call check_null(basis, "a regularizer undefined at omega_max / 2")
+      call check(status, SUCCESS, "regularizer_funcs is ignored when non-null")
+      call c_spir_basis_release(basis)
+
+      basis = c_spir_basis_new_from_sve_and_regularizer(SPIR_STATISTICS_FERMIONIC, &
+         1.0_c_double, 10.0_c_double, 1.0e-6_c_double, 10.0_c_double, 0_c_int, &
+         0.0_c_double, sve, c_null_ptr, -1_c_int, c_loc(status))
+      call check(status, INVALID_ARGUMENT, "null regularizer_funcs")
+      call check_null(basis, "null regularizer_funcs")
 
       call c_spir_sve_result_release(sve)
       call c_spir_kernel_release(k10)

@@ -333,11 +333,12 @@ pub unsafe extern "C" fn spir_basis_new_threadpool(
     unsafe { new_handle(status, build) }
 }
 
-/// Create a finite temperature basis from SVE result and custom regularizer function
+/// Create a finite temperature basis from a pre-computed SVE result
 ///
-/// This function creates a basis from a pre-computed SVE result and a custom
-/// regularizer function. The regularizer function is used to scale the basis
-/// functions in the frequency domain.
+/// The kernel and its built-in regularizer are determined solely by `ypower`:
+/// 0 selects `LogisticKernel` and 1 selects `RegularizedBoseKernel`. Both
+/// `conv_radius` and `regularizer_funcs` are currently ignored (except that
+/// `regularizer_funcs` must be non-NULL for C ABI compatibility).
 ///
 /// # Arguments
 /// * `statistics` - 0 for Bosonic, 1 for Fermionic
@@ -347,9 +348,9 @@ pub unsafe extern "C" fn spir_basis_new_threadpool(
 /// * `lambda` - Kernel parameter Λ = β * ωmax (must be > 0)
 /// * `ypower` - Power of y in kernel: 0 for `LogisticKernel`, 1 for `RegularizedBoseKernel`.
 ///              Other values return `SPIR_INVALID_ARGUMENT`.
-/// * `conv_radius` - Convergence radius for Fourier transform (currently unused)
+/// * `conv_radius` - Currently ignored (kept for C ABI compatibility)
 /// * `sve` - Pre-computed SVE result (must not be NULL)
-/// * `regularizer_funcs` - Custom regularizer function (must not be NULL)
+/// * `regularizer_funcs` - Currently ignored (must not be NULL for C ABI compatibility)
 /// * `max_size` - Maximum basis size (-1 for no limit)
 /// * `status` - Pointer to store status code
 ///
@@ -362,19 +363,15 @@ pub unsafe extern "C" fn spir_basis_new_threadpool(
 ///     `lambda` is not positive and finite, `epsilon` is 1 or more,
 ///     `max_size` is 0, `lambda` differs from `beta * omega_max` by more
 ///     than `1e-10 * max(|lambda|, |beta * omega_max|, 1)` (a relative
-///     1e-10 with an absolute floor), `sve` is not an SVE on [-1, 1] × [-1, 1], or
-///     `regularizer_funcs` holds τ or ω functions that are not defined at
-///     `omega_max / 2`, the point at which they are evaluated for validity
-///     (e.g. the u of a basis whose β is less than `omega_max / 2`)
+///     1e-10 with an absolute floor), or `sve` is not an SVE on [-1, 1] × [-1, 1]
 ///   - `SPIR_NOT_SUPPORTED` (-5) if `ypower` is 1 (`RegularizedBoseKernel`)
 ///     and `statistics` is fermionic: that kernel supports bosonic statistics
 ///     only
 ///   - `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
 ///
 /// # Note
-/// The kernel type is determined by `ypower`: 0 selects `LogisticKernel`, 1 selects
-/// `RegularizedBoseKernel`. The regularizer function is evaluated for validity but
-/// the custom weight is not yet fully integrated into basis construction.
+/// Both `conv_radius` and `regularizer_funcs` are ignored: the basis always
+/// uses the built-in kernel and regularizer selected by `ypower`.
 ///
 /// # Safety
 /// The caller must ensure `status` is a valid pointer.
@@ -393,9 +390,11 @@ pub unsafe extern "C" fn spir_basis_new_from_sve_and_regularizer(
     status: *mut StatusCode,
 ) -> *mut spir_basis {
     let build = || {
-        // SAFETY: `sve` and `regularizer_funcs` are each null or, by the C
-        // contract, aligned live handles.
-        let (sve, regularizer) = unsafe { (obj(sve)?, obj(regularizer_funcs)?) };
+        // SAFETY: `sve` is null or, by the C contract, an aligned live handle.
+        let sve = unsafe { obj(sve)? };
+        if regularizer_funcs.is_null() {
+            return Err(SPIR_INVALID_ARGUMENT);
+        }
 
         check_positive_finite(beta)?;
         check_positive_finite(omega_max)?;
@@ -417,15 +416,6 @@ pub unsafe extern "C" fn spir_basis_new_from_sve_and_regularizer(
 
         let max_size_opt = (max_size >= 0).then_some(max_size as usize);
         let sve_result = sve.inner().as_ref().clone();
-
-        // Evaluate the regularizer at a test point to check that it is
-        // defined there (the custom weight is not used in the construction
-        // yet). τ and ω functions whose domain does not contain the point
-        // are invalid arguments; Matsubara functions are not evaluated.
-        let test_omega = omega_max / 2.0;
-        if let Some(Err(e)) = regularizer.eval_continuous(test_omega) {
-            return Err(status_from(&e));
-        }
 
         // Select kernel type based on ypower:
         //   ypower == 0 => LogisticKernel
@@ -1030,7 +1020,13 @@ pub unsafe extern "C" fn spir_basis_get_uhat(
 /// * `status` - Pointer to store the status code
 ///
 /// # Returns
-/// Pointer to the basis functions object, or NULL if creation fails
+/// Pointer to the basis functions object (`spir_funcs`), or NULL on failure.
+///
+/// * `SPIR_COMPUTATION_SUCCESS` (0) on success
+/// * `SPIR_INVALID_ARGUMENT` (-6) if `b` is NULL
+/// * `SPIR_NOT_SUPPORTED` (-5) if `b` is a DLR basis (only IR bases have
+///   `uhat_full`); NULL is returned
+/// * `SPIR_INTERNAL_ERROR` (-7) if an internal panic occurs
 ///
 /// # Note
 /// The returned object must be freed using `spir_funcs_release`

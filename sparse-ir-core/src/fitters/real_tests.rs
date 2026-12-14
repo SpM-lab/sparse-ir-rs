@@ -149,3 +149,91 @@ fn fit_non_finite_matrix_is_error() {
         );
     }
 }
+
+/// Exact-zero singular values are dropped from the pseudo-inverse, and a
+/// matrix with an identically zero column (or an all-zero matrix) produces the
+/// finite minimum-norm least-squares solution instead of Inf, NaN, or
+/// rounding-amplified garbage.
+#[test]
+fn fit_singular_matrix_drops_zero_columns_and_zero_singular_values() {
+    use crate::fitters::common::pinv_rank;
+    use crate::fitters::{ComplexMatrixFitter, ComplexToRealFitter};
+
+    assert_eq!(pinv_rank(&[2.0, 1.0, 0.0], None), Ok(2));
+    assert_eq!(pinv_rank(&[0.0, 0.0], None), Ok(0));
+
+    // Real matrix with column 2 identically zero.
+    let mut a = real_matrix(N, M);
+    for i in 0..N {
+        a[[i, 2]] = 0.0;
+    }
+    let fitter = RealMatrixFitter::new(a);
+    let true_coeffs = [1.25, -0.75, 0.0, 2.5, -1.1];
+    let values = fitter.evaluate(None, &true_coeffs).unwrap();
+    let fitted = fitter.fit(None, &values).unwrap();
+    assert!(fitted.iter().all(|v| v.is_finite()), "{fitted:?}");
+    assert_eq!(fitted[2], 0.0);
+    for j in [0, 1, 3, 4] {
+        assert!(
+            (fitted[j] - true_coeffs[j]).abs() < 1e-12,
+            "col {j}: got {}, expected {}",
+            fitted[j],
+            true_coeffs[j]
+        );
+    }
+    assert!(fitter.condition_number().unwrap().is_infinite());
+
+    // All-zero real matrix: rank 0, finite zero fit.
+    let zero_fitter = RealMatrixFitter::new(Mat::<f64>::zeros([N, M]));
+    let zero_fit = zero_fitter.fit(None, &real_data(N, 0)).unwrap();
+    assert_eq!(zero_fit, vec![0.0; M]);
+    assert!(zero_fitter.condition_number().unwrap().is_infinite());
+
+    // Complex matrix with column 1 identically zero (both ComplexMatrixFitter
+    // and ComplexToRealFitter).
+    let mut z = Mat::<C64>::from_fn([N, M], |idx| {
+        let (i, j) = (idx[0] as f64, idx[1] as f64);
+        C64::new(
+            ((i + 1.0) * (j + 1.0) * 0.3).cos(),
+            ((i + 0.5) * (j + 2.0) * 0.2).sin(),
+        )
+    });
+    for i in 0..N {
+        z[[i, 1]] = C64::new(0.0, 0.0);
+    }
+    let cfitter = ComplexMatrixFitter::new(z.clone());
+    let z_coeffs = [
+        C64::new(1.0, -0.5),
+        C64::new(0.0, 0.0),
+        C64::new(-0.3, 0.8),
+        C64::new(0.4, 0.2),
+        C64::new(-0.9, -0.1),
+    ];
+    let z_vals = cfitter.evaluate(None, &z_coeffs).unwrap();
+    let z_fit = cfitter.fit(None, &z_vals).unwrap();
+    assert!(z_fit.iter().all(|v| v.is_finite()), "{z_fit:?}");
+    assert_eq!(z_fit[1], C64::new(0.0, 0.0));
+    for j in [0, 2, 3, 4] {
+        assert!(
+            (z_fit[j] - z_coeffs[j]).norm() < 1e-12,
+            "complex col {j}: got {}, expected {}",
+            z_fit[j],
+            z_coeffs[j]
+        );
+    }
+
+    let c2r = ComplexToRealFitter::new(z);
+    let r_coeffs = [1.5, 0.0, -0.8, 0.6, 0.9];
+    let c2r_vals = c2r.evaluate(None, &r_coeffs).unwrap();
+    let c2r_fit = c2r.fit(None, &c2r_vals).unwrap();
+    assert!(c2r_fit.iter().all(|v| v.is_finite()), "{c2r_fit:?}");
+    assert_eq!(c2r_fit[1], 0.0);
+    for j in [0, 2, 3, 4] {
+        assert!(
+            (c2r_fit[j] - r_coeffs[j]).abs() < 1e-12,
+            "c2r col {j}: got {}, expected {}",
+            c2r_fit[j],
+            r_coeffs[j]
+        );
+    }
+}
