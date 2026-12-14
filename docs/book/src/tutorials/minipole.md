@@ -25,6 +25,11 @@ much smaller than a DLR, it evaluates anywhere in the complex plane, and
 doubles as a tool for [analytic continuation](analytic_continuation.md). A continuous spectrum is
 represented by poles pushed below the real axis.
 
+A history of the IR, DLR and MiniPole methods, with a reproducible comparison
+of their sizes and achieved errors, is in
+[IR, DLR and MiniPole: history and comparison](https://spm-lab.github.io/sparse-ir-doc/src/history_comparison.html)
+in the sparse-IR documentation.
+
 ## What MiniPole gives you
 
 Take the semicircular density of states
