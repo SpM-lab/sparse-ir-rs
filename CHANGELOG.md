@@ -31,12 +31,14 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 - Pair Gram–Schmidt Matsubara point selection (`pivoted_pair_gram_schmidt` and
   `pair_sampling_points`) now counts only the linearly independent directions
   actually contributed by each pair (testing each column's residual against the
-  rank tolerance) and reports `Error::DecompositionFailed` when the candidate
-  rows are rank-deficient. Both the final one-vector step and the fallback when
-  no pair spans two dimensions now rank pairs by the largest individual residual
-  column norm. Default points of full-rank bases are unchanged for centrosymmetric
-  bases and when the remaining number of directions selected in pairs from
-  `uhat_full` is even; the final one-vector pair can change otherwise.
+  rank tolerance), skips oversampling when the greedy selection does not reach
+  full column rank (avoiding inverting a singular Gram matrix), and reports
+  `Error::DecompositionFailed` when the candidate rows are rank-deficient. Both
+  the final one-vector step and the fallback when no pair spans two dimensions
+  now rank pairs by the largest individual residual column norm. Default points
+  of full-rank bases are unchanged for centrosymmetric bases and when the
+  remaining number of directions selected in pairs from `uhat_full` is even; the
+  final one-vector pair can change otherwise.
 
 ### Added in the C API
 

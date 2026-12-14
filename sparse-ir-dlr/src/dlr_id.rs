@@ -325,11 +325,13 @@ impl<'a, T: GsScalar> BlockGramSchmidt<'a, T> {
 /// for the Matsubara points of bases without parity (pairs `(Re û(n), Im û(n))`,
 /// i.e. `±n`).
 ///
-/// Taking stops once `max_rank` independent vectors have been taken (counting
-/// only columns whose residual exceeds `rtol` times the largest initial column
-/// norm), or once no active pair has a residual column above that tolerance
-/// (rank exhausted). A pair column whose residual is at or below the tolerance
-/// is skipped and does not count toward the rank.
+/// Taking stops once at least `max_rank` independent vectors have been taken
+/// (counting only columns whose residual exceeds `rtol` times the largest
+/// initial column norm; in the final one-vector step both columns of the
+/// chosen pair can be independent, so the returned `rank` can exceed
+/// `max_rank` by one), or once no active pair has a residual column above that
+/// tolerance (rank exhausted). A pair column whose residual is at or below the
+/// tolerance is skipped and does not count toward the rank.
 ///
 /// Returns `(pairs, rank)`: the taken pairs (0-based, after the fixed columns)
 /// in order, and the total number of linearly independent vectors taken
