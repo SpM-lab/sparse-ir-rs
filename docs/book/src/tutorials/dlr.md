@@ -34,6 +34,11 @@ There are two ways to choose the poles. The default,
 you already work with an IR basis, `from_ir` builds a DLR from it and gives you
 the transform between the two sets of coefficients.
 
+A history of the IR, DLR and MiniPole methods, with a reproducible comparison
+of their sizes and achieved errors, is in
+[IR, DLR and MiniPole: history and comparison](https://spm-lab.github.io/sparse-ir-doc/src/history_comparison.html)
+in the sparse-IR documentation.
+
 ## A DLR without an IR basis
 
 `DiscreteLehmannRepresentation::new` picks the poles by an interpolative
