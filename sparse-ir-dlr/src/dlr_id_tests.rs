@@ -107,6 +107,19 @@ fn gram_schmidt_detects_rank() {
     assert_eq!(piv, vec![1, 0]);
 }
 
+#[test]
+fn pair_gram_schmidt_selects_largest_individual_residual() {
+    // The fixed e0 sets tol = 1e-12. Pair 0 has the larger Gram eigenvalue,
+    // but pair 1 has the largest individual residual and supplies rank 2.
+    // The second case keeps both pairs above tol to pin the ranking itself.
+    for (small, large) in [(0.9e-12, 1.1e-12), (2.0e-12, 2.5e-12)] {
+        let mut a = [1.0, 0.0, 0.0, small, 0.0, small, 0.0, large, 0.0, 0.0];
+        let (pairs, rank) = pivoted_pair_gram_schmidt(&mut a, 2, 1, 2, 1e-12, 2);
+        assert_eq!(pairs, vec![1]);
+        assert_eq!(rank, 2);
+    }
+}
+
 /// `K(τ, ω) ≈ Σ_i K(τ, ω_i) c_i(ω)` uniformly on random points not in the
 /// candidate grids.
 fn check_pole_reconstruction(lambda: f64, eps: f64) -> usize {

@@ -85,8 +85,7 @@ where
     _phantom: std::marker::PhantomData<S>,
 }
 
-/// Check that `sve_result` is an SVE on the domain `[xmin, xmax] × [ymin, ymax]`
-/// of `kernel` (up to 1e-12, as from `spir_sve_result_from_matrix`)
+/// Check that `beta` exactly matches the kernel's fixed inverse temperature, if any.
 fn check_kernel_beta<K: BasisKernel>(kernel: &K, beta: f64) -> Result<(), Error> {
     if let Some(expected) = kernel.fixed_beta()
         && beta != expected
@@ -100,6 +99,8 @@ fn check_kernel_beta<K: BasisKernel>(kernel: &K, beta: f64) -> Result<(), Error>
     Ok(())
 }
 
+/// Check that `sve_result` is an SVE on the domain `[xmin, xmax] × [ymin, ymax]`
+/// of `kernel` (up to 1e-12, as from `spir_sve_result_from_matrix`)
 fn check_kernel_domain<K: KernelProperties>(
     kernel: &K,
     sve_result: &SVEResult,

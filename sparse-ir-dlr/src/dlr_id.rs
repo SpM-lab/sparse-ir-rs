@@ -318,8 +318,10 @@ impl<'a, T: GsScalar> BlockGramSchmidt<'a, T> {
 /// columns span the largest area (determinant of their Gram matrix), the
 /// pivoted QR in blocks of two. When a single vector is still needed, or when
 /// no active pair has two linearly independent residual columns above `rtol`
-/// times the largest initial column norm, it takes the pair with the longest
-/// residual combination (largest eigenvalue of the Gram matrix) instead. Used
+/// times the largest initial column norm, it takes the pair with the largest
+/// individual residual column norm instead. Only pairs with a residual column
+/// above that tolerance are eligible; rank exhaustion is tested over all active
+/// pairs, not just the highest-scoring pair. Used
 /// for the Matsubara points of bases without parity (pairs `(Re û(n), Im û(n))`,
 /// i.e. `±n`).
 ///
@@ -360,31 +362,29 @@ pub fn pivoted_pair_gram_schmidt(
         // Pick the best active pair. When >= 2 directions are still needed,
         // prefer any pair with two independent residual columns above `tol`
         // (det / max(g00, g11) > tol^2), ranked by determinant; if every
-        // active pair is rank <= 1, rank by the largest Gram eigenvalue.
+        // active pair is rank <= 1, rank by the largest individual column norm.
         let best_pair = (0..n_pairs)
             .filter(|&p| gs.active[n_fixed + 2 * p])
-            .map(|p| {
+            .filter_map(|p| {
                 let (g00, g01, g11) = gram(&gs, p);
-                let det = (g00 * g11 - g01 * g01).max(0.0);
                 let big = g00.max(g11);
-                let half = 0.5 * (g00 + g11);
-                let eig_max = half + (half * half - det).max(0.0).sqrt();
-                let key = if !one_vector && big > tol2 && det > tol2 * big {
+                if big.sqrt() <= tol {
+                    return None;
+                }
+                let det = (g00 * g11 - g01 * g01).max(0.0);
+                let key = if !one_vector && det > tol2 * big {
                     (true, det)
                 } else {
-                    (false, eig_max)
+                    (false, big)
                 };
-                (p, key)
+                Some((p, key))
             })
             .max_by(|(_, a), (_, b)| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
         let Some((p, _)) = best_pair else {
-            break; // no pair left
+            break; // no active pair has a residual column above tol
         };
         let first = n_fixed + 2 * p;
         let (g00, _, g11) = gram(&gs, p);
-        if gs.nrm0 == 0.0 || g00.max(g11).sqrt() <= tol {
-            break; // rank exhausted
-        }
         // Take the larger-norm column first for numerical stability when the
         // pair is nearly collinear or one column vanishes.
         let (c0, c1) = if g00 >= g11 {
