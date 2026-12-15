@@ -299,8 +299,10 @@ fn matsubara_index_at_or_above(n_min: i64, zeta: i64) -> i64 {
 /// measured before the fix at <= 1.3e-8 relative for LogisticKernel up to
 /// Lambda = 1e3, and at <= 6.1e-10 for RegularizedBoseKernel at Lambda = 10.
 /// With `n_asymp = max(40*Lambda, 1000, 10/dx_min)` (#421),
-/// `RegularizedBoseKernel` also stays within `ASYMPTOTIC_VS_EXACT_RTOL` at
-/// smaller (`Lambda = 3`) and larger (`Lambda = 100`) cutoffs.
+/// `RegularizedBoseKernel` at `Lambda = 3` and `Lambda = 100` also stays
+/// within `ASYMPTOTIC_VS_EXACT_RTOL` at the frequencies sampled around `n0`
+/// (`n0 - 4, n0 - 2, ±n0, ±(n0 + 2), 2*n0, 10*n0`), while
+/// `check_uhat_high_frequency_tail` verifies the `1/nu` tail at `±1e6, ±1e8`.
 /// A wrong parity in the moments instead puts the asymptotic value on the
 /// other complex axis: uhat_l(n) is purely real or purely imaginary,
 /// depending on the parity of u_l and on the statistics, so the relative
@@ -331,6 +333,10 @@ where
         .copied()
         .fold(f64::INFINITY, f64::min);
     assert_eq!(n_asymp, basis.kernel().conv_radius().max(10.0 / dx_min));
+    assert!(
+        n_asymp >= 1000.0,
+        "n_asymp ({n_asymp}) must be at least 1000"
+    );
     let zeta = uhat[0].zeta();
     // First index on the asymptotic branch; n0 - 2 is the last exact one.
     let n0 = matsubara_index_at_or_above(n_asymp.ceil() as i64, zeta);
@@ -1569,11 +1575,12 @@ fn test_uhat_small_lambda_and_dx_min_threshold() {
         }
     }
 
-    // 2. For RegularizedBoseKernel at Lambda = 1e4, 10 / dx_min exceeds 40 * Lambda;
+    // 2. For RegularizedBoseKernel at Lambda = 100, 10 / dx_min (~8481) already
+    //    exceeds 40 * Lambda (4000) without needing a heavy Lambda = 1e4 SVE;
     //    at the first asymptotic frequency, the asymptotic model must agree with
     //    the exact inner transform.
     let rb_basis = FiniteTempBasis::<_, Bosonic>::new(
-        RegularizedBoseKernel::new(1e4).unwrap(),
+        RegularizedBoseKernel::new(100.0).unwrap(),
         beta,
         Some(1e-10),
         None,
@@ -1586,12 +1593,15 @@ fn test_uhat_small_lambda_and_dx_min_threshold() {
         .fold(f64::INFINITY, f64::min);
     assert!(
         10.0 / dx_min > rb_basis.kernel().conv_radius(),
-        "expected 10/dx_min ({}) > conv_radius ({}) for RegularizedBoseKernel(1e4)",
+        "expected 10/dx_min ({}) > conv_radius ({}) for RegularizedBoseKernel(100)",
         10.0 / dx_min,
         rb_basis.kernel().conv_radius()
     );
     assert_eq!(rb_basis.uhat().n_asymp(), 10.0 / dx_min);
-    let n0 = matsubara_index_at_or_above(rb_basis.uhat().n_asymp().ceil() as i64, 0);
+    let n0 = matsubara_index_at_or_above(
+        rb_basis.uhat().n_asymp().ceil() as i64,
+        rb_basis.uhat()[0].zeta(),
+    );
     for l in [0, rb_basis.size() / 2, rb_basis.size() - 1] {
         let ft = &rb_basis.uhat()[l];
         let exact = ft.compute_unl_inner(&ft.poly, n0);
@@ -1599,7 +1609,7 @@ fn test_uhat_small_lambda_and_dx_min_threshold() {
         let scale = exact.norm() + 1.0 / n0 as f64;
         assert!(
             (asymp - exact).norm() <= 1e-9 * scale,
-            "RegularizedBoseKernel(1e4), l = {l}, n = {n0}: |asymp - exact| / scale = {:.3e}",
+            "RegularizedBoseKernel(100), l = {l}, n = {n0}: |asymp - exact| / scale = {:.3e}",
             (asymp - exact).norm() / scale
         );
     }

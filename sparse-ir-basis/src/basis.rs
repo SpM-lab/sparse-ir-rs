@@ -502,7 +502,7 @@ where
         // for built-in kernels) and the frequency resolves the smallest segment
         // on [-1, 1] (n * dx_min >= 10); RegularizedBoseKernel segments shrink
         // faster than 1/Lambda, so 10 / dx_min can exceed conv_radius.
-        let n_asymp = compute_n_asymp(kernel.conv_radius(), sve_result.u().polys()[0].delta_x());
+        let n_asymp = compute_n_asymp(kernel.conv_radius(), &x_widths);
 
         // Create statistics marker instance using Default trait
         // S is a zero-sized type (ZST) like Fermionic or Bosonic
@@ -1209,7 +1209,15 @@ pub(crate) fn default_sampling_points(
 /// Propagates `NaN` from either `conv_rad` or any entry of `delta_x`, and
 /// preserves negative `conv_rad` so `PiecewiseLegendreFT::new` rejects invalid
 /// thresholds instead of silently replacing them with `10 / dx_min`.
+/// Callers must pass non-empty, strictly positive segment widths (checked with
+/// `debug_assert!`); in release builds a zero width yields `+INFINITY` (which
+/// `PiecewiseLegendreFT::new` accepts and disables the asymptotic model) and an
+/// empty slice or negative width falls back to `conv_rad`.
 pub(crate) fn compute_n_asymp(conv_rad: f64, delta_x: &[f64]) -> f64 {
+    debug_assert!(
+        !delta_x.is_empty() && delta_x.iter().all(|&dx| dx.is_nan() || dx > 0.0),
+        "compute_n_asymp expects non-empty strictly positive segment widths, got {delta_x:?}"
+    );
     let dx_min = delta_x.iter().copied().fold(f64::INFINITY, |a, b| {
         if a.is_nan() || b.is_nan() {
             f64::NAN
