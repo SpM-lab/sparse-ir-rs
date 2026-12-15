@@ -7,6 +7,12 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Changed
 
+- Release builds no longer carry debug information: the workspace
+  `[profile.release]` sets `debug = false` and `strip = "debuginfo"`. The Linux
+  `libsparse_ir_capi.so` distributed by libsparseir_jll was 478.8 MB for that
+  reason; the strip is done by Cargo itself, so it also holds for a build that
+  sets `CARGO_PROFILE_RELEASE_DEBUG` (the Yggdrasil recipe did). Exported
+  `spir_*` symbols are kept (#422).
 - `SVEResult::from_discretized_matrix` (and `spir_sve_result_from_matrix` in
   the C API) now canonicalizes singular-function signs so that
   `u[l](xmax) >= 0`, matching `compute_sve` and
