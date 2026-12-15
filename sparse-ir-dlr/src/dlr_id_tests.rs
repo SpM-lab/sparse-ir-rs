@@ -149,10 +149,10 @@ fn pair_gram_schmidt_one_vector_fallback_scans_all_active_pairs() {
     assert_eq!(pairs, vec![0, 2]);
     assert_eq!(rank, 2);
 
-    // Multi-vector step (max_rank = 3, taken = 1): pair 0 has positive
-    // determinant from two orthogonal columns below tol, while pair 1 has
-    // det = 0 with one column above tol. Pair 0 must be excluded so pair 1
-    // supplies rank 2 instead of stopping at rank 1.
+    // Multi-vector step (max_rank = 3, taken = 1): pins raw determinant
+    // ranking followed by an early stop, not a filter-removal test. Pair 0
+    // has a positive determinant from two orthogonal columns both below tol
+    // and wins the determinant ranking, which would stop selection at rank 1.
     let mut a = [
         1.0, 0.0, 0.0, // fixed e0
         0.0, below, 0.0, 0.0, 0.0, below, // pair 0: det > 0, both <= tol
