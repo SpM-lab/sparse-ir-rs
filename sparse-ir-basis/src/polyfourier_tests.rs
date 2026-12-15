@@ -298,6 +298,9 @@ fn matsubara_index_at_or_above(n_min: i64, zeta: i64) -> i64 {
 /// For the functions #265 did not affect (l = 0, 3 mod 4) this difference was
 /// measured before the fix at <= 1.3e-8 relative for LogisticKernel up to
 /// Lambda = 1e3, and at <= 6.1e-10 for RegularizedBoseKernel at Lambda = 10.
+/// With `n_asymp = max(40*Lambda, 1000, 10/dx_min)` (#421),
+/// `RegularizedBoseKernel` also stays within `ASYMPTOTIC_VS_EXACT_RTOL` at
+/// smaller (`Lambda = 3`) and larger (`Lambda = 100`) cutoffs.
 /// A wrong parity in the moments instead puts the asymptotic value on the
 /// other complex axis: uhat_l(n) is purely real or purely imaginary,
 /// depending on the parity of u_l and on the statistics, so the relative
@@ -472,15 +475,21 @@ fn test_uhat_asymptotic_branch_logistic_bosonic() {
 
 #[test]
 fn test_uhat_asymptotic_branch_regularized_bose() {
-    let basis = FiniteTempBasis::<_, Bosonic>::new(
-        RegularizedBoseKernel::new(10.0).unwrap(),
-        10.0,
-        Some(1e-10),
-        None,
-    )
-    .unwrap();
-    check_asymptotic_branch_matches_exact(&basis);
-    check_uhat_high_frequency_tail(&basis);
+    for (lambda, beta, epsilon) in [
+        (3.0, 10.0, 1e-10),
+        (10.0, 10.0, 1e-10),
+        (100.0, 10.0, 1e-10),
+    ] {
+        let basis = FiniteTempBasis::<_, Bosonic>::new(
+            RegularizedBoseKernel::new(lambda).unwrap(),
+            beta,
+            Some(epsilon),
+            None,
+        )
+        .unwrap();
+        check_asymptotic_branch_matches_exact(&basis);
+        check_uhat_high_frequency_tail(&basis);
+    }
 }
 
 /// Functions without a parity (symm = 0, as from the full-domain SVE) have
@@ -1323,15 +1332,18 @@ fn quadrature_uhat(u: &PiecewiseLegendrePoly, beta: f64, n: i64) -> Complex64 {
     total
 }
 
-/// Regression test for #421 reproducing the issue's relative-error table at
+/// Regression test for #421 reproducing the issue's error table at
 /// `Lambda = 0.01, 0.1, 1.0` (`beta = 1`, `epsilon = 1e-12`, bosonic
-/// `LogisticKernel`, `n = 2, 4, 10, 40`).
+/// `LogisticKernel`, `n = 0, 2, 4, 10, 40`).
 ///
-/// With the old `n_asymp = 40 * Lambda`, all four frequencies took the
-/// asymptotic power model at `Lambda = 0.01` and `0.1`, giving worst relative
-/// errors of `9.3e-3` and `1.3e-7`. With `n_asymp = max(40*Lambda, 1000, 10/dx_min)`,
-/// every frequency below `1000` uses the exact segment-wise transform and
-/// agrees with quadrature to machine precision.
+/// For each mode `l`, errors are measured relative to the largest reference
+/// value over the sampled frequencies (`max_n |U_hat_l(i nu_n)|`), matching the
+/// definition in #421 ("relative to max |Û_l|"). With the old
+/// `n_asymp = 40 * Lambda`, all nonzero frequencies took the asymptotic power
+/// model at `Lambda = 0.01` and `0.1`, giving worst errors of `9.3e-3` and
+/// `1.3e-7`. With `n_asymp = max(40*Lambda, 1000, 10/dx_min)`, every frequency
+/// below `1000` uses the exact segment-wise transform and agrees with
+/// quadrature within `1e-13` relative to `max_n |U_hat_l|`.
 #[test]
 fn test_uhat_small_lambda_logistic_bosonic_error_table() {
     let beta = 1.0;
@@ -1361,7 +1373,7 @@ fn test_uhat_small_lambda_logistic_bosonic_error_table() {
             uhat.n_asymp()
         );
 
-        let mut worst_rel_err = 0.0_f64;
+        let mut worst_err_over_max = 0.0_f64;
         for l in 0..basis.size() {
             let refs: Vec<Complex64> = ns
                 .iter()
@@ -1372,18 +1384,19 @@ fn test_uhat_small_lambda_logistic_bosonic_error_table() {
 
             for (&n, &exact) in ns.iter().zip(&refs) {
                 let got = uhat[l].evaluate_at_n(n).unwrap();
-                let rel_err = (got - exact).norm() / max_ref;
-                worst_rel_err = worst_rel_err.max(rel_err);
+                let err_over_max = (got - exact).norm() / max_ref;
+                worst_err_over_max = worst_err_over_max.max(err_over_max);
                 assert!(
-                    rel_err <= tol,
-                    "Lambda = {lambda}, l = {l}, n = {n}: relative error {rel_err:.3e} > {tol:.1e} \
-                     (got = {got:?}, exact = {exact:?})"
+                    err_over_max <= tol,
+                    "Lambda = {lambda}, l = {l}, n = {n}: error relative to max_n |U_hat_l| is \
+                     {err_over_max:.3e} > {tol:.1e} (got = {got:?}, exact = {exact:?})"
                 );
             }
         }
         assert!(
-            worst_rel_err <= tol,
-            "Lambda = {lambda}: worst relative error {worst_rel_err:.3e} > {tol:.1e}"
+            worst_err_over_max <= tol,
+            "Lambda = {lambda}: worst error relative to max_n |U_hat_l| is \
+             {worst_err_over_max:.3e} > {tol:.1e}"
         );
     }
 
@@ -1488,10 +1501,11 @@ fn test_uhat_lambda_25_unchanged() {
     }
 }
 
-/// Check `uhat` at small `Lambda` across `LogisticKernel` (fermionic & bosonic)
-/// and `RegularizedBoseKernel` (bosonic), both below and above `n_asymp`, and
-/// verify the `10 / dx_min` term at large `Lambda` for `RegularizedBoseKernel`
-/// (matching SparseIR.jl commit 312bdca).
+/// Check `uhat` at small `Lambda` across `LogisticKernel` (fermionic) and
+/// `RegularizedBoseKernel` (bosonic), both below and above `n_asymp` (asserting
+/// error `<= 1e-12` relative to the largest reference value `max_n |U_hat_l|`
+/// over the sampled frequencies), and verify the `10 / dx_min` term at large
+/// `Lambda` for `RegularizedBoseKernel` (matching SparseIR.jl commit 312bdca).
 #[test]
 fn test_uhat_small_lambda_and_dx_min_threshold() {
     let beta = 1.0;
@@ -1520,7 +1534,8 @@ fn test_uhat_small_lambda_and_dx_min_threshold() {
                 .fold(0.0_f64, f64::max);
             assert!(
                 max_err <= 1e-12 * max_ref,
-                "Fermionic LogisticKernel Lambda = {lambda}, l = {l}: err = {:.3e}",
+                "Fermionic LogisticKernel Lambda = {lambda}, l = {l}: \
+                 error relative to max_n |U_hat_l| = {:.3e}",
                 max_err / max_ref
             );
         }
@@ -1547,7 +1562,8 @@ fn test_uhat_small_lambda_and_dx_min_threshold() {
                 .fold(0.0_f64, f64::max);
             assert!(
                 max_err <= 1e-12 * max_ref,
-                "Bosonic RegularizedBoseKernel Lambda = {lambda}, l = {l}: err = {:.3e}",
+                "Bosonic RegularizedBoseKernel Lambda = {lambda}, l = {l}: \
+                 error relative to max_n |U_hat_l| = {:.3e}",
                 max_err / max_ref
             );
         }

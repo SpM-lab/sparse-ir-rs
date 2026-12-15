@@ -502,17 +502,7 @@ where
         // for built-in kernels) and the frequency resolves the smallest segment
         // on [-1, 1] (n * dx_min >= 10); RegularizedBoseKernel segments shrink
         // faster than 1/Lambda, so 10 / dx_min can exceed conv_radius.
-        let conv_rad = kernel.conv_radius();
-        let dx_min = sve_result.u().polys()[0]
-            .delta_x()
-            .iter()
-            .copied()
-            .fold(f64::INFINITY, f64::min);
-        let n_asymp = if conv_rad.is_nan() {
-            conv_rad
-        } else {
-            conv_rad.max(10.0 / dx_min)
-        };
+        let n_asymp = compute_n_asymp(kernel.conv_radius(), sve_result.u().polys()[0].delta_x());
 
         // Create statistics marker instance using Default trait
         // S is a zero-sized type (ZST) like Fermionic or Bosonic
@@ -1212,6 +1202,28 @@ pub(crate) fn default_sampling_points(
     }
 
     Ok(x0)
+}
+
+/// Compute the Matsubara asymptotic switchover `n_asymp = max(conv_rad, 10 / dx_min)`.
+///
+/// Propagates `NaN` from either `conv_rad` or any entry of `delta_x`, and
+/// preserves negative `conv_rad` so `PiecewiseLegendreFT::new` rejects invalid
+/// thresholds instead of silently replacing them with `10 / dx_min`.
+pub(crate) fn compute_n_asymp(conv_rad: f64, delta_x: &[f64]) -> f64 {
+    let dx_min = delta_x.iter().copied().fold(f64::INFINITY, |a, b| {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.min(b)
+        }
+    });
+    if conv_rad.is_nan() || dx_min.is_nan() {
+        f64::NAN
+    } else if conv_rad < 0.0 {
+        conv_rad
+    } else {
+        conv_rad.max(10.0 / dx_min)
+    }
 }
 
 #[cfg(test)]
