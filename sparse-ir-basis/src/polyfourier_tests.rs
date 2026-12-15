@@ -4,12 +4,14 @@
 
 use crate::basis::FiniteTempBasis;
 use crate::freq::{BosonicFreq, FermionicFreq};
-use crate::kernel::{BasisKernel, LogisticKernel, RegularizedBoseKernel};
+use crate::kernel::{
+    BasisKernel, KernelProperties, LogisticKernel, LogisticKernelWindowed, RegularizedBoseKernel,
+};
 use crate::matrix::mat;
 use crate::poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
 use crate::polyfourier::{
     BosonicPiecewiseLegendreFT, FermionicPiecewiseLegendreFT, FermionicPiecewiseLegendreFTVector,
-    PiecewiseLegendreFT,
+    PiecewiseLegendreFT, PiecewiseLegendreFTVector,
 };
 use crate::special_functions::spherical_bessel_j;
 use crate::traits::{Bosonic, Fermionic, Statistics, StatisticsType};
@@ -296,9 +298,6 @@ fn matsubara_index_at_or_above(n_min: i64, zeta: i64) -> i64 {
 /// For the functions #265 did not affect (l = 0, 3 mod 4) this difference was
 /// measured before the fix at <= 1.3e-8 relative for LogisticKernel up to
 /// Lambda = 1e3, and at <= 6.1e-10 for RegularizedBoseKernel at Lambda = 10.
-/// (For RegularizedBoseKernel the agreement degrades away from Lambda = 10,
-/// for reasons unrelated to #265: 5e-7 at Lambda = 100 and above 1e-2 at
-/// Lambda <= 3. That kernel is therefore checked at Lambda = 10 only.)
 /// A wrong parity in the moments instead puts the asymptotic value on the
 /// other complex axis: uhat_l(n) is purely real or purely imaginary,
 /// depending on the parity of u_l and on the statistics, so the relative
@@ -323,7 +322,12 @@ where
 
     let uhat = basis.uhat();
     let n_asymp = uhat.n_asymp();
-    assert_eq!(n_asymp, basis.kernel().conv_radius());
+    let dx_min = basis.sve_result().u().polys()[0]
+        .delta_x()
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    assert_eq!(n_asymp, basis.kernel().conv_radius().max(10.0 / dx_min));
     let zeta = uhat[0].zeta();
     // First index on the asymptotic branch; n0 - 2 is the last exact one.
     let n0 = matsubara_index_at_or_above(n_asymp.ceil() as i64, zeta);
@@ -1277,4 +1281,314 @@ fn pair_sampling_points_rejects_rank_deficient_uhat() {
             .unwrap();
     let pts = pair_sampling_points(&uhat_rank4, 4, true, false).unwrap();
     assert_eq!(pts.len(), 4, "expected 4 positive frequencies, got {pts:?}");
+}
+
+// ===== Small-Lambda and dx_min asymptotic threshold tests (issue #421) =====
+
+/// Numerical reference `U_hat_l(i nu_n) = int_0^beta exp(i pi n tau / beta) U_l(tau) d tau`
+/// integrated piecewise over the knots of `u`, subdividing each segment so the
+/// phase advances by at most `pi` per subinterval and applying a 32-point
+/// Gauss-Legendre rule on each subinterval (machine precision independent of
+/// `PiecewiseLegendreFT`).
+fn quadrature_uhat(u: &PiecewiseLegendrePoly, beta: f64, n: i64) -> Complex64 {
+    let gl = crate::gauss::legendre::<f64>(32);
+    let knots = u.knots();
+    let omega = std::f64::consts::PI * n as f64 / beta;
+    let abs_n = n.unsigned_abs() as f64;
+    let mut total = Complex64::new(0.0, 0.0);
+
+    for seg in knots.windows(2) {
+        let (a, b) = (seg[0], seg[1]);
+        let nsub = ((abs_n * (b - a) / beta).ceil() as usize).max(1);
+        let h = (b - a) / nsub as f64;
+        for k in 0..nsub {
+            let lo = a + k as f64 * h;
+            let hi = if k + 1 == nsub {
+                b
+            } else {
+                a + (k + 1) as f64 * h
+            };
+            let mid = 0.5 * (lo + hi);
+            let half = 0.5 * (hi - lo);
+            let mut acc = Complex64::new(0.0, 0.0);
+            for (&x, &w) in gl.x().iter().zip(gl.w()) {
+                let tau = mid + half * x;
+                let phase = omega * tau;
+                let cis = Complex64::new(phase.cos(), phase.sin());
+                acc += cis * (w * u.evaluate(tau));
+            }
+            total += acc * half;
+        }
+    }
+    total
+}
+
+/// Regression test for #421 reproducing the issue's relative-error table at
+/// `Lambda = 0.01, 0.1, 1.0` (`beta = 1`, `epsilon = 1e-12`, bosonic
+/// `LogisticKernel`, `n = 2, 4, 10, 40`).
+///
+/// With the old `n_asymp = 40 * Lambda`, all four frequencies took the
+/// asymptotic power model at `Lambda = 0.01` and `0.1`, giving worst relative
+/// errors of `9.3e-3` and `1.3e-7`. With `n_asymp = max(40*Lambda, 1000, 10/dx_min)`,
+/// every frequency below `1000` uses the exact segment-wise transform and
+/// agrees with quadrature to machine precision.
+#[test]
+fn test_uhat_small_lambda_logistic_bosonic_error_table() {
+    let beta = 1.0;
+    let epsilon = 1e-12;
+    // Include n = 0 so `max |U_hat_l|` captures the peak of even modes (e.g.
+    // u_0(tau) ~ 1 has |U_hat_0(0)| ~ 1 while |U_hat_0(n >= 2)| = O(Lambda^2)).
+    let ns = [0_i64, 2, 4, 10, 40];
+    let tol = 1e-13;
+
+    for (lambda, expected_min_l) in [(0.01_f64, 4_usize), (0.1, 6), (1.0, 9)] {
+        let basis = FiniteTempBasis::<_, Bosonic>::new(
+            LogisticKernel::new(lambda).unwrap(),
+            beta,
+            Some(epsilon),
+            None,
+        )
+        .unwrap();
+        assert!(
+            basis.size() >= expected_min_l,
+            "Lambda = {lambda}: expected at least {expected_min_l} basis functions, got {}",
+            basis.size()
+        );
+        let uhat = basis.uhat();
+        assert!(
+            uhat.n_asymp() >= 1000.0,
+            "Lambda = {lambda}: n_asymp = {} must be at least 1000",
+            uhat.n_asymp()
+        );
+
+        let mut worst_rel_err = 0.0_f64;
+        for l in 0..basis.size() {
+            let refs: Vec<Complex64> = ns
+                .iter()
+                .map(|&n| quadrature_uhat(&basis.u()[l], beta, n))
+                .collect();
+            let max_ref = refs.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+            assert!(max_ref > 0.0, "Lambda = {lambda}, l = {l}: zero reference");
+
+            for (&n, &exact) in ns.iter().zip(&refs) {
+                let got = uhat[l].evaluate_at_n(n).unwrap();
+                let rel_err = (got - exact).norm() / max_ref;
+                worst_rel_err = worst_rel_err.max(rel_err);
+                assert!(
+                    rel_err <= tol,
+                    "Lambda = {lambda}, l = {l}, n = {n}: relative error {rel_err:.3e} > {tol:.1e} \
+                     (got = {got:?}, exact = {exact:?})"
+                );
+            }
+        }
+        assert!(
+            worst_rel_err <= tol,
+            "Lambda = {lambda}: worst relative error {worst_rel_err:.3e} > {tol:.1e}"
+        );
+    }
+
+    // Confirm the old asymptotic branch (`giw`) really is inaccurate at Lambda = 0.01
+    // over n = 2, 4, 10, 40, so this test genuinely guards against reverting to
+    // n_asymp = 40 * Lambda.
+    let basis = FiniteTempBasis::<_, Bosonic>::new(
+        LogisticKernel::new(0.01).unwrap(),
+        beta,
+        Some(epsilon),
+        None,
+    )
+    .unwrap();
+    let mut old_asymp_err = 0.0_f64;
+    for l in 0..basis.size() {
+        let refs: Vec<Complex64> = ns
+            .iter()
+            .map(|&n| quadrature_uhat(&basis.u()[l], beta, n))
+            .collect();
+        let max_ref = refs.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+        for (&n, &exact) in ns.iter().zip(&refs).skip(1) {
+            let asymp = basis.uhat()[l].giw(n);
+            old_asymp_err = old_asymp_err.max((asymp - exact).norm() / max_ref);
+        }
+    }
+    assert!(
+        old_asymp_err > 1e-3,
+        "expected asymptotic model at Lambda = 0.01 to have >1e-3 error, got {old_asymp_err:.3e}"
+    );
+}
+
+/// Regression test for #421: at `Lambda = 25` (`40 * Lambda = 1000`),
+/// `LogisticKernel` keeps `n_asymp = 40 * Lambda = 1000` and produces bitwise
+/// identical `uhat` values to the previous `n_asymp = 40 * Lambda` rule on both
+/// sides of the switchover.
+#[test]
+fn test_uhat_lambda_25_unchanged() {
+    let beta = 1.0;
+    let lambda = 25.0;
+    let epsilon = 1e-12;
+
+    // Bosonic
+    {
+        let basis = FiniteTempBasis::<_, Bosonic>::new(
+            LogisticKernel::new(lambda).unwrap(),
+            beta,
+            Some(epsilon),
+            None,
+        )
+        .unwrap();
+        assert_eq!(basis.kernel().conv_radius(), 40.0 * lambda);
+        assert_eq!(basis.uhat().n_asymp(), 40.0 * lambda);
+
+        let uhat_base = basis.sve_result().u().scale_data(beta.sqrt());
+        let old_uhat = PiecewiseLegendreFTVector::<Bosonic>::from_poly_vector(
+            &uhat_base,
+            Bosonic,
+            Some(40.0 * lambda),
+        )
+        .unwrap();
+        let ns = [0_i64, 2, 10, 40, 998, 1000, 1002, 10_000, -1000];
+        for l in 0..basis.size() {
+            for &n in &ns {
+                assert_eq!(
+                    basis.uhat()[l].evaluate_at_n(n).unwrap(),
+                    old_uhat[l].evaluate_at_n(n).unwrap(),
+                    "bosonic Lambda = 25 changed at l = {l}, n = {n}"
+                );
+            }
+        }
+    }
+
+    // Fermionic
+    {
+        let basis = FiniteTempBasis::<_, Fermionic>::new(
+            LogisticKernel::new(lambda).unwrap(),
+            beta,
+            Some(epsilon),
+            None,
+        )
+        .unwrap();
+        assert_eq!(basis.kernel().conv_radius(), 40.0 * lambda);
+        assert_eq!(basis.uhat().n_asymp(), 40.0 * lambda);
+
+        let uhat_base = basis.sve_result().u().scale_data(beta.sqrt());
+        let old_uhat = PiecewiseLegendreFTVector::<Fermionic>::from_poly_vector(
+            &uhat_base,
+            Fermionic,
+            Some(40.0 * lambda),
+        )
+        .unwrap();
+        let ns = [1_i64, 3, 11, 41, 999, 1001, 1003, 10_001, -1001];
+        for l in 0..basis.size() {
+            for &n in &ns {
+                assert_eq!(
+                    basis.uhat()[l].evaluate_at_n(n).unwrap(),
+                    old_uhat[l].evaluate_at_n(n).unwrap(),
+                    "fermionic Lambda = 25 changed at l = {l}, n = {n}"
+                );
+            }
+        }
+    }
+}
+
+/// Check `uhat` at small `Lambda` across `LogisticKernel` (fermionic & bosonic)
+/// and `RegularizedBoseKernel` (bosonic), both below and above `n_asymp`, and
+/// verify the `10 / dx_min` term at large `Lambda` for `RegularizedBoseKernel`
+/// (matching SparseIR.jl commit 312bdca).
+#[test]
+fn test_uhat_small_lambda_and_dx_min_threshold() {
+    let beta = 1.0;
+
+    // 1. Small Lambda quadrature checks below and above the switchover
+    for lambda in [0.01_f64, 1.0] {
+        // Fermionic LogisticKernel
+        let f_basis = FiniteTempBasis::<_, Fermionic>::new(
+            LogisticKernel::new(lambda).unwrap(),
+            beta,
+            Some(1e-12),
+            None,
+        )
+        .unwrap();
+        let f_ns = [1_i64, 3, 11, 101, 2001];
+        for l in 0..f_basis.size() {
+            let refs: Vec<Complex64> = f_ns
+                .iter()
+                .map(|&n| quadrature_uhat(&f_basis.u()[l], beta, n))
+                .collect();
+            let max_ref = refs.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+            let max_err = f_ns
+                .iter()
+                .zip(&refs)
+                .map(|(&n, &r)| (f_basis.uhat()[l].evaluate_at_n(n).unwrap() - r).norm())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                max_err <= 1e-12 * max_ref,
+                "Fermionic LogisticKernel Lambda = {lambda}, l = {l}: err = {:.3e}",
+                max_err / max_ref
+            );
+        }
+
+        // Bosonic RegularizedBoseKernel
+        let b_basis = FiniteTempBasis::<_, Bosonic>::new(
+            RegularizedBoseKernel::new(lambda).unwrap(),
+            beta,
+            Some(1e-12),
+            None,
+        )
+        .unwrap();
+        let b_ns = [0_i64, 2, 10, 100, 2000];
+        for l in 0..b_basis.size() {
+            let refs: Vec<Complex64> = b_ns
+                .iter()
+                .map(|&n| quadrature_uhat(&b_basis.u()[l], beta, n))
+                .collect();
+            let max_ref = refs.iter().map(|v| v.norm()).fold(0.0_f64, f64::max);
+            let max_err = b_ns
+                .iter()
+                .zip(&refs)
+                .map(|(&n, &r)| (b_basis.uhat()[l].evaluate_at_n(n).unwrap() - r).norm())
+                .fold(0.0_f64, f64::max);
+            assert!(
+                max_err <= 1e-12 * max_ref,
+                "Bosonic RegularizedBoseKernel Lambda = {lambda}, l = {l}: err = {:.3e}",
+                max_err / max_ref
+            );
+        }
+    }
+
+    // 2. For RegularizedBoseKernel at Lambda = 1e4, 10 / dx_min exceeds 40 * Lambda;
+    //    at the first asymptotic frequency, the asymptotic model must agree with
+    //    the exact inner transform.
+    let rb_basis = FiniteTempBasis::<_, Bosonic>::new(
+        RegularizedBoseKernel::new(1e4).unwrap(),
+        beta,
+        Some(1e-10),
+        None,
+    )
+    .unwrap();
+    let dx_min = rb_basis.sve_result().u().polys()[0]
+        .delta_x()
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        10.0 / dx_min > rb_basis.kernel().conv_radius(),
+        "expected 10/dx_min ({}) > conv_radius ({}) for RegularizedBoseKernel(1e4)",
+        10.0 / dx_min,
+        rb_basis.kernel().conv_radius()
+    );
+    assert_eq!(rb_basis.uhat().n_asymp(), 10.0 / dx_min);
+    let n0 = matsubara_index_at_or_above(rb_basis.uhat().n_asymp().ceil() as i64, 0);
+    for l in [0, rb_basis.size() / 2, rb_basis.size() - 1] {
+        let ft = &rb_basis.uhat()[l];
+        let exact = ft.compute_unl_inner(&ft.poly, n0);
+        let asymp = ft.giw(n0);
+        let scale = exact.norm() + 1.0 / n0 as f64;
+        assert!(
+            (asymp - exact).norm() <= 1e-9 * scale,
+            "RegularizedBoseKernel(1e4), l = {l}, n = {n0}: |asymp - exact| / scale = {:.3e}",
+            (asymp - exact).norm() / scale
+        );
+    }
+
+    // 3. LogisticKernelWindowed inherits the same 1000 floor on conv_radius.
+    let windowed = LogisticKernelWindowed::from_physical(1.0, -0.01, 0.01).unwrap();
+    assert_eq!(windowed.conv_radius(), 1000.0);
 }

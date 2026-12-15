@@ -497,7 +497,22 @@ where
         // Construct uhat (Fourier transform of u)
         // HACK: Fourier transforms only work on unit interval, so we scale the data
         let uhat_base_full = sve_result.u().scale_data(beta.sqrt());
+        // The asymptotic Matsubara power model is accurate only once high-order
+        // boundary-derivative rounding errors are damped (conv_radius >= 1000
+        // for built-in kernels) and the frequency resolves the smallest segment
+        // on [-1, 1] (n * dx_min >= 10); RegularizedBoseKernel segments shrink
+        // faster than 1/Lambda, so 10 / dx_min can exceed conv_radius.
         let conv_rad = kernel.conv_radius();
+        let dx_min = sve_result.u().polys()[0]
+            .delta_x()
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        let n_asymp = if conv_rad.is_nan() {
+            conv_rad
+        } else {
+            conv_rad.max(10.0 / dx_min)
+        };
 
         // Create statistics marker instance using Default trait
         // S is a zero-sized type (ZST) like Fermionic or Bosonic
@@ -506,7 +521,7 @@ where
         let uhat_full = PiecewiseLegendreFTVector::<S>::from_poly_vector(
             &uhat_base_full,
             stat_marker,
-            Some(conv_rad),
+            Some(n_asymp),
         )?;
 
         // Truncate uhat to basis size
