@@ -120,6 +120,60 @@ fn pair_gram_schmidt_selects_largest_individual_residual() {
     }
 }
 
+#[test]
+fn pair_gram_schmidt_one_vector_fallback_scans_all_active_pairs() {
+    let rtol = 1e-12;
+    let below = 0.9e-12;
+    let above = 1.1e-12;
+
+    // Non-zero projection onto the fixed column and the only above-tol residual
+    // in the second column of pair 1; pair 0 has larger Gram eigenvalue
+    // (2 * below^2 > above^2) but both residual columns are <= tol.
+    let mut a = [
+        1.0, 0.0, // fixed e0 (nrm0 = 1.0, tol = 1e-12)
+        0.5, below, 0.5, below, // pair 0: residuals [0, below], [0, below]
+        0.5, 0.0, 0.5, above, // pair 1: residuals [0, 0], [0, above]
+    ];
+    let (pairs, rank) = pivoted_pair_gram_schmidt(&mut a, 2, 1, 2, rtol, 2);
+    assert_eq!(pairs, vec![1]);
+    assert_eq!(rank, 2);
+
+    // Entering the one-vector fallback without fixed columns after a rank-1
+    // first pair.
+    let mut a = [
+        1.0, 0.0, 0.0, 0.0, // pair 0: rank 1
+        0.0, below, 0.0, below, // pair 1: larger Gram eigenvalue, both <= tol
+        0.0, 0.0, 0.0, above, // pair 2: second column > tol
+    ];
+    let (pairs, rank) = pivoted_pair_gram_schmidt(&mut a, 2, 0, 3, rtol, 2);
+    assert_eq!(pairs, vec![0, 2]);
+    assert_eq!(rank, 2);
+
+    // Multi-vector step (max_rank = 3, taken = 1): pins raw determinant
+    // ranking followed by an early stop, not a filter-removal test. Pair 0
+    // has a positive determinant from two orthogonal columns both below tol
+    // and wins the determinant ranking, which would stop selection at rank 1.
+    let mut a = [
+        1.0, 0.0, 0.0, // fixed e0
+        0.0, below, 0.0, 0.0, 0.0, below, // pair 0: det > 0, both <= tol
+        0.0, above, 0.0, 0.0, 0.0, 0.0, // pair 1: det = 0, one > tol
+    ];
+    let (pairs, rank) = pivoted_pair_gram_schmidt(&mut a, 3, 1, 2, rtol, 3);
+    assert_eq!(pairs, vec![1]);
+    assert_eq!(rank, 2);
+
+    // Genuine rank exhaustion: every active pair has both columns <= tol,
+    // even though pair 0's Gram eigenvalue (2 * below^2) exceeds tol^2.
+    let mut a = [
+        1.0, 0.0, // fixed e0
+        0.0, below, 0.0, below, // pair 0
+        0.0, 0.8e-12, 0.0, 0.0, // pair 1
+    ];
+    let (pairs, rank) = pivoted_pair_gram_schmidt(&mut a, 2, 1, 2, rtol, 2);
+    assert!(pairs.is_empty());
+    assert_eq!(rank, 1);
+}
+
 /// `K(τ, ω) ≈ Σ_i K(τ, ω_i) c_i(ω)` uniformly on random points not in the
 /// candidate grids.
 fn check_pole_reconstruction(lambda: f64, eps: f64) -> usize {
