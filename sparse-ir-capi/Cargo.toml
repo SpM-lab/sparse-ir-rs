@@ -69,10 +69,6 @@ generation = false
 name = "sparse-ir-capi"
 description = "C API for sparse-ir"
 
-[profile.release]
-# Keep symbols for C API (overrides workspace default)
-strip = false
-
 [dev-dependencies]
 rstest = "0.22"
 # System BLAS for integration tests (uses blas-sys which links to system BLAS)

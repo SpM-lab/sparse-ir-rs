@@ -88,6 +88,10 @@ cargo build --release
 cargo test
 ```
 
+The workspace release profile builds with `strip = "debuginfo"`: the shared
+library keeps its symbols and exported `spir_*` functions but carries no DWARF,
+which no consumer reads and which otherwise dominates its size.
+
 ### Results that do not depend on the system libm
 
 By default the library calls the elementary functions (`exp`, `sin`, `cosh`,

@@ -70,6 +70,15 @@ opt-level = 3
 lto = true
 # Single codegen unit for better optimization
 codegen-units = 1
+# A release library carries no DWARF: it is never read at runtime, and it is what
+# made the Linux `libsparse_ir_capi.so` in libsparseir_jll 479 MB instead of 75 MB
+# (SpM-lab/sparse-ir-rs#422).  `strip` is a separate setting from `debug`, so a
+# downstream build that sets `CARGO_PROFILE_RELEASE_DEBUG` (the Yggdrasil recipe
+# did, to `line-tables-only`) cannot bring debug information back: this removes
+# it after compilation.  Symbols stay, so the exported `spir_*` functions and
+# backtrace names are unaffected.
+debug = false
+strip = "debuginfo"
 
 # Dev and test builds do not read DWARF, and it multiplies what every target directory and the
 # shared build cache hold. A session that wants it can ask for it with
