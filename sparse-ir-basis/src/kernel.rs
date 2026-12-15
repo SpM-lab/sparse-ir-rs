@@ -865,10 +865,15 @@ pub trait KernelProperties: SVEKernel {
     /// For RegularizedBoseKernel, this is 1 (linear scaling).
     fn ypower(&self) -> i32;
 
-    /// Convergence radius of the Matsubara basis asymptotic model
+    /// Convergence radius of the Matsubara basis asymptotic model.
     ///
-    /// For improved numerical accuracy, IR basis functions on Matsubara axis
-    /// can be evaluated from asymptotic expression for |n| > conv_radius.
+    /// Built-in kernels return `max(40 * Lambda, 1000)` because the asymptotic
+    /// power model takes its coefficients from high-order boundary derivatives
+    /// of `u_l`, whose rounding errors are only sufficiently damped above
+    /// `|n| >= 1000`. When constructing `uhat`,
+    /// [`FiniteTempBasis`](crate::basis::FiniteTempBasis) further raises the
+    /// switchover `n_asymp` to at least `10 / dx_min` so the frequency
+    /// resolves the smallest polynomial segment on `[-1, 1]`.
     fn conv_radius(&self) -> f64;
 
     /// A regularizer for a bosonic kernel for avoiding a divergence at omega = 0.
@@ -907,13 +912,20 @@ fn logistic_regularizer<S: StatisticsType + 'static>(beta: f64, omega: f64) -> f
     }
 }
 
+/// Minimum convergence radius for the Matsubara asymptotic power model.
+///
+/// The model's coefficients come from derivatives of `u_l` at `tau = 0, beta`
+/// up to the polynomial order; the highest derivatives carry amplified rounding
+/// errors that are only sufficiently damped once `|n| >= 1000`.
+const MIN_CONV_RADIUS: f64 = 1000.0;
+
 impl KernelProperties for LogisticKernel {
     fn ypower(&self) -> i32 {
         0 // No y-power scaling for LogisticKernel
     }
 
     fn conv_radius(&self) -> f64 {
-        40.0 * self.lambda()
+        (40.0 * self.lambda()).max(MIN_CONV_RADIUS)
     }
 
     fn regularizer<S: StatisticsType + 'static>(&self, beta: f64, omega: f64) -> f64 {
@@ -928,7 +940,7 @@ impl KernelProperties for LogisticKernelWindowed {
 
     /// The convergence radius of the [`LogisticKernel`] with the same Λ
     fn conv_radius(&self) -> f64 {
-        40.0 * self.lambda()
+        self.logistic.conv_radius()
     }
 
     /// The regularizer of [`LogisticKernel`], whose formula this kernel shares
@@ -943,7 +955,7 @@ impl KernelProperties for RegularizedBoseKernel {
     }
 
     fn conv_radius(&self) -> f64 {
-        40.0 * self.lambda()
+        (40.0 * self.lambda()).max(MIN_CONV_RADIUS)
     }
 
     fn regularizer<S: StatisticsType + 'static>(&self, _beta: f64, omega: f64) -> f64 {

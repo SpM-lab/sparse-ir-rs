@@ -878,3 +878,133 @@ fn test_basis_with_max_size_one() {
     check::<Fermionic>();
     check::<Bosonic>();
 }
+
+/// Invalid `conv_radius()` (NaN or negative) and NaN segment widths must
+/// propagate to `PiecewiseLegendreFT::new` as `Err(InvalidParameter { name: "n_asymp", .. })`
+/// rather than being silently swallowed by `f64::min` / `f64::max`.
+#[test]
+fn test_basis_n_asymp_propagates_nan_and_rejects_invalid_conv_radius() {
+    use crate::basis::compute_n_asymp;
+    use crate::kernel::{
+        AbstractKernel, BasisKernel, ExpandableKernel, KernelProperties, LogisticSVEHints,
+        SVEKernel,
+    };
+    use crate::numeric::CustomNumeric;
+    use crate::polyfourier::PiecewiseLegendreFTVector;
+    use crate::traits::StatisticsType;
+    use std::fmt::Debug;
+
+    #[derive(Debug, Clone, Copy)]
+    struct CustomConvRadius {
+        inner: LogisticKernel,
+        conv_rad: f64,
+    }
+
+    impl AbstractKernel for CustomConvRadius {
+        fn compute<T: CustomNumeric + Copy + Debug>(&self, x: T, y: T) -> T {
+            self.inner.compute(x, y)
+        }
+    }
+
+    impl SVEKernel for CustomConvRadius {
+        type SVEHintsType<T>
+            = LogisticSVEHints<T>
+        where
+            T: Copy + Debug + Send + Sync + CustomNumeric + 'static;
+
+        fn xmax(&self) -> f64 {
+            self.inner.xmax()
+        }
+
+        fn ymax(&self) -> f64 {
+            self.inner.ymax()
+        }
+
+        fn sve_hints<T>(&self, epsilon: f64) -> Self::SVEHintsType<T>
+        where
+            T: Copy + Debug + Send + Sync + CustomNumeric + 'static,
+        {
+            self.inner.sve_hints::<T>(epsilon)
+        }
+    }
+
+    impl KernelProperties for CustomConvRadius {
+        fn ypower(&self) -> i32 {
+            self.inner.ypower()
+        }
+
+        fn conv_radius(&self) -> f64 {
+            self.conv_rad
+        }
+
+        fn regularizer<S: StatisticsType + 'static>(&self, beta: f64, omega: f64) -> f64 {
+            self.inner.regularizer::<S>(beta, omega)
+        }
+    }
+
+    impl ExpandableKernel for CustomConvRadius {}
+
+    impl BasisKernel for CustomConvRadius {
+        fn kernel_lambda(&self) -> f64 {
+            self.inner.lambda()
+        }
+    }
+
+    let logistic = LogisticKernel::new(10.0).unwrap();
+    let sve = compute_sve(logistic, Some(1e-6), None, None, TworkType::Auto).unwrap();
+
+    for bad_conv_rad in [f64::NAN, -1.0] {
+        let kernel = CustomConvRadius {
+            inner: logistic,
+            conv_rad: bad_conv_rad,
+        };
+        let err = FiniteTempBasis::<_, Bosonic>::from_sve_result(
+            kernel,
+            10.0,
+            sve.clone(),
+            Some(1e-6),
+            None,
+        )
+        .err()
+        .expect("invalid conv_radius must be rejected");
+        assert!(
+            matches!(
+                err,
+                Error::InvalidParameter {
+                    name: "n_asymp",
+                    ..
+                }
+            ),
+            "conv_rad = {bad_conv_rad:?}: expected InvalidParameter(n_asymp), got {err:?}"
+        );
+    }
+
+    // NaN in delta_x must propagate rather than falling back to conv_rad or f64::INFINITY.
+    assert!(compute_n_asymp(1000.0, &[0.5, f64::NAN, 0.5]).is_nan());
+    assert!(compute_n_asymp(1000.0, &[f64::NAN]).is_nan());
+    assert!(compute_n_asymp(f64::INFINITY, &[0.5, f64::NAN]).is_nan());
+    assert!(compute_n_asymp(f64::NAN, &[0.5, 0.5]).is_nan());
+    assert_eq!(compute_n_asymp(-1.0, &[0.5, 0.5]), -1.0);
+    assert_eq!(compute_n_asymp(1000.0, &[0.5, 0.002]), 5000.0);
+    assert_eq!(compute_n_asymp(1000.0, &[0.5, 0.25]), 1000.0);
+
+    // Feeding the NaN propagated from delta_x into PiecewiseLegendreFTVector returns Err.
+    let nan_n_asymp = compute_n_asymp(1000.0, &[0.5, f64::NAN]);
+    let uhat_base = sve.u().scale_data(10.0_f64.sqrt());
+    let err = PiecewiseLegendreFTVector::<Bosonic>::from_poly_vector(
+        &uhat_base,
+        Bosonic,
+        Some(nan_n_asymp),
+    )
+    .expect_err("NaN n_asymp from delta_x must be rejected");
+    assert!(
+        matches!(
+            err,
+            Error::InvalidParameter {
+                name: "n_asymp",
+                ..
+            }
+        ),
+        "expected InvalidParameter(n_asymp), got {err:?}"
+    );
+}

@@ -88,7 +88,10 @@ impl<S: StatisticsType> PiecewiseLegendreFT<S> {
         })
     }
 
-    /// Get the asymptotic cutoff frequency index
+    /// Get the asymptotic cutoff frequency index `n_asymp`.
+    ///
+    /// Frequencies with `|n| < n_asymp` use the exact segment-wise transform;
+    /// frequencies with `|n| >= n_asymp` use the asymptotic power model.
     pub fn get_n_asymp(&self) -> f64 {
         self.n_asymp
     }
@@ -111,7 +114,11 @@ impl<S: StatisticsType> PiecewiseLegendreFT<S> {
         &self.poly
     }
 
-    /// Evaluate the Fourier transform at a Matsubara frequency
+    /// Evaluate the Fourier transform at a Matsubara frequency.
+    ///
+    /// Uses the exact segment-wise Fourier transform for `|n| < n_asymp` and
+    /// switches to the asymptotic boundary-derivative power model for
+    /// `|n| >= n_asymp`.
     ///
     /// # Arguments
     /// * `omega` - Matsubara frequency

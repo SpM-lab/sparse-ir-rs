@@ -497,7 +497,12 @@ where
         // Construct uhat (Fourier transform of u)
         // HACK: Fourier transforms only work on unit interval, so we scale the data
         let uhat_base_full = sve_result.u().scale_data(beta.sqrt());
-        let conv_rad = kernel.conv_radius();
+        // The asymptotic Matsubara power model is accurate only once high-order
+        // boundary-derivative rounding errors are damped (conv_radius >= 1000
+        // for built-in kernels) and the frequency resolves the smallest segment
+        // on [-1, 1] (n * dx_min >= 10); RegularizedBoseKernel segments shrink
+        // faster than 1/Lambda, so 10 / dx_min can exceed conv_radius.
+        let n_asymp = compute_n_asymp(kernel.conv_radius(), &x_widths);
 
         // Create statistics marker instance using Default trait
         // S is a zero-sized type (ZST) like Fermionic or Bosonic
@@ -506,7 +511,7 @@ where
         let uhat_full = PiecewiseLegendreFTVector::<S>::from_poly_vector(
             &uhat_base_full,
             stat_marker,
-            Some(conv_rad),
+            Some(n_asymp),
         )?;
 
         // Truncate uhat to basis size
@@ -1197,6 +1202,36 @@ pub(crate) fn default_sampling_points(
     }
 
     Ok(x0)
+}
+
+/// Compute the Matsubara asymptotic switchover `n_asymp = max(conv_rad, 10 / dx_min)`.
+///
+/// Propagates `NaN` from either `conv_rad` or any entry of `delta_x`, and
+/// preserves negative `conv_rad` so `PiecewiseLegendreFT::new` rejects invalid
+/// thresholds instead of silently replacing them with `10 / dx_min`.
+/// Callers must pass non-empty, strictly positive segment widths (checked with
+/// `debug_assert!`); in release builds a zero width yields `+INFINITY` (which
+/// `PiecewiseLegendreFT::new` accepts and disables the asymptotic model) and an
+/// empty slice or negative width falls back to `conv_rad`.
+pub(crate) fn compute_n_asymp(conv_rad: f64, delta_x: &[f64]) -> f64 {
+    debug_assert!(
+        !delta_x.is_empty() && delta_x.iter().all(|&dx| dx.is_nan() || dx > 0.0),
+        "compute_n_asymp expects non-empty strictly positive segment widths, got {delta_x:?}"
+    );
+    let dx_min = delta_x.iter().copied().fold(f64::INFINITY, |a, b| {
+        if a.is_nan() || b.is_nan() {
+            f64::NAN
+        } else {
+            a.min(b)
+        }
+    });
+    if conv_rad.is_nan() || dx_min.is_nan() {
+        f64::NAN
+    } else if conv_rad < 0.0 {
+        conv_rad
+    } else {
+        conv_rad.max(10.0 / dx_min)
+    }
 }
 
 #[cfg(test)]
