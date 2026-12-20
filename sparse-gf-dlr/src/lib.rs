@@ -6,11 +6,11 @@
 //! single-pole Green's functions.
 //!
 //! A DLR built from an IR basis (`DlrFromIr`) and the IR <-> DLR transform
-//! live in `sparse-gf-ir-basis`. Most users depend on the `sparse-gf` crate.
+//! live in `sparse-gf-ir`. Most users depend on the `sparse-gf` crate.
 
 // Modules of the core, under the paths the code uses
 #[allow(unused_imports)]
-use sparse_gf_ir_core::{
+use sparse_gf_core::{
     Matrix, MatsubaraSampling, TauSampling, basis_trait, error, fitters, freq, gemm, matrix,
     taufuncs, traits,
 };

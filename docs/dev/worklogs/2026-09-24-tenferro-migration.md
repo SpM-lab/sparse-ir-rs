@@ -397,11 +397,11 @@ re-exports every module and item under its previous path (`sparse_gf::basis`,
 the examples, the integration tests and the Rust tutorial compile unchanged.
 
 ```text
-sparse-gf-ir-core      error, traits, freq, taufuncs, gemm, matrix, fpu_check,
+sparse-gf-core      error, traits, freq, taufuncs, gemm, matrix, fpu_check,
                     fitters, basis_trait (Basis), sampling, matsubara_sampling
 sparse-gf-dlr       dlr, dlr_id                          -> core
 sparse-gf-minipole  esprit, minipole                     -> dlr, core
-sparse-gf-ir-basis     numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
+sparse-gf-ir     numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
                     kernelmatrix, poly, polyfourier, special_functions, sve,
                     basis, ir_dlr                        -> dlr, core
 sparse-gf           re-exports only; examples and integration tests
@@ -413,14 +413,14 @@ sparse-gf-capi      -> sparse-gf (C ABI unchanged)
   `ir_dlr.rs` holds `IrBasis` (a basis with a kernel), `DlrFromIr`
   (`from_ir`, `from_ir_with_poles`) and `IrBasis::dlr_transform`.
 - Stage 2 moves the files with `git mv`. Each crate imports the modules of
-  the crates it depends on at its root (`use sparse_gf_ir_core::{error, ...}`),
+  the crates it depends on at its root (`use sparse_gf_core::{error, ...}`),
   so the moved code keeps its `crate::error::...` paths. `debug_warn!` and
   the internal `mat!` are `#[macro_export]` in the core.
 - Internals of the core that the other crates need (`RealMatrixFitter`,
   `PinvFactors`, `compute_pinv*`, `require_*`, `freq::is_zero`,
   `sampling::mat_from_matrix`, ...) are `#[doc(hidden)] pub`.
 - The unit tests that need an IR basis (τ/Matsubara sampling, the `Basis`
-  trait, the IR-derived and independent DLR) moved to `sparse-gf-ir-basis`,
+  trait, the IR-derived and independent DLR) moved to `sparse-gf-ir`,
   which tests the samplings and the DLR on an IR basis; the others stay
   with their crate. Counts are unchanged: library unit tests 407
   (basis 306, core 82, minipole 10, dlr 9), doctests 19 (core 15, dlr 4),
@@ -428,15 +428,15 @@ sparse-gf-capi      -> sparse-gf (C ABI unchanged)
 - Doc examples keep their `sparse_gf::` paths: each library crate
   dev-depends on the facade (a dev-dependency cycle, which cargo allows and
   strips on publish).
-- `system-blas` and `build.rs` live in `sparse-gf-ir-core`; `sparse-gf`
+- `system-blas` and `build.rs` live in `sparse-gf-core`; `sparse-gf`
   forwards the feature. The unused `special` and `statrs` dependencies are
   gone; `proptest` was unused and is no longer a dev-dependency.
 - Release: `manual-release.yml` publishes core, dlr, minipole, basis,
   sparse-gf and capi in that order, waiting for each on crates.io. CI, the
   docs workflow, the local test gate, README and REPOSITORY_RULES use the new
   crate names.
-- Dependency weight (`cargo tree -e normal`): sparse-gf-ir-core 96 crates,
-  sparse-gf-dlr 97, sparse-gf-minipole 98, sparse-gf-ir-basis 109. A user of the
+- Dependency weight (`cargo tree -e normal`): sparse-gf-core 96 crates,
+  sparse-gf-dlr 97, sparse-gf-minipole 98, sparse-gf-ir 109. A user of the
   DLR or MiniPole alone no longer pulls xprec, simba or nalgebra; tenferro
   (and faer) stay in the core by design.
 

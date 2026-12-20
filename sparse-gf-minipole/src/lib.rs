@@ -11,11 +11,11 @@
 
 // Modules of the core and the DLR, under the paths the code uses
 #[allow(unused_imports)]
-use sparse_gf_dlr::dlr;
+use sparse_gf_core::{basis_trait, error, fitters, traits};
 #[allow(unused_imports)]
-use sparse_gf_ir_core::{basis_trait, error, fitters, traits};
+use sparse_gf_dlr::dlr;
 
-pub use sparse_gf_ir_core::{Engine, threadteam};
+pub use sparse_gf_core::{Engine, threadteam};
 
 pub mod esprit; // Matrix ESPRIT (port of esprit.py)
 mod linalg; // Dense linear algebra in NumPy conventions

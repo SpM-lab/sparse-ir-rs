@@ -5,7 +5,7 @@ The discrete Lehmann representation (DLR) of
 `DiscreteLehmannRepresentation::new(beta, wmax, eps)` and `DlrBuilder` choose
 the poles by an interpolative decomposition of the logistic kernel, without
 building an IR basis. A DLR implements the `Basis` trait, so the sampling
-types of `sparse-gf-ir-core` work on it.
+types of `sparse-gf-core` work on it.
 
 Most users should depend on [`sparse-gf`](https://crates.io/crates/sparse-gf),
 which re-exports this crate together with the rest of the library under the

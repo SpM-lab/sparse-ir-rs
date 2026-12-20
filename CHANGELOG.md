@@ -7,7 +7,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Added
 
-- Fitters, sampling, and IR–DLR transforms in `sparse-gf-ir-core` and
+- Fitters, sampling, and IR–DLR transforms in `sparse-gf-core` and
   `sparse-gf-dlr` accept caller-supplied tenferro engines for SVD-based
   operations. The unpublished `sparse-gf-minipole` crate also accepts
   caller-supplied engines and `threadteam::Exec` for MiniPole/ESPRIT work.
@@ -16,7 +16,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 ### Changed
 
 - SVE computation, IR basis construction, and Fourier evaluation in
-  `sparse-gf-sve` and `sparse-gf-ir-basis` default to serial execution.
+  `sparse-gf-sve` and `sparse-gf-ir` default to serial execution.
   To opt into parallelism, pass a caller-owned `threadteam::Exec` to the
   new explicit-execution methods instead of enabling the removed `parallel`
   Cargo feature (#410).
@@ -53,7 +53,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Fixed
 
-- Least-squares fitters (`sparse-gf-ir-core`) now drop exact-zero singular values
+- Least-squares fitters (`sparse-gf-core`) now drop exact-zero singular values
   and strip identically zero columns before the SVD, so fitting with a zero
   column or an all-zero matrix returns the finite minimum-norm solution
   (exact zero for zero columns) instead of `Inf`, `NaN`, or rounding-amplified

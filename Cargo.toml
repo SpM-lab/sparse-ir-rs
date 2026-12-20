@@ -3,10 +3,10 @@ members = [
     "sparse-gf-base",
     "sparse-gf-sve",
     "sparse-gf",
-    "sparse-gf-ir-core",
+    "sparse-gf-core",
     "sparse-gf-dlr",
     "sparse-gf-minipole",
-    "sparse-gf-ir-basis",
+    "sparse-gf-ir",
     "sparse-gf-capi",
 ]
 # The tutorial crate pins its own dependencies and must never move this
@@ -20,10 +20,10 @@ resolver = "2"
 sparse-gf-base = { version = "=0.16.1", path = "sparse-gf-base" }
 sparse-gf = { version = "=0.16.1", path = "sparse-gf" }
 sparse-gf-sve = { version = "=0.16.1", path = "sparse-gf-sve" }
-sparse-gf-ir-core = { version = "=0.16.1", path = "sparse-gf-ir-core" }
+sparse-gf-core = { version = "=0.16.1", path = "sparse-gf-core" }
 sparse-gf-dlr = { version = "=0.16.1", path = "sparse-gf-dlr" }
 sparse-gf-minipole = { version = "=0.16.1", path = "sparse-gf-minipole" }
-sparse-gf-ir-basis = { version = "=0.16.1", path = "sparse-gf-ir-basis" }
+sparse-gf-ir = { version = "=0.16.1", path = "sparse-gf-ir" }
 faer = "0.24"
 faer-traits = "0.24"
 tenferro-tensor = "0.13"

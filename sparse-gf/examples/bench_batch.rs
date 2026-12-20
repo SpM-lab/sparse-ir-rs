@@ -51,7 +51,7 @@ use tenferro_tensor::{Dest, Engine as TenferroEngine, TensorScalar, TypedTensor}
 type C64 = Complex<f64>;
 
 // The Fortran BLAS entry points exist only with `system-blas`: that is the only
-// configuration in which `sparse-gf-ir-core`'s build script links a BLAS (#376).
+// configuration in which `sparse-gf-core`'s build script links a BLAS (#376).
 // Without the feature the example builds and runs on faer alone.
 #[cfg(feature = "system-blas")]
 unsafe extern "C" {

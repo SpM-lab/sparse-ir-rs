@@ -1,12 +1,12 @@
 //! Explicit parallel execution on a caller-supplied [`threadteam::Exec`].
 //!
 //! All parallel regions of this crate (the SVE blocks, the ACA steps, the
-//! double-double products, the Matsubara evaluations of `sparse-gf-ir-basis`, and
+//! double-double products, the Matsubara evaluations of `sparse-gf-ir`, and
 //! the multi-task ESPRIT/contour-integral stages of `sparse-gf-minipole`) go
 //! through the functions here with an explicit [`Exec`] token. The default
 //! public entry points pass [`Exec::serial`], which runs everything inline on
 //! the calling thread and never starts any thread pool. (Single-matrix SVDs and
-//! eigendecompositions in `sparse-gf-ir-core` / `sparse-gf-minipole` run through
+//! eigendecompositions in `sparse-gf-core` / `sparse-gf-minipole` run through
 //! tenferro 0.13's `CpuEngine::serial()` by default — or a caller-supplied
 //! `tenferro_tensor::Engine` via the `*_with_engine` variants — and never build
 //! a thread pool of their own; see #344.)

@@ -25,9 +25,9 @@ targets = ["x86_64-unknown-linux-gnu"]
 no-default-features = true
 
 [dependencies]
-sparse-gf-ir-core.workspace = true
+sparse-gf-core.workspace = true
 sparse-gf-dlr.workspace = true
-sparse-gf-ir-basis.workspace = true
+sparse-gf-ir.workspace = true
 
 [dev-dependencies]
 num-complex.workspace = true
@@ -48,4 +48,4 @@ default = []
 # Shared library features
 shared-lib = []
 # Use system BLAS (LP64) for the GEMM backend instead of Faer
-system-blas = ["sparse-gf-ir-core/system-blas"]
+system-blas = ["sparse-gf-core/system-blas"]

@@ -59,7 +59,7 @@ jobs:
         run: test -s docs/book/book/llms.txt
 
       - name: Build the API documentation
-        run: cargo doc -p sparse-gf -p sparse-gf-base -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis --no-deps --locked
+        run: cargo doc -p sparse-gf -p sparse-gf-base -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir --no-deps --locked
 
       - name: Put the API documentation under /api
         run: |

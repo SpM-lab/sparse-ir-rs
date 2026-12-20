@@ -1560,9 +1560,9 @@ dependencies = [
  "cargo-husky",
  "num-complex",
  "num-traits",
+ "sparse-gf-core",
  "sparse-gf-dlr",
- "sparse-gf-ir-basis",
- "sparse-gf-ir-core",
+ "sparse-gf-ir",
  "tenferro-cpu",
  "tenferro-einsum",
  "tenferro-linalg",
@@ -1593,36 +1593,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "sparse-gf-dlr"
-version = "0.16.1"
-dependencies = [
- "num-complex",
- "num-traits",
- "sparse-gf",
- "sparse-gf-ir-core",
- "tenferro-cpu",
- "tenferro-tensor",
-]
-
-[[package]]
-name = "sparse-gf-ir-basis"
-version = "0.16.1"
-dependencies = [
- "approx",
- "dashu-base",
- "dashu-float",
- "nalgebra",
- "num-complex",
- "num-traits",
- "sparse-gf",
- "sparse-gf-dlr",
- "sparse-gf-ir-core",
- "sparse-gf-sve",
- "tenferro-tensor",
-]
-
-[[package]]
-name = "sparse-gf-ir-core"
+name = "sparse-gf-core"
 version = "0.16.1"
 dependencies = [
  "blas-sys",
@@ -1644,12 +1615,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "sparse-gf-dlr"
+version = "0.16.1"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "sparse-gf",
+ "sparse-gf-core",
+ "tenferro-cpu",
+ "tenferro-tensor",
+]
+
+[[package]]
+name = "sparse-gf-ir"
+version = "0.16.1"
+dependencies = [
+ "approx",
+ "dashu-base",
+ "dashu-float",
+ "nalgebra",
+ "num-complex",
+ "num-traits",
+ "sparse-gf",
+ "sparse-gf-core",
+ "sparse-gf-dlr",
+ "sparse-gf-sve",
+ "tenferro-tensor",
+]
+
+[[package]]
 name = "sparse-gf-minipole"
 version = "0.16.1"
 dependencies = [
  "num-complex",
+ "sparse-gf-core",
  "sparse-gf-dlr",
- "sparse-gf-ir-core",
  "tenferro-cpu",
  "tenferro-linalg",
  "tenferro-tensor",
