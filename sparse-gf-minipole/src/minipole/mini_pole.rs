@@ -12,7 +12,7 @@ use crate::esprit::{ErrType, Esprit, EspritParams, linspace};
 use crate::linalg::lstsq;
 use crate::threadteam::Exec;
 use num_complex::Complex;
-use sparse_gf_ir_core::parallel;
+use sparse_gf_core::parallel;
 use std::f64::consts::PI;
 use tenferro_cpu::CpuEngine;
 use tenferro_tensor::TypedTensor;

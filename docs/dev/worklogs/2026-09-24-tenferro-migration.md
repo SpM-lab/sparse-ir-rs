@@ -1,5 +1,7 @@
 # tenferro migration (issue #259, phase 1)
 
+> Crate names updated by #430 (2026-12-20).
+
 Branch: `work/tenferro-migration` (not to be merged into `main` without human review).
 
 ## Goal
@@ -397,15 +399,15 @@ re-exports every module and item under its previous path (`sparse_gf::basis`,
 the examples, the integration tests and the Rust tutorial compile unchanged.
 
 ```text
-sparse-gf-ir-core      error, traits, freq, taufuncs, gemm, matrix, fpu_check,
-                    fitters, basis_trait (Basis), sampling, matsubara_sampling
-sparse-gf-dlr       dlr, dlr_id                          -> core
-sparse-gf-minipole  esprit, minipole                     -> dlr, core
-sparse-gf-ir-basis     numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
-                    kernelmatrix, poly, polyfourier, special_functions, sve,
-                    basis, ir_dlr                        -> dlr, core
-sparse-gf           re-exports only; examples and integration tests
-sparse-gf-capi      -> sparse-gf (C ABI unchanged)
+sparse-gf-ir-core    error, traits, freq, taufuncs, gemm, matrix, fpu_check,
+                     fitters, basis_trait (Basis), sampling, matsubara_sampling
+sparse-gf-dlr        dlr, dlr_id                  -> core
+sparse-gf-minipole   esprit, minipole             -> dlr, core
+sparse-gf-ir-basis   numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
+                     kernelmatrix, poly, polyfourier, special_functions, sve,
+                     basis, ir_dlr                -> dlr, core
+sparse-gf            re-exports only; examples and integration tests
+sparse-gf-capi       -> sparse-gf (C ABI unchanged)
 ```
 
 - Stage 1 (single crate, commit "Decouple the DLR from the IR basis"):

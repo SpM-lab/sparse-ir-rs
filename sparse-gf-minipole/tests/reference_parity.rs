@@ -439,8 +439,8 @@ fn check_mats(name: &str, n_orb: usize, tol_pole: f64, tol_g: f64) {
 /// The DLR path of the port on a DLR of this crate, for both statistics.
 #[test]
 fn mini_pole_dlr_from_sparse_gf_dlr() {
+    use sparse_gf_core::{Bosonic, Fermionic, MatsubaraSampling, StatisticsType};
     use sparse_gf_dlr::DiscreteLehmannRepresentation;
-    use sparse_gf_ir_core::{Bosonic, Fermionic, MatsubaraSampling, StatisticsType};
     fn run<S: StatisticsType + 'static>(beta: f64, n0: usize) {
         let spec = [(-1.42, 0.3), (0.26, 0.5), (1.16, 0.2)];
         let dlr = DiscreteLehmannRepresentation::<S>::new(beta, 2.0, 1e-12).unwrap();

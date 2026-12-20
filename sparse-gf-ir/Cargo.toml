@@ -1,5 +1,5 @@
 [package]
-name = "sparse-gf-ir-basis"
+name = "sparse-gf-ir"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,7 @@ no-default-features = true
 
 [dependencies]
 sparse-gf-sve.workspace = true
-sparse-gf-ir-core.workspace = true
+sparse-gf-core.workspace = true
 sparse-gf-dlr.workspace = true
 tenferro-tensor.workspace = true
 num-complex.workspace = true

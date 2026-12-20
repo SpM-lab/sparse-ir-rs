@@ -41,9 +41,9 @@ facade re-exports the library API under the usual paths
   on but a user of the SVE does not need (the SVE strategies, kernel
   matrices, truncated SVD, FPU guard, thread pool, parameter checks) is
   public only under `sparse_gf_sve::unstable` (`unstable.rs`), outside its
-  semver guarantees; `sparse-gf-ir-basis` and `sparse-gf-ir-core` re-export it
+  semver guarantees; `sparse-gf-ir` and `sparse-gf-core` re-export it
   under the previous paths.
-- **`sparse-gf-ir-core/`** — statistics and Matsubara frequencies (`traits.rs`,
+- **`sparse-gf-core/`** — statistics and Matsubara frequencies (`traits.rs`,
   `freq.rs`, `taufuncs.rs`), the error type (`error.rs`, which converts the
   errors of `sparse-gf-sve`), the GEMM dispatch layer (`gemm.rs`), the
   tenferro conversions of the column-major containers (`matrix.rs`), the
@@ -53,13 +53,13 @@ facade re-exports the library API under the usual paths
   `system-blas` feature and the `build.rs` that links BLAS.
 - **`sparse-gf-dlr/`** — the discrete Lehmann representation (`dlr.rs`) and
   its interpolative-decomposition construction (`dlr_id.rs`). Depends on
-  `sparse-gf-ir-core` only.
+  `sparse-gf-core` only.
 - **`sparse-gf-minipole/`** — ESPRIT (`esprit.rs`) and minimal pole
   representations (`minipole/`), ported from Green-Phys/MiniPole (MIT; notice
   in `LICENSE-THIRD-PARTY`). `tests/reference_parity.rs` compares them with
   outputs of the reference written by `tests/reference/gen_reference.py`.
   Depends on the core and the DLR. This crate is not published (`publish = false`).
-- **`sparse-gf-ir-basis/`** — the IR basis: the kernels (logistic, windowed
+- **`sparse-gf-ir/`** — the IR basis: the kernels (logistic, windowed
   logistic, regularized Bose), their SVE hints and physical properties
   (`kernel.rs`: `KernelProperties`, `CentrosymmKernel`, `BasisKernel`), the
   Fourier transforms of the piecewise Legendre polynomials
@@ -67,7 +67,7 @@ facade re-exports the library API under the usual paths
   (`pair_select.rs`), special functions,
   `FiniteTempBasis` (`basis.rs`) and the DLR built from an IR basis
   (`ir_dlr.rs`: `IrBasis`, `DlrFromIr`, `dlr_transform`). Re-exports the
-  modules of `sparse-gf-sve` under its own paths (`sparse_gf_ir_basis::sve`,
+  modules of `sparse-gf-sve` under its own paths (`sparse_gf_ir::sve`,
   `gauss`, `poly`, ...). Depends on `sparse-gf-sve`, the core and the DLR;
   its unit tests also cover the SVE of its kernels (`sve_tests.rs`), the
   samplings and the DLR on an IR basis.
@@ -117,15 +117,15 @@ Accelerate framework as the default BLAS backend) and mirror what CI runs in
 ```bash
 # Build/test the library crates (default backend: faer, pure Rust)
 cargo build -p sparse-gf --release
-cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --release
+cargo test -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --release
 
 # Build/test the whole workspace
 cargo build --all-targets --release --locked
 cargo test --all-targets --release --locked
 
 # Build/test the library crates with the system-BLAS (LP64) GEMM backend instead of faer
-cargo build -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
-cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
+cargo build -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --all-targets --release --locked
+cargo test -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --all-targets --release --locked
 
 # Build/test the C API crate
 cargo build -p sparse-gf-capi --release
@@ -135,7 +135,7 @@ cargo test -p sparse-gf-capi --release
 cargo run --example roundtrip --release
 ```
 
-Feature flags defined in `sparse-gf-ir-core/Cargo.toml` (`system-blas`, which
+Feature flags defined in `sparse-gf-core/Cargo.toml` (`system-blas`, which
 `sparse-gf` forwards) and `sparse-gf/Cargo.toml` (`shared-lib`):
 
 - `system-blas` — switches the GEMM backend from the default pure-Rust
@@ -198,7 +198,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 
 - `rust.yml` — `rust-default` (faer backend) and `rust-system-blas` jobs run
   `cargo build`/`cargo test --all-targets --release --locked` for the
-  workspace and for the library crates with `sparse-gf-ir-core/system-blas` respectively, plus
+  workspace and for the library crates with `sparse-gf-core/system-blas` respectively, plus
   `cargo test --workspace --exclude sparse-gf-capi --doc --release --locked`
   (the system-BLAS job runs the doctests of the library crates with the same
   feature)
@@ -473,8 +473,8 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
   `python/pyproject.toml` `[project].version` and the `sparse-gf/README.md`
   install snippets with the workspace version and run
   `python3 check_version.py`, which fails on either mismatch.
-- Publish `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
-  `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in dependency order.
+- Publish `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-core`, `sparse-gf-dlr`,
+  `sparse-gf-ir`, `sparse-gf`, and `sparse-gf-capi` in dependency order.
   Skip `sparse-gf-minipole` (`publish = false`). The manual release workflow
   enforces this order and pushes `vX.Y.Z` only after all seven are published to
   crates.io.

@@ -158,9 +158,9 @@ can also depend on them directly:
   parameter checks, the base error type, FPU guard and parallel helpers;
 - [`sparse-gf-sve`](https://crates.io/crates/sparse-gf-sve): the singular
   value expansion of integral kernels, with the ACA-accelerated truncated SVD;
-- [`sparse-gf-ir-core`](https://crates.io/crates/sparse-gf-ir-core): statistics,
+- [`sparse-gf-core`](https://crates.io/crates/sparse-gf-core): statistics,
   errors, GEMM, fitters, the `Basis` trait and sparse sampling;
-- [`sparse-gf-ir-basis`](https://crates.io/crates/sparse-gf-ir-basis): the kernels
+- [`sparse-gf-ir`](https://crates.io/crates/sparse-gf-ir): the kernels
   and the IR basis `FiniteTempBasis`;
 - [`sparse-gf-dlr`](https://crates.io/crates/sparse-gf-dlr): the discrete
   Lehmann representation;

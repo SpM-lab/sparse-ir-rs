@@ -105,13 +105,13 @@ jobs:
           sudo apt-get install -y libopenblas-dev pkg-config
 
       - name: Build sparse-gf with system-blas feature
-        run: cargo build -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
+        run: cargo build -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --all-targets --release --locked
 
       - name: Run tests for sparse-gf with system-blas feature
-        run: cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
+        run: cargo test -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --all-targets --release --locked
 
       - name: Run doctests for sparse-gf with system-blas feature
-        run: cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --doc --release --locked
+        run: cargo test -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --doc --release --locked
 
   rust-rollup:
     runs-on: ubuntu-latest

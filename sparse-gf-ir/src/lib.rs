@@ -1,4 +1,4 @@
-//! # sparse-gf-ir-basis
+//! # sparse-gf-ir
 //!
 //! The intermediate representation (IR) basis: the kernels and their physical
 //! properties ([`KernelProperties`]), the Fourier transforms of the singular
@@ -10,27 +10,27 @@
 //! Most users depend on the `sparse-gf` crate, which re-exports this crate.
 
 #[macro_use]
-extern crate sparse_gf_ir_core;
+extern crate sparse_gf_core;
 
 // Modules and items of the core and the DLR, under the paths the code uses
 #[allow(unused_imports)]
-use sparse_gf_dlr::{dlr, fermionic_single_pole, giwn_single_pole, gtau_single_pole};
-#[allow(unused_imports)]
-use sparse_gf_ir_core::{
+use sparse_gf_core::{
     ArrayRole, Matrix, MatsubaraFreq, StatisticsType, TypedTensor, basis_trait, error, fitters,
     fpu_check, freq, matrix, matsubara_sampling, parallel, sampling, taufuncs, traits,
 };
+#[allow(unused_imports)]
+use sparse_gf_dlr::{dlr, fermionic_single_pole, giwn_single_pole, gtau_single_pole};
 // Names the tests of this crate use at the crate root
+#[cfg(test)]
+#[allow(unused_imports)]
+use sparse_gf_core::{
+    Basis, Bosonic, Error, Fermionic, MatsubaraSampling, MatsubaraSamplingPositiveOnly, Statistics,
+    TauSampling,
+};
 #[cfg(test)]
 #[allow(unused_imports)]
 use sparse_gf_dlr::{
     DiscreteLehmannRepresentation, DlrBuilder, IrDlrTransform, bosonic_single_pole,
-};
-#[cfg(test)]
-#[allow(unused_imports)]
-use sparse_gf_ir_core::{
-    Basis, Bosonic, Error, Fermionic, MatsubaraSampling, MatsubaraSamplingPositiveOnly, Statistics,
-    TauSampling,
 };
 
 pub mod basis;

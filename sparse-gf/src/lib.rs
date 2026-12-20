@@ -10,20 +10,20 @@
 //!   [`DlrBuilder`] for the DLR. ESPRIT and MiniPole live in the separate
 //!   `sparse-gf-minipole` crate.
 
-pub use sparse_gf_ir_core::debug_warn;
-pub use sparse_gf_ir_core::{
+pub use sparse_gf_core::debug_warn;
+pub use sparse_gf_core::{
     ArrayRole, Basis, Bosonic, BosonicFreq, DynRank, Engine, Error, ErrorKind, Fermionic,
     FermionicFreq, InplaceFitter, Matrix, MatsubaraFreq, MatsubaraSampling,
     MatsubaraSamplingPositiveOnly, Rank, Result, Statistics, StatisticsMarker, StatisticsType,
     TauSampling, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut, is_debug_enabled,
 };
-pub use sparse_gf_ir_core::{
+pub use sparse_gf_core::{
     basis_trait, error, fitters, fpu_check, freq, gemm, matrix, matsubara_sampling, sampling,
     taufuncs, traits,
 };
 
 #[doc(hidden)]
-pub use sparse_gf_ir_core::parallel;
+pub use sparse_gf_core::parallel;
 
 pub use sparse_gf_dlr::dlr;
 pub use sparse_gf_dlr::{
@@ -31,7 +31,7 @@ pub use sparse_gf_dlr::{
     fermionic_single_pole, giwn_single_pole, gtau_single_pole,
 };
 
-pub use sparse_gf_ir_basis::{
+pub use sparse_gf_ir::{
     AbstractKernel, BasisKernel, BosonicBasis, BosonicPiecewiseLegendreFT,
     BosonicPiecewiseLegendreFTVector, CentrosymmKernel, CentrosymmSVE, CustomNumeric, Df64,
     DiscretizedKernel, DlrFromIr, ExpandableKernel, FermionicBasis, FermionicPiecewiseLegendreFT,
@@ -45,7 +45,7 @@ pub use sparse_gf_ir_basis::{
     matrix_from_gauss, matrix_from_gauss_noncentrosymmetric, matrix_from_gauss_with_segments,
     svd_decompose, tsvd_df64, tsvd_df64_from_f64, tsvd_f64,
 };
-pub use sparse_gf_ir_basis::{
+pub use sparse_gf_ir::{
     basis, gauss, hints, ir_dlr, kernel, kernelmatrix, numeric, poly, polyfourier,
     special_functions, sve, threadteam, tsvd,
 };

@@ -19,7 +19,7 @@ All commands are run from the workspace root.
 |---|---|---|
 | Rust | `cargo test --all-targets --release --locked` | core + capi unit and integration tests |
 | Rust docs | `cargo test --workspace --exclude sparse-gf-capi --doc --release --locked` | doctests of the library crates |
-| system BLAS | `cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked` | the alternative BLAS backend |
+| system BLAS | `cargo test -p sparse-gf-sve -p sparse-gf-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir -p sparse-gf --features sparse-gf-core/system-blas --all-targets --release --locked` | the alternative BLAS backend |
 | header sync | see below | `include/sparseir/sparseir.h` vs cbindgen and vs `assets/sparse_gf_capi.h` |
 | C++ | `cxx_tests/run_with_rust_capi.sh` | the C API through Catch2 |
 | Fortran | `fortran/test_with_rust_capi.sh --compiler=gfortran` | the C API through the Fortran bindings |

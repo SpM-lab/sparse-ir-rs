@@ -1,5 +1,5 @@
 [package]
-name = "sparse-gf-ir-core"
+name = "sparse-gf-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

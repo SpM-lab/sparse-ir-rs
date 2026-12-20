@@ -4,7 +4,7 @@
 //! These are the machinery of the SVE (its strategies, the discretized
 //! kernel matrices, the truncated SVD), the FPU guard and the thread pool.
 //! Any release may change or remove them; a program that only computes
-//! SVEs does not need them. `sparse-gf-ir-basis` and `sparse-gf` re-export
+//! SVEs does not need them. `sparse-gf-ir` and `sparse-gf` re-export
 //! some of them under their own paths (`sparse_gf::tsvd`,
 //! `sparse_gf::sve::compute_sve_dense`, ...), where they follow the semver
 //! of those crates; the crates of the workspace require each other at the

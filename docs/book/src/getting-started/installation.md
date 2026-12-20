@@ -11,7 +11,7 @@ This book is written against `sparse-gf` 0.16. The `sparse-gf` crate re-exports
 the IR, DLR and sampling layer the book uses; it is built from crates you can
 also depend on directly: `sparse-gf-base` (dense containers, checks and parallel
 helpers), `sparse-gf-sve` (the singular value expansion of kernels),
-`sparse-gf-ir-core` (statistics, sampling, fitting), `sparse-gf-ir-basis` (the
+`sparse-gf-core` (statistics, sampling, fitting), `sparse-gf-ir` (the
 physical kernels and the IR basis) and `sparse-gf-dlr` (the DLR). ESPRIT and
 MiniPole live in the separate `sparse-gf-minipole` crate (workspace only, not
 published). To follow the development branch

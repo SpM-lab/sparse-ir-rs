@@ -7,9 +7,9 @@ fn paths_from_before_the_split() {
     // `tsvd` is both a module and a function at the same path.
     let _ = sparse_gf::tsvd::<f64>;
     let _ = sparse_gf::tsvd::tsvd::<f64>;
-    let _ = sparse_gf_ir_basis::tsvd::<f64>;
+    let _ = sparse_gf_ir::tsvd::<f64>;
 
-    let m = sparse_gf_ir_core::mat![[1.0, 2.0], [3.0, 4.0]];
+    let m = sparse_gf_core::mat![[1.0, 2.0], [3.0, 4.0]];
     assert_eq!(m[[1, 0]], 3.0);
 }
 

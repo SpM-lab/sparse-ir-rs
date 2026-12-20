@@ -3,7 +3,7 @@
 use crate::error::{Error, Result};
 use crate::fitters::common::compute_pinv_truncated_with_engine;
 use num_complex::Complex;
-use sparse_gf_ir_core::fpu_check::FpuGuard;
+use sparse_gf_core::fpu_check::FpuGuard;
 use tenferro_linalg::{LinalgOps, Svd};
 use tenferro_tensor::{Engine, TypedTensor};
 

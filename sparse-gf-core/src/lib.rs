@@ -1,4 +1,4 @@
-//! # sparse-gf-ir-core
+//! # sparse-gf-core
 //!
 //! The representation-independent layer of sparse-gf: statistics and
 //! Matsubara frequencies, the error type, GEMM dispatch, the least-squares

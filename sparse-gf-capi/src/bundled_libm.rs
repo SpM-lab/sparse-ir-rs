@@ -8,7 +8,7 @@
 //! and on 2.39. On the default `TworkType::Auto` path the only entry point
 //! that actually differs is `sincos`, on 128 of the 80,280 arguments the
 //! transform uses and all by 1 ulp; that call is generated from
-//! `sparse-gf-ir-basis/src/polyfourier.rs`,
+//! `sparse-gf-ir/src/polyfourier.rs`,
 //! `Complex64::new(arg.cos(), arg.sin())`. On the explicit `Float64` path
 //! `sinh` differs as well, by 1 or 2 ulp, and that is what amplifies into the
 //! larger deviations there. The definitions below give the library its own

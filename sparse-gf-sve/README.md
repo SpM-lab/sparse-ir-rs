@@ -26,7 +26,7 @@ on statistics or Matsubara frequencies, so it can expand other kernels as well.
 - The singular functions are piecewise Legendre polynomials
   (`PiecewiseLegendrePolyVector`).
 - The crate is mathematics only and defines no concrete kernel;
-  `sparse-gf-ir-basis` defines the kernels of the IR basis and builds the basis
+  `sparse-gf-ir` defines the kernels of the IR basis and builds the basis
   on top of this crate.
 - Gauss–Legendre quadrature (`gauss`), the piecewise Legendre polynomials
   (`poly`) and double-double arithmetic (`Df64`) are available on their

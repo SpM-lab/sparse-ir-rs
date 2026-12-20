@@ -5,7 +5,7 @@
 //! column-major `Vec<T>` buffers with infallible indexing: the first index
 //! varies fastest in memory, matching Fortran, BLAS, and tenferro.
 //!
-//! `sparse-gf-ir-core` moves them to and from tenferro tensors without copying
+//! `sparse-gf-core` moves them to and from tenferro tensors without copying
 //! (its `MatTyped` trait).
 
 use std::ops::{Index, IndexMut};

@@ -13,10 +13,10 @@ BASE = "https://spm-lab.github.io/sparse-ir-rs/"
 CRATES = (
     "sparse-gf-base",
     "sparse-gf-sve",
-    "sparse-gf-ir-core",
+    "sparse-gf-core",
     "sparse-gf-dlr",
     "sparse-gf-minipole",
-    "sparse-gf-ir-basis",
+    "sparse-gf-ir",
     "sparse-gf",
     "sparse-gf-capi",
 )
@@ -84,10 +84,10 @@ api_urls = {
         "sparse-gf",
         "sparse-gf-base",
         "sparse-gf-sve",
-        "sparse-gf-ir-core",
+        "sparse-gf-core",
         "sparse-gf-dlr",
         "sparse-gf-minipole",
-        "sparse-gf-ir-basis",
+        "sparse-gf-ir",
     )
 }
 if api_urls - llms_urls:

@@ -1,6 +1,6 @@
 use super::*;
 use crate::dlr::DiscreteLehmannRepresentation;
-use sparse_gf_ir_core::{Bosonic, Fermionic, MatsubaraSampling, StatisticsType};
+use sparse_gf_core::{Bosonic, Fermionic, MatsubaraSampling, StatisticsType};
 use std::f64::consts::PI;
 
 fn c(re: f64, im: f64) -> C64 {
@@ -100,7 +100,7 @@ fn matsubara_data(
 #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
 #[test]
 fn matsubara_recovers_poles_with_flush_to_zero() {
-    use sparse_gf_ir_core::fpu_check::get_fpu_state;
+    use sparse_gf_core::fpu_check::get_fpu_state;
 
     // Same analytic model as the Intel Fortran test, without changing its bounds.
     let spec = [(-0.5, 0.4), (0.3, 0.6)];
@@ -426,7 +426,7 @@ fn matsubara_matrix_data(beta: f64, nw: usize) -> (Vec<f64>, TypedTensor<C64>) {
 fn test_mini_pole_with_exec_matches_serial_bitwise() {
     use crate::minipole::mini_pole::first_esprits_work;
     use crate::threadteam::{Exec, Pool};
-    use sparse_gf_ir_core::parallel::PARALLEL_MIN_WORK;
+    use sparse_gf_core::parallel::PARALLEL_MIN_WORK;
 
     let nw = 80;
     let d = 4;
@@ -484,7 +484,7 @@ fn test_mini_pole_with_exec_matches_serial_bitwise() {
 fn test_mini_pole_with_exec_uses_supplied_pool() {
     use crate::minipole::mini_pole::{first_esprits_work, mini_pole_with_exec_inner};
     use crate::threadteam::{Exec, Pool};
-    use sparse_gf_ir_core::parallel::PARALLEL_MIN_WORK;
+    use sparse_gf_core::parallel::PARALLEL_MIN_WORK;
     use std::sync::{Arc, Mutex};
 
     let nw = 80;
