@@ -1,0 +1,36 @@
+[package]
+name = "sparse-gf-sve"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Singular value expansion of integral kernels in extended precision, with an ACA-accelerated truncated SVD"
+readme = "README.md"
+keywords = ["sve", "svd", "integral-kernel", "numerics", "sparse-gf"]
+categories.workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+no-default-features = true
+
+[dependencies]
+num-complex.workspace = true
+num-traits.workspace = true
+# Extended precision
+xprec = "0.2.3"
+simba = "0.9"
+libm.workspace = true
+# Extended-precision TSVD / QR
+nalgebra = "0.33"
+thiserror.workspace = true
+# One-time FPU check
+once_cell.workspace = true
+# Explicit execution context for the parallel regions (see src/parallel.rs)
+threadteam.workspace = true
+
+[dev-dependencies]
+# High-precision arithmetic (for precision tests)
+dashu-float.workspace = true
+dashu-base.workspace = true

@@ -1,6 +1,6 @@
 # Fortran wrapper documentation
 
-Fortran bindings for the [sparse-ir C-API](../sparse-ir-capi/).
+Fortran bindings for the [sparse-ir C-API](../sparse-gf-capi/).
 
 ## Directory Structure
 
@@ -104,7 +104,7 @@ cmake --install .
 This will install:
 - Fortran library: `${CMAKE_INSTALL_PREFIX}/lib/libsparseir_fortran.*`
 - Fortran modules: `${CMAKE_INSTALL_PREFIX}/include/sparseir/*.mod`
-- Rust C-API library: `${CMAKE_INSTALL_PREFIX}/lib/libsparse_ir_capi.*`
+- Rust C-API library: `${CMAKE_INSTALL_PREFIX}/lib/libsparse_gf_capi.*`
 - Rust C-API header: `${CMAKE_INSTALL_PREFIX}/include/sparseir/sparseir.h`
 
 ### Option 2: Manual Build (Advanced)
@@ -115,7 +115,7 @@ If you prefer to build the Rust C-API manually:
 
 ```sh
 cd ..   # repository root
-cargo build --release -p sparse-ir-capi
+cargo build --release -p sparse-gf-capi
 ```
 
 #### Step 2: Install C-API
@@ -123,8 +123,8 @@ cargo build --release -p sparse-ir-capi
 ```sh
 cd fortran
 mkdir -p _install/lib _install/include/sparseir
-cp ../target/release/libsparse_ir_capi.* _install/lib/
-cp ../sparse-ir-capi/include/sparseir/sparseir.h _install/include/sparseir/
+cp ../target/release/libsparse_gf_capi.* _install/lib/
+cp ../sparse-gf-capi/include/sparseir/sparseir.h _install/include/sparseir/
 ```
 
 #### Step 3: Build Fortran Bindings
@@ -207,7 +207,7 @@ Key functions:
 
 The DLR and MiniPole are available through the raw bindings in `sparse_ir_c`,
 which mirror the C API one to one (`c_spir_<name>` calls `spir_<name>`; see
-[`sparse-ir-capi/README.md`](../sparse-ir-capi/README.md)):
+[`sparse-gf-capi/README.md`](../sparse-gf-capi/README.md)):
 
 - DLR: `c_spir_dlr_new_independent` (poles chosen without an IR basis),
   `c_spir_dlr_new` and `c_spir_dlr_new_with_poles` (from an IR basis),
@@ -291,7 +291,7 @@ cd fortran
 export DYLD_LIBRARY_PATH=/opt/homebrew/opt/llvm/lib:$DYLD_LIBRARY_PATH  # macOS only
 
 # Generate bindings using uv (automatically uses the virtual environment)
-uv run script/generate_c_binding.py ../sparse-ir-capi/include/sparseir/sparseir.h
+uv run script/generate_c_binding.py ../sparse-gf-capi/include/sparseir/sparseir.h
 ```
 
 **Note:** If you're using `uv`, the `uv run` command automatically activates the virtual environment and uses the dependencies defined in `pyproject.toml`. If you're using `pip`, make sure to activate your virtual environment first.

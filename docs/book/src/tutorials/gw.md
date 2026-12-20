@@ -188,7 +188,7 @@ are drawn from those tables; from the repository root, run
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
@@ -196,7 +196,7 @@ From `sparse-ir`:
 | \\(u_l(\beta^-)\\), for the static term | `Basis::evaluate_tau(&[beta])` |
 | two bases from one SVE | `compute_sve`, then `FiniteTempBasis::from_sve_result` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |

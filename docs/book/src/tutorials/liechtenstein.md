@@ -152,14 +152,14 @@ figures are drawn from those tables; from the repository root, run
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
 | a Matsubara sum | fit (`MatsubaraSampling::fit_nd`), then evaluate at `τ = 0` |
 | the row \\(u_l(0)\\) | `Basis::evaluate_tau(&[0.0])` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |

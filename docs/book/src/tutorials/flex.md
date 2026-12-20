@@ -2,7 +2,7 @@
 
 *Ported from the Python notebook
 [`FLEX_py.ipynb`](https://spm-lab.github.io/sparse-ir-tutorial/src/FLEX_py.html)
-of the [sparse-ir tutorials](https://spm-lab.github.io/sparse-ir-tutorial/),
+of the [sparse-gf tutorials](https://spm-lab.github.io/sparse-ir-tutorial/),
 whose author is Niklas Witt. The programs that produced every number and
 figure on this page are `docs/tutorial-code/src/bin/flex.rs` and
 `docs/tutorial-code/src/bin/flex_scan.rs`; the solver is in
@@ -216,7 +216,7 @@ renormalisation-pass and power-method step counts, the sign of
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |

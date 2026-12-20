@@ -7,7 +7,7 @@ to stdout, so the log says why). It always exits 0: "not required" is an
 answer, not a failure, and the rollup job downstream has to be able to report
 success either way.
 
-The tutorial is a separate cargo workspace that builds `sparse-ir` from a path
+The tutorial is a separate cargo workspace that builds `sparse-gf` from a path
 dependency, so it has to run whenever the library, the tutorial itself, or the
 machinery around either one changes. Everything else — the C API, the
 wrappers, the other workflows — cannot move its numbers.
@@ -20,7 +20,7 @@ import sys
 
 # A change under any of these makes the tutorial jobs required.
 WATCHED = (
-    "sparse-ir/",
+    "sparse-gf/",
     "docs/tutorial-code/",
     "docs/book/",
     "docs/plotting/",

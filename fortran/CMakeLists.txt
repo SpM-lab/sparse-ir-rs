@@ -13,7 +13,7 @@ project(SparseIR_Fortran
 option(SPARSEIR_BUILD_RUST_CAPI "Automatically build Rust C API with cargo" ON)
 
 # Find Rust C API library and header
-# Expected layout: _install/include/sparseir/sparseir.h, _install/lib/libsparse_ir_capi.*
+# Expected layout: _install/include/sparseir/sparseir.h, _install/lib/libsparse_gf_capi.*
 # Note: If SPARSEIR_CAPI_PREFIX is set from parent (QE), use that; otherwise use default
 if(NOT DEFINED SPARSEIR_CAPI_PREFIX)
     if(SPARSEIR_BUILD_RUST_CAPI)
@@ -55,15 +55,15 @@ if(SPARSEIR_BUILD_RUST_CAPI)
         set(SPARSEIR_LIB_EXT "so")
     endif()
     
-    set(SPARSEIR_CAPI_LIB_NAME "libsparse_ir_capi.${SPARSEIR_LIB_EXT}")
+    set(SPARSEIR_CAPI_LIB_NAME "libsparse_gf_capi.${SPARSEIR_LIB_EXT}")
     set(SPARSEIR_CAPI_BUILD_LIB "${SPARSEIR_RUST_SOURCE_DIR}/target/release/${SPARSEIR_CAPI_LIB_NAME}")
-    set(SPARSEIR_CAPI_BUILD_HEADER "${SPARSEIR_RUST_SOURCE_DIR}/sparse-ir-capi/include/sparseir/sparseir.h")
+    set(SPARSEIR_CAPI_BUILD_HEADER "${SPARSEIR_RUST_SOURCE_DIR}/sparse-gf-capi/include/sparseir/sparseir.h")
     
-    # Custom target to build sparse-ir-capi with cargo
+    # Custom target to build sparse-gf-capi with cargo
     add_custom_target(sparseir_capi_build
-        COMMAND ${CARGO_EXECUTABLE} build --release -p sparse-ir-capi
+        COMMAND ${CARGO_EXECUTABLE} build --release -p sparse-gf-capi
         WORKING_DIRECTORY ${SPARSEIR_RUST_SOURCE_DIR}
-        COMMENT "Building sparse-ir-capi with cargo"
+        COMMENT "Building sparse-gf-capi with cargo"
         BYPRODUCTS
             "${SPARSEIR_CAPI_BUILD_LIB}"
             "${SPARSEIR_CAPI_BUILD_HEADER}"
@@ -80,7 +80,7 @@ if(SPARSEIR_BUILD_RUST_CAPI)
             "${SPARSEIR_CAPI_BUILD_HEADER}"
             "${SPARSEIR_CAPI_INCLUDE_DIR}/sparseir/sparseir.h"
         DEPENDS sparseir_capi_build
-        COMMENT "Installing sparse-ir-capi library and header to build directory"
+        COMMENT "Installing sparse-gf-capi library and header to build directory"
     )
     
     # Create directory structure so find_library doesn't fail
@@ -102,7 +102,7 @@ endif()
 # Find library (supports .so, .dylib, .dll)
 # Use NO_DEFAULT_PATH but don't require it - it will be created during build
 find_library(SPARSEIR_CAPI_LIB
-    NAMES sparse_ir_capi
+    NAMES sparse_gf_capi
     PATHS "${SPARSEIR_CAPI_LIB_DIR}"
     NO_DEFAULT_PATH
 )
@@ -119,10 +119,10 @@ if(NOT SPARSEIR_CAPI_LIB)
     else()
         set(SPARSEIR_LIB_EXT "so")
     endif()
-    set(SPARSEIR_CAPI_LIB "${SPARSEIR_CAPI_LIB_DIR}/libsparse_ir_capi.${SPARSEIR_LIB_EXT}")
-    message(STATUS "libsparse_ir_capi will be created during build by sparseir_capi_install target")
+    set(SPARSEIR_CAPI_LIB "${SPARSEIR_CAPI_LIB_DIR}/libsparse_gf_capi.${SPARSEIR_LIB_EXT}")
+    message(STATUS "libsparse_gf_capi will be created during build by sparseir_capi_install target")
 else()
-    message(STATUS "Found libsparse_ir_capi at: ${SPARSEIR_CAPI_LIB}")
+    message(STATUS "Found libsparse_gf_capi at: ${SPARSEIR_CAPI_LIB}")
 endif()
 
 # Set Fortran module directory
@@ -308,7 +308,7 @@ if(EXISTS "${SPARSEIR_CAPI_LIB}")
 else()
     # Library doesn't exist yet, but will be created during build
     # Use the expected path - CMake will resolve it at link time
-    set(SPARSEIR_CAPI_LIB_PATH "${SPARSEIR_CAPI_LIB_DIR}/libsparse_ir_capi.${SPARSEIR_LIB_EXT}")
+    set(SPARSEIR_CAPI_LIB_PATH "${SPARSEIR_CAPI_LIB_DIR}/libsparse_gf_capi.${SPARSEIR_LIB_EXT}")
     target_link_libraries(sparseir_fortran PUBLIC "${SPARSEIR_CAPI_LIB_PATH}")
 endif()
 

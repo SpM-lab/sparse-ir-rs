@@ -24,7 +24,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import sparse_ir
+import sparse_gf
 
 import reference_common
 
@@ -39,7 +39,7 @@ INPUT_DIR = Path(__file__).resolve().parents[1] / "input"
 
 
 def three_gaussians(omega: np.ndarray) -> np.ndarray:
-    """Matches `sparse_ir_tutorial::three_gaussians`."""
+    """Matches `sparse_gf_tutorial::three_gaussians`."""
 
     def gaussian(mu: float, sigma: float) -> np.ndarray:
         return np.exp(-(((omega - mu) / sigma) ** 2)) / (np.sqrt(np.pi) * sigma)
@@ -48,7 +48,7 @@ def three_gaussians(omega: np.ndarray) -> np.ndarray:
 
 
 def write() -> Path:
-    basis = sparse_ir.FiniteTempBasis("F", BETA, WMAX, eps=EPS)
+    basis = sparse_gf.FiniteTempBasis("F", BETA, WMAX, eps=EPS)
     taus = np.linspace(0.0, BETA, N_TAU)
     g_l = -basis.s * basis.v.overlap(three_gaussians)
     clean = basis.u(taus).T @ g_l

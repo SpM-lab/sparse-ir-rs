@@ -213,7 +213,7 @@ The reversal behind `IrMesh::reverse_tau` and `reverse_tau_as`
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
@@ -222,7 +222,7 @@ From `sparse-ir`:
 | the same, for a whole array of momenta | the `_nd` variants, with the momentum axis as the columns |
 | \\(\Sigma\\) on frequencies you choose | `MatsubaraSampling::with_sampling_points` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |

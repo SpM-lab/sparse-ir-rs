@@ -11,7 +11,7 @@ use std::ops::Neg;
 
 use num_complex::Complex64;
 use rustfft::FftPlanner;
-use sparse_ir::{
+use sparse_gf::{
     Basis, Error, Matrix, MatsubaraFreq, MatsubaraSampling, Statistics, StatisticsType,
     TauSampling, TypedTensor,
 };
@@ -20,7 +20,7 @@ use sparse_ir::{
 /// as `(points.len(), ncols)`, so that row `i` of the result holds the value
 /// at `β − points[i]`.
 ///
-/// The sampling times of `sparse-ir` lie on `[−β/2, β/2]`, where the value at
+/// The sampling times of `sparse-gf` lie on `[−β/2, β/2]`, where the value at
 /// `β − τ` follows from the (anti)periodicity of a Green's function,
 ///
 /// ```text

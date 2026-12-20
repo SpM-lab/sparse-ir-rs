@@ -41,11 +41,11 @@ __all__ = [
 def _find_library():
     """Find the SparseIR shared library."""
     if sys.platform == "darwin":
-        libname = "libsparse_ir_capi.dylib"
+        libname = "libsparse_gf_capi.dylib"
     elif sys.platform == "win32":
-        libname = "sparse_ir_capi.dll"
+        libname = "sparse_gf_capi.dll"
     else:
-        libname = "libsparse_ir_capi.so"
+        libname = "libsparse_gf_capi.so"
 
     # Try to find the library in common locations
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +61,7 @@ def _find_library():
     for _ in range(10):  # Limit search depth
         target_release = os.path.join(current, "target", "release")
         target_debug = os.path.join(current, "target", "debug")
-        if os.path.exists(os.path.join(current, "sparse-ir-capi")) or os.path.exists(os.path.join(current, "Cargo.toml")):
+        if os.path.exists(os.path.join(current, "sparse-gf-capi")) or os.path.exists(os.path.join(current, "Cargo.toml")):
             # Found workspace root
             search_paths.append(target_release)
             search_paths.append(target_debug)

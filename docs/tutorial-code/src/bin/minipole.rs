@@ -5,19 +5,19 @@
 //! together with scans over the ESPRIT tolerance `err` and the contour start
 //! `n0`. Part 2 is a harder case, a low-energy bosonic pole pair, where the
 //! upper end `nmax` of the contour matters; its analytic model follows
-//! sparse-ir-minipole's `from_dlr_bosonic_odd_spectrum_with_low_energy_pair`
+//! sparse-gf-minipole's `from_dlr_bosonic_odd_spectrum_with_low_energy_pair`
 //! test.
 
 // ANCHOR: imports
 use num_complex::Complex64;
-use sparse_ir::minipole::{MiniPoleDlrParams, MiniPoleResult, mini_pole_dlr_from};
-use sparse_ir::{
+use sparse_gf::minipole::{MiniPoleDlrParams, MiniPoleResult, mini_pole_dlr_from};
+use sparse_gf::{
     Bosonic, DiscreteLehmannRepresentation, Fermionic, MatsubaraSampling, TypedTensor,
 };
 use std::error::Error;
 use std::f64::consts::PI;
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{Table, output_path, provenance, write_table};
+use sparse_gf_tutorial::{Table, output_path, provenance, write_table};
 
 const EXAMPLE: &str = "minipole";
 

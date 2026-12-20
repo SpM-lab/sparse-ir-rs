@@ -52,7 +52,7 @@ jobs:
         working-directory: python
         # uv sync --locked installs dependencies and builds the package in editable mode.
         # The hatchling build hook (hatch_build.py) automatically runs:
-        #   cargo build --release -p sparse-ir-capi
+        #   cargo build --release -p sparse-gf-capi
         # and copies the shared library to pylibsparseir/
         run: uv sync --locked
 

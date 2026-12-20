@@ -8,12 +8,12 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "Runnable examples for the sparse-ir Rust tutorial"
+description = "Runnable examples for the sparse-gf Rust tutorial"
 
 [workspace]
 
 [dependencies]
-sparse-ir = { path = "../../sparse-ir" }
+sparse-gf = { path = "../../sparse-gf" }
 faer = "0.23"
 num-complex = "0.4"
 rustfft = "6"

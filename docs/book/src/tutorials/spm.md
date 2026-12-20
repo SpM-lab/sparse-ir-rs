@@ -83,7 +83,7 @@ columns of \\(A\\) are multiplied by singular values of order \\(10^{-10}\\).
 
 ## Solving it
 
-`sparse_ir_tutorial::fista` is the standard proximal-gradient method: a
+`sparse_gf_tutorial::fista` is the standard proximal-gradient method: a
 gradient step on the smooth part, then the proximal operator of the penalty,
 with Nesterov momentum in between. For an L1 penalty the proximal operator is
 soft thresholding — shrink every coefficient towards zero by a fixed amount and
@@ -171,7 +171,7 @@ is settled to.
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
@@ -179,11 +179,11 @@ From `sparse-ir`:
 | \\(v_l(\omega_j)\\) for arbitrary frequencies | `Basis::evaluate_omega` |
 | the singular values | `FiniteTempBasis::s` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |
 | the solver | `fista`, `soft_threshold` |
 | the committed input | `read_table`, `input_path` |
 
-`sparse-ir` gives you the basis and the transforms; the solver is up to you.
+`sparse-gf` gives you the basis and the transforms; the solver is up to you.

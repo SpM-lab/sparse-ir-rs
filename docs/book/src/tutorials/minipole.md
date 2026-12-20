@@ -1,12 +1,12 @@
 # MiniPole: a few complex poles from Matsubara data
 
-`sparse_ir::minipole` is a Rust port of
+`sparse_gf::minipole` is a Rust port of
 [Green-Phys/MiniPole](https://github.com/Green-Phys/MiniPole) (MIT License),
 the reference implementation of the minimal pole method: L. Zhang and E. Gull,
 [Phys. Rev. B **110**, 035154 (2024)](https://doi.org/10.1103/PhysRevB.110.035154),
 and, for matrix-valued functions, L. Zhang, Y. Yu and E. Gull,
 [Phys. Rev. B **110**, 235131 (2024)](https://doi.org/10.1103/PhysRevB.110.235131).
-Both rest on the ESPRIT algorithm, available on its own as `sparse_ir::esprit`.
+Both rest on the ESPRIT algorithm, available on its own as `sparse_gf::esprit`.
 The [Python tutorials](https://spm-lab.github.io/sparse-ir-tutorial/) have
 no MiniPole notebook; this page is written for the Rust library.
 
@@ -106,7 +106,7 @@ by real part), `pole_weight` (\\(A_j\\)), `constant` (\\(C\\)), and
 `evaluate(&z)` for arbitrary complex \\(z\\). The full list of parameters
 (symmetry, fixed pole count, `N0::Auto`, constant term, residue plane, C
 arguments) is in the
-[`sparse_ir::minipole` module documentation](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_minipole/minipole/index.html).
+[`sparse_gf::minipole` module documentation](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_minipole/minipole/index.html).
 
 ## Choosing the contour and `err`
 

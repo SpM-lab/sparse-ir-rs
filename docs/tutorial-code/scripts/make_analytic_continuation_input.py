@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import sparse_ir
+import sparse_gf
 
 import reference_common
 
@@ -30,7 +30,7 @@ INPUT_DIR = Path(__file__).resolve().parents[1] / "input"
 
 
 def write() -> Path:
-    basis = sparse_ir.FiniteTempBasis("F", BETA, WMAX, eps=EPS)
+    basis = sparse_gf.FiniteTempBasis("F", BETA, WMAX, eps=EPS)
     # Two blocks of `size` draws: the notebook makes one call per model.
     draws = np.random.RandomState(SEED).standard_normal(2 * basis.size)
 

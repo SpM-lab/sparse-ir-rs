@@ -13,7 +13,7 @@ endif()
 # Find Rust C-API library
 # SPARSEIR_CAPI_PREFIX should be set via CMAKE_PREFIX_PATH
 find_library(SPARSEIR_CAPI_LIB
-    NAMES sparse_ir_capi
+    NAMES sparse_gf_capi
     PATHS ${CMAKE_PREFIX_PATH}/lib
           ${CMAKE_PREFIX_PATH}/lib64
     NO_DEFAULT_PATH
@@ -21,11 +21,11 @@ find_library(SPARSEIR_CAPI_LIB
 
 if(NOT SPARSEIR_CAPI_LIB)
     # Fallback: try standard system paths
-    find_library(SPARSEIR_CAPI_LIB NAMES sparse_ir_capi)
+    find_library(SPARSEIR_CAPI_LIB NAMES sparse_gf_capi)
 endif()
 
 if(NOT SPARSEIR_CAPI_LIB)
-    message(FATAL_ERROR "Could not find libsparse_ir_capi. Set CMAKE_PREFIX_PATH to point to the Rust C-API installation directory.")
+    message(FATAL_ERROR "Could not find libsparse_gf_capi. Set CMAKE_PREFIX_PATH to point to the Rust C-API installation directory.")
 endif()
 
 # Find include directory

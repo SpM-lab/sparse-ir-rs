@@ -15,7 +15,7 @@
 //! transforms between `τ` and the Matsubara frequencies.
 
 use num_complex::Complex64;
-use sparse_ir::Error;
+use sparse_gf::Error;
 
 use crate::lattice::Bases;
 use crate::mesh::evaluate_rows;

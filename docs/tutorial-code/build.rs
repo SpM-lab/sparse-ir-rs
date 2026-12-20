@@ -1,4 +1,4 @@
-//! Records which version of `sparse-ir` the examples were built against, so
+//! Records which version of `sparse-gf` the examples were built against, so
 //! that every CSV they write can say so on its first line.
 
 use std::path::Path;
@@ -18,7 +18,7 @@ fn main() {
 }
 
 /// The `version` of the `[workspace.package]` table, which is what
-/// `sparse-ir/Cargo.toml` inherits with `version.workspace = true`.
+/// `sparse-gf/Cargo.toml` inherits with `version.workspace = true`.
 fn read_workspace_version(manifest: &Path) -> Option<String> {
     let text = std::fs::read_to_string(manifest).ok()?;
     let mut in_workspace_package = false;

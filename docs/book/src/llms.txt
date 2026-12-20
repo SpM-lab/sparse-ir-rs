@@ -1,4 +1,4 @@
-# sparse-ir for Rust
+# sparse-gf for Rust
 
 > Rust library for compact representations of imaginary-time Green's functions: the IR basis with sparse sampling, the discrete Lehmann representation (DLR), and ESPRIT/MiniPole.
 
@@ -33,13 +33,13 @@
 
 ## API reference
 
-- [Facade crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir/index.html): Main Rust API and re-exports.
-- [SVE crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_sve/index.html): Singular value expansion of kernels, truncated SVD, and ACA.
-- [Core crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_core/index.html): Statistics, tensors, sampling, fitters, and errors.
-- [DLR crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_dlr/index.html): Discrete Lehmann representation.
-- [MiniPole crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_minipole/index.html): ESPRIT and minimal-pole routines.
-- [Basis crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_basis/index.html): Physical kernels and IR basis.
-- [C API crate](https://docs.rs/sparse-ir-capi/): C ABI and Rust wrapper API.
+- [Facade crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf/index.html): Main Rust API and re-exports.
+- [SVE crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_sve/index.html): Singular value expansion of kernels, truncated SVD, and ACA.
+- [Core crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_ir_core/index.html): Statistics, tensors, sampling, fitters, and errors.
+- [DLR crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_dlr/index.html): Discrete Lehmann representation.
+- [MiniPole crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_minipole/index.html): ESPRIT and minimal-pole routines.
+- [Basis crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_ir_basis/index.html): Physical kernels and IR basis.
+- [C API crate](https://docs.rs/sparse-gf-capi/): C ABI and Rust wrapper API.
 
 ## Agent usage
 

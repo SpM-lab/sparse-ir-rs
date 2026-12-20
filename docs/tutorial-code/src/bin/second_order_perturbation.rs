@@ -26,9 +26,9 @@ use std::f64::consts::PI;
 
 use num_complex::Complex64;
 // ANCHOR: imports
-use sparse_ir::{Fermionic, FermionicFreq, FiniteTempBasis, LogisticKernel, MatsubaraSampling};
+use sparse_gf::{Fermionic, FermionicFreq, FiniteTempBasis, LogisticKernel, MatsubaraSampling};
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{IrMesh, MomentumGrid, Table, output_path, provenance, write_table};
+use sparse_gf_tutorial::{IrMesh, MomentumGrid, Table, output_path, provenance, write_table};
 
 const EXAMPLE: &str = "second_order_perturbation";
 

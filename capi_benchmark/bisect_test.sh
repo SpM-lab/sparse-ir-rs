@@ -8,9 +8,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 # Build library if needed
-if [ ! -f "../target/release/libsparse_ir_capi.dylib" ] && [ ! -f "../target/release/libsparse_ir_capi.so" ]; then
+if [ ! -f "../target/release/libsparse_gf_capi.dylib" ] && [ ! -f "../target/release/libsparse_gf_capi.so" ]; then
     cd ..
-    cargo build --release -p sparse-ir-capi 2>&1 | tail -5
+    cargo build --release -p sparse-gf-capi 2>&1 | tail -5
     cd "$SCRIPT_DIR"
 fi
 
@@ -21,9 +21,9 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 else
     LIB_EXT="so"
 fi
-LIB_NAME="libsparse_ir_capi.${LIB_EXT}"
+LIB_NAME="libsparse_gf_capi.${LIB_EXT}"
 cp "../target/release/${LIB_NAME}" _install/lib/ 2>/dev/null || true
-cp "../sparse-ir-capi/include/sparseir/sparseir.h" _install/include/sparseir/ 2>/dev/null || true
+cp "../sparse-gf-capi/include/sparseir/sparseir.h" _install/include/sparseir/ 2>/dev/null || true
 
 # Build test program
 mkdir -p _build
@@ -72,7 +72,7 @@ int main() {
     return 1; // No problem (good commit)
 }
 EOF
-    gcc -I../_install/include -L../_install/lib -lsparse_ir_capi -o simple_sve_test simple_sve_test.c 2>/dev/null || return 125
+    gcc -I../_install/include -L../_install/lib -lsparse_gf_capi -o simple_sve_test simple_sve_test.c 2>/dev/null || return 125
     ./simple_sve_test
     exit_code=$?
     cd ..

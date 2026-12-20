@@ -7,7 +7,7 @@ description: Use when releasing sparse-ir-rs through the manual GitHub Actions w
 
 ## Overview
 
-This repository uses a manual GitHub Actions workflow for the Rust release gate. The workflow publishes the library crates `sparse-ir-sve`, `sparse-ir-core`, `sparse-ir-dlr`, `sparse-ir-minipole`, `sparse-ir-basis` and `sparse-ir` in that order, waits until `sparse-ir` at that version is visible on crates.io, publishes `sparse-ir-capi`, and only then pushes `vX.Y.Z`.
+This repository uses a manual GitHub Actions workflow for the Rust release gate. The workflow publishes the library crates `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`, `sparse-gf-minipole`, `sparse-gf-ir-basis` and `sparse-gf` in that order, waits until `sparse-gf` at that version is visible on crates.io, publishes `sparse-gf-capi`, and only then pushes `vX.Y.Z`.
 
 ## Preconditions
 
@@ -39,9 +39,9 @@ gh run watch "$RUN_ID"
 
 ## Expected Outcome
 
-- The workflow publishes `sparse-ir`.
-- It waits until `sparse-ir` at that exact version is visible on crates.io.
-- It publishes `sparse-ir-capi`.
+- The workflow publishes `sparse-gf`.
+- It waits until `sparse-gf` at that exact version is visible on crates.io.
+- It publishes `sparse-gf-capi`.
 - It pushes `vX.Y.Z` to `origin`.
 - Job `publish-libsparseir` pushes branch `libsparseir-vX.Y.Z` to the
   `SpM-lab/Yggdrasil` fork. It does not open the upstream Yggdrasil PR.

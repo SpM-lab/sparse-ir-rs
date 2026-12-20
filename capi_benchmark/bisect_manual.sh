@@ -26,7 +26,7 @@ git checkout "$COMMIT" >/dev/null 2>&1 || {
 
 # Build library
 echo "Building library..."
-cargo build --release -p sparse-ir-capi 2>&1 | tail -5
+cargo build --release -p sparse-gf-capi 2>&1 | tail -5
 
 # Install library
 cd capi_benchmark
@@ -36,7 +36,7 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 else
     LIB_EXT="so"
 fi
-LIB_NAME="libsparse_ir_capi.${LIB_EXT}"
+LIB_NAME="libsparse_gf_capi.${LIB_EXT}"
 cp "../target/release/${LIB_NAME}" _install/lib/ 2>/dev/null || {
     echo "Warning: Library not found, may need to build"
     cd ..
@@ -44,7 +44,7 @@ cp "../target/release/${LIB_NAME}" _install/lib/ 2>/dev/null || {
     exit 125
 }
 
-cp "../sparse-ir-capi/include/sparseir/sparseir.h" _install/include/sparseir/ 2>/dev/null || {
+cp "../sparse-gf-capi/include/sparseir/sparseir.h" _install/include/sparseir/ 2>/dev/null || {
     echo "Warning: Header not found"
 }
 
@@ -102,7 +102,7 @@ int main() {
 EOF
 
 cd _build
-gcc -I../_install/include -L../_install/lib -lsparse_ir_capi -o simple_test simple_test.c 2>&1 | head -10
+gcc -I../_install/include -L../_install/lib -lsparse_gf_capi -o simple_test simple_test.c 2>&1 | head -10
 if [ ! -f simple_test ]; then
     echo "Failed to build test"
     cd ../..

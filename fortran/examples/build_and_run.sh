@@ -8,24 +8,24 @@ FORTRAN_DIR="$(dirname "$SCRIPT_DIR")"
 ROOT_DIR="$(dirname "$FORTRAN_DIR")"
 
 # Build Rust C-API if needed
-if [ ! -f "$FORTRAN_DIR/_install/lib/libsparse_ir_capi.dylib" ] && [ ! -f "$FORTRAN_DIR/_install/lib/libsparse_ir_capi.so" ]; then
+if [ ! -f "$FORTRAN_DIR/_install/lib/libsparse_gf_capi.dylib" ] && [ ! -f "$FORTRAN_DIR/_install/lib/libsparse_gf_capi.so" ]; then
     echo "Building Rust C-API..."
     cd "$ROOT_DIR"
-    cargo build --release -p sparse-ir-capi
+    cargo build --release -p sparse-gf-capi
     
     # Create install directory
     mkdir -p "$FORTRAN_DIR/_install/lib"
     mkdir -p "$FORTRAN_DIR/_install/include/sparseir"
     
     # Copy library and header
-    if [ -f "target/release/libsparse_ir_capi.dylib" ]; then
-        cp target/release/libsparse_ir_capi.dylib "$FORTRAN_DIR/_install/lib/"
-    elif [ -f "target/release/libsparse_ir_capi.so" ]; then
-        cp target/release/libsparse_ir_capi.so "$FORTRAN_DIR/_install/lib/"
+    if [ -f "target/release/libsparse_gf_capi.dylib" ]; then
+        cp target/release/libsparse_gf_capi.dylib "$FORTRAN_DIR/_install/lib/"
+    elif [ -f "target/release/libsparse_gf_capi.so" ]; then
+        cp target/release/libsparse_gf_capi.so "$FORTRAN_DIR/_install/lib/"
     fi
     
-    if [ -f "sparse-ir-capi/include/sparseir/sparseir.h" ]; then
-        cp sparse-ir-capi/include/sparseir/sparseir.h "$FORTRAN_DIR/_install/include/sparseir/"
+    if [ -f "sparse-gf-capi/include/sparseir/sparseir.h" ]; then
+        cp sparse-gf-capi/include/sparseir/sparseir.h "$FORTRAN_DIR/_install/include/sparseir/"
     fi
 fi
 

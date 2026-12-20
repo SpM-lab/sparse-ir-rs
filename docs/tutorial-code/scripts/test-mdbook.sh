@@ -2,7 +2,7 @@
 # Compiles and runs the `rust` code blocks of the book.
 #
 # `mdbook test` calls rustdoc directly, and rustdoc has no idea how Cargo
-# resolved `sparse-ir` to a path dependency. So: build the tutorial crate once,
+# resolved `sparse-gf` to a path dependency. So: build the tutorial crate once,
 # ask Cargo (with -vv) what `--extern` and `-L` flags it passed to rustc, and
 # put a rustdoc on PATH that passes the same ones. Borrowed from tensor4all-rs,
 # whose book has the same problem.
@@ -34,7 +34,7 @@ fi
 cargo rustc --profile "$PROFILE" --lib -vv -- \
     -Cmetadata="mdbook_probe_$(date +%s)_$$" >"$probe_log" 2>&1
 
-rustc_line="$(grep -- '--crate-name sparse_ir_tutorial' "$probe_log" | tail -n 1 || true)"
+rustc_line="$(grep -- '--crate-name sparse_gf_tutorial' "$probe_log" | tail -n 1 || true)"
 if [[ -z "$rustc_line" ]]; then
     echo "could not find the rustc command for the tutorial crate" >&2
     tail -n 50 "$probe_log" >&2 || true

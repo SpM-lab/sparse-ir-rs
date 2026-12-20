@@ -1,7 +1,7 @@
 """
-pylibsparseir - Python bindings for sparse-ir-capi
+pylibsparseir - Python bindings for sparse-gf-capi
 
-This package provides Python bindings for the sparse-ir-capi Rust library,
+This package provides Python bindings for the sparse-gf-capi Rust library,
 enabling efficient computation of sparse intermediate representation (IR)
 basis functions used in many-body physics calculations.
 """

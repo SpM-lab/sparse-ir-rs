@@ -2,7 +2,7 @@
 
 *Ported from the Python notebook
 [`transformation_py.ipynb`](https://spm-lab.github.io/sparse-ir-tutorial/src/transformation_py.html)
-of the [sparse-ir tutorials](https://spm-lab.github.io/sparse-ir-tutorial/).
+of the [sparse-gf tutorials](https://spm-lab.github.io/sparse-ir-tutorial/).
 The program that produced every number and figure on this
 page is `docs/tutorial-code/src/bin/transformation.rs`.*
 
@@ -72,7 +72,7 @@ converges exponentially in the order.
 
 `PiecewiseLegendrePolyVector::knots` hands you exactly those division
 points. `integrate_segments` is a tutorial-crate helper that applies a
-Gauss-Legendre rule on every segment; `sparse_ir::legendre` provides such a
+Gauss-Legendre rule on every segment; `sparse_gf::legendre` provides such a
 rule if you want to write your own.
 
 ```rust,ignore
@@ -165,15 +165,15 @@ saves you building a complex copy of an array that has no imaginary part.
 | --- | --- |
 | \\(v_l\\) or \\(u_l\\) at your own points | `Basis::evaluate_omega`, `Basis::evaluate_tau` |
 | the segments to integrate over | `PiecewiseLegendrePolyVector::knots` |
-| a Gauss-Legendre rule | `sparse_ir::legendre` |
+| a Gauss-Legendre rule | `sparse_gf::legendre` |
 | DLR coefficients \\(c_p\\) → \\(g_l\\) | `DiscreteLehmannRepresentation::from_ir_with_poles`, `to_ir_nd` |
 | one axis of an array | the `_nd` and `_nd_real` variants |
 
-Tutorial-crate helper (not part of `sparse-ir`):
+Tutorial-crate helper (not part of `sparse-gf`):
 
 | What you want | What to call |
 | --- | --- |
-| a composite Gauss-Legendre integral over given segments | `sparse_ir_tutorial::integrate_segments` |
+| a composite Gauss-Legendre integral over given segments | `sparse_gf_tutorial::integrate_segments` |
 
 ## Running it
 

@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 [project]
 name = "pylibsparseir"
 version = "0.16.1"
-description = "Python bindings for the sparse-ir-capi library"
+description = "Python bindings for the sparse-gf-capi library"
 readme = "README.md"
 license = {file = "LICENSE"}
 maintainers = [

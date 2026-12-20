@@ -4,7 +4,7 @@
 //! 2 — so the quadrature that turns it into `ρ_l` lives here rather than in
 //! either of them.
 
-use sparse_ir::{CentrosymmKernel, FiniteTempBasis, KernelProperties, StatisticsType};
+use sparse_gf::{CentrosymmKernel, FiniteTempBasis, KernelProperties, StatisticsType};
 use std::f64::consts::PI;
 
 use crate::integrate_segments;

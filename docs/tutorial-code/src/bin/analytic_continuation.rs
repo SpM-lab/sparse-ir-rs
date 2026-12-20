@@ -15,10 +15,10 @@
 use std::error::Error;
 
 // ANCHOR: imports
-use sparse_ir::Matrix;
-use sparse_ir::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf::Matrix;
+use sparse_gf::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{
+use sparse_gf_tutorial::{
     Table, input_path, integrate_segments, output_path, provenance, read_table, shifted_semicircle,
     shifted_semicircle_overlaps, write_table,
 };

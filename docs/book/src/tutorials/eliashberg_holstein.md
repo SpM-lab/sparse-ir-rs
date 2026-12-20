@@ -2,7 +2,7 @@
 
 *Ported from the Python notebook
 [`eliashberg_holstein_py.ipynb`](https://spm-lab.github.io/sparse-ir-tutorial/src/eliashberg_holstein_py.html)
-of the [sparse-ir tutorials](https://spm-lab.github.io/sparse-ir-tutorial/),
+of the [sparse-gf tutorials](https://spm-lab.github.io/sparse-ir-tutorial/),
 whose authors are Shintaro Hoshino and Hiroshi Shinaoka. The programs that
 produced every number and figure on this page are
 `docs/tutorial-code/src/bin/eliashberg_holstein.rs` and
@@ -121,12 +121,12 @@ without a lattice around it:
 
 ## Two conventions worth pausing on
 
-The notebook samples \\(\tau\\) on \\([0, \beta)\\); `sparse-ir` samples it on
+The notebook samples \\(\tau\\) on \\([0, \beta)\\); `sparse-gf` samples it on
 \\([-\beta/2, \beta/2]\\). Two lines of the notebook are statements about the
 grid rather than about the physics, and both need rereading here.
 
 The first is `g_tau[::-1]`, which on the notebook's grid — symmetric about
-\\(\beta/2\\) — is \\(G(\beta - \tau)\\). On the `sparse-ir` grid, nearly
+\\(\beta/2\\) — is \\(G(\beta - \tau)\\). On the `sparse-gf` grid, nearly
 symmetric about \\(0\\), reversing the points gives \\(G(-\tau)\\), and
 \\(G(\beta - \tau) = -G(-\tau)\\) needs a sign as well. `IrMesh::reverse_tau`
 is exactly that permutation with a sign, and it is what both the
@@ -258,7 +258,7 @@ them.
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |

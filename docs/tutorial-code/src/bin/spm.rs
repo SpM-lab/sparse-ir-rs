@@ -25,10 +25,10 @@
 use std::error::Error;
 
 // ANCHOR: imports
-use sparse_ir::Matrix;
-use sparse_ir::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf::Matrix;
+use sparse_gf::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{
+use sparse_gf_tutorial::{
     Table, fista, input_path, integrate_segments, output_path, provenance, read_table,
     soft_threshold, three_gaussians, write_table,
 };
@@ -238,7 +238,7 @@ fn solve(
     cols: usize,
     lipschitz: f64,
     lambda: f64,
-) -> (Vec<f64>, sparse_ir_tutorial::FistaReport) {
+) -> (Vec<f64>, sparse_gf_tutorial::FistaReport) {
     let mut x = vec![0.0; cols];
     let mut residual = vec![0.0; rows];
     let report = fista(

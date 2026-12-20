@@ -22,9 +22,9 @@ build:
     echo "Cleaning up old shared libraries..."
     find ${SRC_DIR}/python/pylibsparseir -name "*.dylib" -o -name "*.so*" | xargs rm -f || true
 
-    # Build the Rust sparse-ir-capi library
-    echo "Building Rust sparse-ir-capi library..."
-    cd ${SRC_DIR}/sparse-ir-capi
+    # Build the Rust sparse-gf-capi library
+    echo "Building Rust sparse-gf-capi library..."
+    cd ${SRC_DIR}/sparse-gf-capi
     cargo build --release
 
     # Build and install the Python package
@@ -75,9 +75,9 @@ about:
   home: "https://github.com/SpM-lab/sparse-ir-rs"
   license: MIT
   license_file: LICENSE
-  summary: Python bindings for the sparse-ir-capi library, providing efficient sparse intermediate representation for many-body physics calculations
+  summary: Python bindings for the sparse-gf-capi library, providing efficient sparse intermediate representation for many-body physics calculations
   description: |
-    pylibsparseir provides Python bindings for the sparse-ir-capi Rust library,
+    pylibsparseir provides Python bindings for the sparse-gf-capi Rust library,
     enabling efficient computation of sparse intermediate representation (IR)
     basis functions used in many-body physics calculations. It provides
     efficient computation of Green's functions and other physical quantities.

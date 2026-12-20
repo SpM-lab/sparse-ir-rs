@@ -16,7 +16,7 @@
 //! happens without it.
 
 use num_complex::Complex64;
-use sparse_ir::{Error, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf::{Error, Fermionic, FiniteTempBasis, LogisticKernel};
 
 use crate::{IrMesh, shifted_semicircle_overlaps};
 

@@ -5,11 +5,13 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ## [Unreleased]
 
+> The `sparse-ir*` crates are succeeded by `sparse-gf*`.
+
 ### Changed
 
 - Release builds no longer carry debug information: the workspace
   `[profile.release]` sets `debug = false` and `strip = "debuginfo"`. The Linux
-  `libsparse_ir_capi.so` distributed by libsparseir_jll was 478.8 MB for that
+  `libsparse_gf_capi.so` distributed by libsparseir_jll was 478.8 MB for that
   reason; the strip is done by Cargo itself, so it also holds for a build that
   sets `CARGO_PROFILE_RELEASE_DEBUG` (the Yggdrasil recipe did). Exported
   `spir_*` symbols are kept (#422).
@@ -22,13 +24,13 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `FiniteTempBasis::new` / `FiniteTempBasis::from_sve_result` return
   `Error::InvalidParameter` when given a different `beta` instead of silently
   rescaling the frequency window.
-- MiniPole's oscillatory contour quadrature (`sparse-ir-minipole`) now returns
+- MiniPole's oscillatory contour quadrature (`sparse-gf-minipole`) now returns
   `Error::DecompositionFailed` if doubling panels up to `MAX_PANELS` does not
   meet the target tolerance, instead of silently returning its last estimate.
 
 ### Fixed
 
-- Least-squares fitters (`sparse-ir-core`) now drop exact-zero singular values
+- Least-squares fitters (`sparse-gf-ir-core`) now drop exact-zero singular values
   and strip identically zero columns before the SVD, so fitting with a zero
   column or an all-zero matrix returns the finite minimum-norm solution
   (exact zero for zero columns) instead of `Inf`, `NaN`, or rounding-amplified
@@ -48,11 +50,11 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Added in the C API
 
-- The `bundled-libm` feature of `sparse-ir-capi`: the library computes the
+- The `bundled-libm` feature of `sparse-gf-capi`: the library computes the
   elementary functions it and its dependencies call (`exp`, `sin`, `cosh`,
   `expm1`, ...) with the pure-Rust `libm` crate instead of the system libm,
   and binds them with `-Bsymbolic` on ELF targets, so that the results of a
-  build of `libsparse_ir_capi` no longer depend on the system libm. Without
+  build of `libsparse_gf_capi` no longer depend on the system libm. Without
   it the Matsubara transforms of the same library differ in the last bit
   between glibc 2.35 and 2.39. Off by default: in the static library the
   definitions would replace the math functions of the whole program.
@@ -75,7 +77,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   Breaking for C callers that apply `sizeof` to these structs, hold a handle
   by value, or read a field of one; C code that only passes handles by
   pointer compiles unchanged. Breaking for Rust callers of the
-  `sparse-ir-capi` rlib: every `spir_*` function must now be called inside
+  `sparse-gf-capi` rlib: every `spir_*` function must now be called inside
   `unsafe` (from C nothing changes for calls). All function signatures,
   exported symbols, header path, and the function ABI are otherwise
   unchanged.
@@ -96,27 +98,27 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Added
 
-- The `sparse-ir-sve` crate: the SVE of integral kernels K(x, y), with the
+- The `sparse-gf-sve` crate: the SVE of integral kernels K(x, y), with the
   ACA-accelerated truncated SVD, and the numerics it is built on (Gauss
   quadrature, piecewise Legendre polynomials, `Df64`, the dense containers,
   the error type, the FPU guard, the rayon pool), without the physics of the
-  IR basis, for use with other kernels. `sparse-ir-basis` re-exports its
-  modules under the previous paths (`sparse_ir::sve`, `sparse_ir::gauss`,
-  `sparse_ir::poly`, ...). Its `parallel` feature is off by default and
-  turned on by that of `sparse-ir-core`. Within `sparse-ir-sve`, the
+  IR basis, for use with other kernels. `sparse-gf-ir-basis` re-exports its
+  modules under the previous paths (`sparse_gf::sve`, `sparse_gf::gauss`,
+  `sparse_gf::poly`, ...). Its `parallel` feature is off by default and
+  turned on by that of `sparse-gf-ir-core`. Within `sparse-gf-sve`, the
   machinery of the SVE (its strategies, the kernel matrices, the truncated
   SVD, the FPU guard, the thread pool) is public only under
-  `sparse_ir_sve::unstable`, outside the semver guarantees of that crate.
-  It stays reachable as before through the `sparse_ir::` paths (for
-  example `sparse_ir::sve::compute_sve_dense`, `sparse_ir::tsvd`,
-  `sparse_ir::kernelmatrix`), which are under the semver of `sparse-ir`.
+  `sparse_gf_sve::unstable`, outside the semver guarantees of that crate.
+  It stays reachable as before through the `sparse_gf::` paths (for
+  example `sparse_gf::sve::compute_sve_dense`, `sparse_gf::tsvd`,
+  `sparse_gf::kernelmatrix`), which are under the semver of `sparse-gf`.
 - `compute_sve_dense`: the SVE by the dense column-pivoted QR of the fully
   formed blocks (what `compute_sve` does in f64), in f64 and double-double,
   to check the ACA path on a new kernel.
 - `SegmentHints`: SVE hints given by the segment boundaries on the domain
   of a kernel (`new`), or by a number of segments of equal length
   (`uniform`), for any kernel, so that a kernel defined outside the crates
-  needs no hints type of its own. Also `sparse_ir::SegmentHints`.
+  needs no hints type of its own. Also `sparse_gf::SegmentHints`.
 - `sve_residual`: max |K − Σ s_l u_l v_l| / s₀ of an SVE at points next to
   the ends and at the midpoint of every segment, which shows whether the
   segments of the hints resolve the kernel (`compute_sve` does not check
@@ -125,7 +127,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   (accuracy, cutoff, maximum number of singular values, working precision,
   full-domain expansion of a centrosymmetric kernel). `compute_sve` is
   unchanged. It replaces `compute_sve_general` (see Removed).
-- `sparse_ir_sve::Error::kind` and `ErrorKind`: the category of an error
+- `sparse_gf_sve::Error::kind` and `ErrorKind`: the category of an error
   of the SVE (invalid argument, not supported, internal), stable when
   variants are added.
 - `SVEResult::truncate`: the expansion truncated at a relative threshold
@@ -166,18 +168,18 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 - `DiscretizedKernel::new` checks that the matrix has one row per Gauss point
   of `gauss_x` and one column per Gauss point of `gauss_y`, and returns
   `Result<Self>` with `Error::ShapeMismatch` otherwise (#362). Breaking: add
-  a `?` or `unwrap` at the call. `sparse_ir_sve::Error` gains the variant
-  `ShapeMismatch` and `sparse_ir_sve::ArrayRole`, which
-  `sparse_ir::ArrayRole` now re-exports.
+  a `?` or `unwrap` at the call. `sparse_gf_sve::Error` gains the variant
+  `ShapeMismatch` and `sparse_gf_sve::ArrayRole`, which
+  `sparse_gf::ArrayRole` now re-exports.
 - The kernel traits are split into the mathematics of the SVE, defined in
-  `sparse-ir-sve`, and the physics of the basis. `AbstractKernel` (values),
+  `sparse-gf-sve`, and the physics of the basis. `AbstractKernel` (values),
   `SVEKernel` (domain and SVE hints, taken out of `KernelProperties`),
   `ReducedKernel` (`compute_reduced`, taken out of `CentrosymmKernel`) and
   `ExpandableKernel` (the kernels `compute_sve` expands, by their symmetry,
   taken out of `BasisKernel`) come
-  from `sparse-ir-sve`; `KernelProperties` (`ypower`, `conv_radius`,
+  from `sparse-gf-sve`; `KernelProperties` (`ypower`, `conv_radius`,
   `regularizer`), `CentrosymmKernel` (`lambda`) and `BasisKernel`
-  (`kernel_lambda`) stay in `sparse-ir-basis`, each extending the trait it
+  (`kernel_lambda`) stay in `sparse-gf-ir-basis`, each extending the trait it
   was split from. Code that bounds on these traits is unchanged; a kernel
   defined outside the crates implements `SVEKernel` next to
   `KernelProperties`, `ReducedKernel` next to `CentrosymmKernel`, and, if it
@@ -187,7 +189,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   the full domain `[xmin, xmax]` for every kernel, the centrosymmetric ones
   included (`LogisticSVEHints` and `RegularizedBoseSVEHints` returned those
   of `[0, 1]`); the SVE of a centrosymmetric kernel takes their half itself
-  (`sparse_ir::sve::half_domain_segments`). Breaking for code that
+  (`sparse_gf::sve::half_domain_segments`). Breaking for code that
   implements `SVEHints`: hints that return the half domain `[0, xmax]`, as
   0.15 asked of a centrosymmetric kernel, must return the full domain. The
   SVE over the full domain (a kernel that is not centrosymmetric, or
@@ -208,11 +210,11 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `abs_as_same_type` and `is_valid` are removed (see Removed).
 - `Mat::into_typed` and `Mat::from_typed`, the conversions to and from
   tenferro matrices, are methods of the trait
-  `sparse_ir::matrix::MatTyped`, which a caller imports: `Mat` lives in
-  `sparse-ir-sve`, which does not depend on tenferro.
+  `sparse_gf::matrix::MatTyped`, which a caller imports: `Mat` lives in
+  `sparse-gf-sve`, which does not depend on tenferro.
 - The functions of the SVE, the quadrature and the polynomials return
-  `sparse_ir_sve::Error` (also `sparse_ir::sve::Error`), which converts into
-  `sparse_ir::Error` (`?`, `From`).
+  `sparse_gf_sve::Error` (also `sparse_gf::sve::Error`), which converts into
+  `sparse_gf::Error` (`?`, `From`).
 
 - The double-double SVE over the full domain (`compute_sve_with` with
   `SVEOptions::full_domain`, which replaces `compute_sve_general`) computes
@@ -252,7 +254,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   - `Rule::reseat_custom`, `Rule::reseat_twofloat` → `Rule::reseat`
   - `Rule::scale_custom`, `Rule::scale_twofloat` → `Rule::scale`
   - `Rule::validate_custom`, `Rule::validate_twofloat` → `Rule::validate`
-- The following items of 0.15.0 (exported under `sparse_ir::`) are removed,
+- The following items of 0.15.0 (exported under `sparse_gf::`) are removed,
   with no deprecated alias. Breaking, for the next minor release; use the
   name on the right:
   - `compute_sve_general(kernel, epsilon, cutoff, max_num_svals, twork)` →
@@ -331,7 +333,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   blocks on the current rayon pool (`RAYON_NUM_THREADS` or
   `ThreadPool::install` bound it). The results do not depend on the number
   of threads. Without it, as before, the SVE runs on the calling thread;
-  the C API never enables it and keeps the parallel regions of sparse-ir on
+  the C API never enables it and keeps the parallel regions of sparse-gf on
   the calling thread. The SVDs of the fitters and of MiniPole (tenferro's
   `CpuBackend`) are unchanged: as before, they use a thread pool of their
   own, sized by `RAYON_NUM_THREADS` or all cores (#344).

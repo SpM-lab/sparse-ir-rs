@@ -168,7 +168,7 @@ mod tests {
 
     #[test]
     fn a_table_survives_a_round_trip_bit_for_bit() {
-        let mut table = Table::new("example=demo sparse-ir=0.0.0");
+        let mut table = Table::new("example=demo sparse-gf=0.0.0");
         table.push("x", vec![0.0, -1.0, 1.0 / 3.0, 1e-300, 1e300]);
         table.push("y", vec![f64::MIN_POSITIVE, 2.5, -0.1, 12345.678, 7.0]);
 

@@ -21,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import numpy as np
-import sparse_ir
+import sparse_gf
 
 import reference_common
 
@@ -66,9 +66,9 @@ def write_one(name: str, values: np.ndarray, detail: str) -> Path:
 
 
 def write() -> list[Path]:
-    single = sparse_ir.FiniteTempBasisSet(BETA, WMAX, EPS)
+    single = sparse_gf.FiniteTempBasisSet(BETA, WMAX, EPS)
     beta = 1.0 / TEMPERATURES.min()
-    scan = sparse_ir.FiniteTempBasisSet(beta, LAMBDA / beta, EPS)
+    scan = sparse_gf.FiniteTempBasisSet(beta, LAMBDA / beta, EPS)
     return [
         write_one("noise", draw(single.wn_f.size, NOISE), f"beta={BETA!r} noise={NOISE!r}"),
         write_one(
