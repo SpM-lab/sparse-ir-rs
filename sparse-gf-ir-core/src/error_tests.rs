@@ -204,7 +204,7 @@ fn test_every_variant_lists_each_variant_once() {
 /// Each SVE error becomes the variant of the same name, with the same message
 #[test]
 fn test_sve_errors_convert_variant_by_variant() {
-    use sparse_gf_sve::Error as Sve;
+    use sparse_gf_base::Error as Sve;
 
     let pairs = [
         (
@@ -267,8 +267,8 @@ fn test_sve_errors_convert_variant_by_variant() {
     for (sve, expected) in pairs {
         let message = sve.to_string();
         let kind = match sve.kind() {
-            sparse_gf_sve::ErrorKind::InvalidArgument => ErrorKind::InvalidArgument,
-            sparse_gf_sve::ErrorKind::NotSupported => ErrorKind::NotSupported,
+            sparse_gf_base::ErrorKind::InvalidArgument => ErrorKind::InvalidArgument,
+            sparse_gf_base::ErrorKind::NotSupported => ErrorKind::NotSupported,
             _ => ErrorKind::Internal,
         };
         let converted = Error::from(sve);

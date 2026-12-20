@@ -11,6 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://spm-lab.github.io/sparse-ir-rs/"
 CRATES = (
+    "sparse-gf-base",
     "sparse-gf-sve",
     "sparse-gf-ir-core",
     "sparse-gf-dlr",
@@ -81,6 +82,7 @@ api_urls = {
     BASE + f"api/{crate.replace('-', '_')}/index.html"
     for crate in (
         "sparse-gf",
+        "sparse-gf-base",
         "sparse-gf-sve",
         "sparse-gf-ir-core",
         "sparse-gf-dlr",

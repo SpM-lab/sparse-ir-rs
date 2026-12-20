@@ -8,7 +8,7 @@
 use crate::gemm::GemmError;
 use crate::traits::Statistics;
 
-pub use sparse_gf_sve::ArrayRole;
+pub use sparse_gf_base::ArrayRole;
 
 /// Error returned by the fallible public functions of this crate
 ///
@@ -140,9 +140,9 @@ impl From<tenferro_tensor::Error> for Error {
 }
 
 /// Each variant of the SVE error becomes the variant of the same name.
-impl From<sparse_gf_sve::Error> for Error {
-    fn from(e: sparse_gf_sve::Error) -> Self {
-        use sparse_gf_sve::Error as Sve;
+impl From<sparse_gf_base::Error> for Error {
+    fn from(e: sparse_gf_base::Error) -> Self {
+        use sparse_gf_base::Error as Sve;
         match e {
             Sve::InvalidParameter {
                 name,
@@ -181,12 +181,12 @@ impl From<sparse_gf_sve::Error> for Error {
             // every variant it has; one added there without a counterpart
             // here keeps its category (and so its C status code) and message.
             other => match other.kind() {
-                sparse_gf_sve::ErrorKind::InvalidArgument => Error::InvalidParameter {
+                sparse_gf_base::ErrorKind::InvalidArgument => Error::InvalidParameter {
                     name: "argument",
                     value: "?".to_string(),
                     reason: other.to_string(),
                 },
-                sparse_gf_sve::ErrorKind::NotSupported => Error::NotSupported {
+                sparse_gf_base::ErrorKind::NotSupported => Error::NotSupported {
                     what: other.to_string(),
                 },
                 _ => Error::DecompositionFailed {
@@ -274,7 +274,7 @@ fn invalid_matsubara_index_message(n: &i64, statistics: &Statistics) -> String {
 /// `Ok` if `value` is positive and finite
 #[doc(hidden)]
 pub fn require_positive_finite(name: &'static str, value: f64) -> Result<(), Error> {
-    Ok(sparse_gf_sve::unstable::require_positive_finite(
+    Ok(sparse_gf_base::checks::require_positive_finite(
         name, value,
     )?)
 }
@@ -282,27 +282,27 @@ pub fn require_positive_finite(name: &'static str, value: f64) -> Result<(), Err
 /// `Ok` if `value` is finite
 #[doc(hidden)]
 pub fn require_finite(name: &'static str, value: f64) -> Result<(), Error> {
-    Ok(sparse_gf_sve::unstable::require_finite(name, value)?)
+    Ok(sparse_gf_base::checks::require_finite(name, value)?)
 }
 
 /// `Ok` for an accuracy that selects the SVE: `None` (automatic) or a value
 /// in (0, 1)
 #[doc(hidden)]
 pub fn require_accuracy(name: &'static str, epsilon: Option<f64>) -> Result<(), Error> {
-    Ok(sparse_gf_sve::unstable::require_accuracy(name, epsilon)?)
+    Ok(sparse_gf_base::checks::require_accuracy(name, epsilon)?)
 }
 
 /// `Ok` for a relative truncation threshold: `None` or a value in [0, 1),
 /// where 0 keeps every singular value
 #[doc(hidden)]
 pub fn require_threshold(name: &'static str, epsilon: Option<f64>) -> Result<(), Error> {
-    Ok(sparse_gf_sve::unstable::require_threshold(name, epsilon)?)
+    Ok(sparse_gf_base::checks::require_threshold(name, epsilon)?)
 }
 
 /// `Ok` unless `size` is `Some(0)`
 #[doc(hidden)]
 pub fn require_nonzero_size(name: &'static str, size: Option<usize>) -> Result<(), Error> {
-    Ok(sparse_gf_sve::unstable::require_nonzero_size(name, size)?)
+    Ok(sparse_gf_base::checks::require_nonzero_size(name, size)?)
 }
 
 /// Result type of the fallible public functions of this crate

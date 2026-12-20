@@ -105,20 +105,15 @@
 //! ```
 
 pub(crate) mod aca; // ACA-accelerated truncated SVD for the SVE kernel blocks
-mod checks; // Parameter checks, re-exported from `unstable`
 pub(crate) mod col_piv_qr; // Column-pivoted QR decomposition using nalgebra
 pub(crate) mod cost; // Work estimates for the threading decisions
 pub(crate) mod ddgemm; // Double-double matrix products
-pub mod error; // Error type of the public API
-mod fpu_check; // FPU state checking for Intel Fortran compatibility
 pub mod gauss;
 pub mod hints;
 pub(crate) mod interpolation1d;
 pub mod kernel;
 mod kernelmatrix; // Kernel matrices on Gauss points
-pub mod matrix; // Column-major dense containers for internal numerics
 pub mod numeric;
-mod parallel; // Parallel execution on a caller-supplied threadteam::Exec
 pub mod poly;
 pub mod sve;
 mod tsvd; // High-precision truncated SVD using nalgebra
@@ -128,13 +123,16 @@ pub mod unstable; // Items for the other sparse-gf crates, outside semver
 #[cfg(test)]
 mod test_kernels;
 
-pub use error::{ArrayRole, Error, ErrorKind, Result};
+// From sparse-gf-base, under the paths this crate has always exposed them.
+use sparse_gf_base::{checks, fpu_check, parallel};
+pub use sparse_gf_base::error;
+pub use sparse_gf_base::matrix;
+pub use sparse_gf_base::{ArrayRole, Error, ErrorKind, Result};
 pub use gauss::{Rule, legendre};
 pub use hints::SegmentHints;
 pub use kernel::{
     AbstractKernel, ExpandableKernel, ReducedKernel, SVEHints, SVEKernel, SymmetryType,
 };
-pub use matrix::{Mat, Mat3};
 pub use numeric::CustomNumeric;
 pub use poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
 pub use sve::{

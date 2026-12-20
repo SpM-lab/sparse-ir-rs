@@ -16,6 +16,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 no-default-features = true
 
 [dependencies]
+sparse-gf-base.workspace = true
 sparse-gf-sve.workspace = true
 faer.workspace = true
 faer-traits.workspace = true

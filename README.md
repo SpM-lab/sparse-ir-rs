@@ -76,6 +76,7 @@ Rust users typically depend on the crates below. Users of other languages typica
 ### Rust crates
 
 - **`sparse-gf`** — Rust implementation of the IR basis, DLR, MiniPole and sampling ([README](sparse-gf/README.md), [docs.rs](https://docs.rs/sparse-gf)). It re-exports the crates it is made of; all of them are published on crates.io and can also be used on their own:
+  - [`sparse-gf-base`](sparse-gf-base/README.md) — dense containers, parameter checks, base error type, FPU guard and parallel helpers
   - [`sparse-gf-sve`](sparse-gf-sve/README.md) — the singular value expansion of integral kernels (with the ACA-accelerated truncated SVD), usable on its own for other kernels
   - [`sparse-gf-ir-core`](sparse-gf-ir-core/README.md) — statistics, errors, GEMM, fitters, the `Basis` trait and sparse sampling
   - [`sparse-gf-dlr`](sparse-gf-dlr/README.md) — the discrete Lehmann representation (no IR basis needed)
@@ -152,6 +153,7 @@ sparse-ir-rs/
 ├── sparse-gf/           # Rust library facade (crates.io: sparse-gf): re-exports
 │   ├── examples/        # Rust examples
 │   └── tests/           # Integration tests
+├── sparse-gf-base/      # Dense containers, checks, base errors, FPU guard, parallel helpers
 ├── sparse-gf-ir-core/      # Statistics, errors, GEMM, fitters, Basis trait, sampling
 ├── sparse-gf-sve/       # Singular value expansion (kernel traits, TSVD, ACA; no concrete kernel)
 ├── sparse-gf-dlr/       # Discrete Lehmann representation

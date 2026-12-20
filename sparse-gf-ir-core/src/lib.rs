@@ -27,15 +27,15 @@ pub mod basis_trait; // Common trait for basis representations
 mod debug; // SPARSEIR_DEBUG switch for debug diagnostics
 pub mod error; // Error type of the public API
 pub mod fitters; // Least-squares fitters (real/complex matrices)
-pub use sparse_gf_sve::unstable::fpu_check; // FPU state checking for Intel Fortran compatibility
+pub use sparse_gf_base::fpu_check; // FPU state checking for Intel Fortran compatibility
 pub mod freq;
 pub mod gemm; // Matrix multiplication utilities (Faer backend)
 pub mod matrix; // Column-major dense containers for internal numerics
 #[doc(hidden)]
-pub use sparse_gf_sve::mat; // `mat!`, at its path before the split
+pub use sparse_gf_base::mat; // `mat!`, at its path before the split
 pub mod matsubara_sampling; // Sparse sampling in Matsubara frequencies
 #[doc(hidden)]
-pub use sparse_gf_sve::unstable::parallel; // Parallel execution on threadteam::Exec (internal)
+pub use sparse_gf_base::parallel; // Parallel execution on threadteam::Exec (internal)
 pub mod sampling; // Sparse sampling in imaginary time
 pub mod taufuncs; // Imaginary time τ normalization utilities
 pub mod traits;
@@ -50,7 +50,7 @@ pub use sampling::TauSampling;
 pub use traits::{Bosonic, Fermionic, Statistics, StatisticsMarker, StatisticsType};
 
 // Re-export external dependencies for convenience
-pub use sparse_gf_sve::threadteam;
+pub use sparse_gf_base::threadteam;
 pub use tenferro_tensor::{
     DynRank, Engine, Rank, TensorScalar, TypedTensor, TypedTensorView, TypedTensorViewMut,
 };

@@ -15,7 +15,7 @@
 //! The [`FpuGuard`] RAII guard automatically saves, corrects, and restores FPU state:
 //!
 //! ```
-//! use sparse_gf_sve::unstable::fpu_check::FpuGuard;
+//! use sparse_gf_base::fpu_check::FpuGuard;
 //!
 //! let _guard = FpuGuard::new_protect_computation();
 //! // Computation here - FZ/DAZ are disabled
@@ -229,7 +229,7 @@ impl FpuContext {
 /// # Example
 ///
 /// ```
-/// use sparse_gf_sve::unstable::fpu_check::{FpuGuard, get_fpu_state};
+/// use sparse_gf_base::fpu_check::{FpuGuard, get_fpu_state};
 ///
 /// let before = get_fpu_state();
 /// {

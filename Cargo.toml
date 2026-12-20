@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "sparse-gf-base",
     "sparse-gf-sve",
     "sparse-gf",
     "sparse-gf-ir-core",
@@ -16,6 +17,7 @@ exclude = [
 resolver = "2"
 
 [workspace.dependencies]
+sparse-gf-base = { version = "=0.16.1", path = "sparse-gf-base" }
 sparse-gf = { version = "=0.16.1", path = "sparse-gf" }
 sparse-gf-sve = { version = "=0.16.1", path = "sparse-gf-sve" }
 sparse-gf-ir-core = { version = "=0.16.1", path = "sparse-gf-ir-core" }

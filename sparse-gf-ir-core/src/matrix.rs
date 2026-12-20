@@ -12,7 +12,7 @@
 
 use tenferro_tensor::{Rank, TensorScalar, TypedTensor};
 
-pub use sparse_gf_sve::matrix::{Mat, Mat3, mat};
+pub use sparse_gf_base::matrix::{Mat, Mat3, mat};
 
 /// Conversions between [`Mat`] and tenferro rank-2 tensors
 pub trait MatTyped<T: TensorScalar>: Sized {

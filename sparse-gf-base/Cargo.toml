@@ -1,0 +1,22 @@
+[package]
+name = "sparse-gf-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Foundation of the sparse-gf crates: dense containers, parameter checks, error type, FPU guard and parallel execution"
+readme = "README.md"
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.docs.rs]
+targets = ["x86_64-unknown-linux-gnu"]
+no-default-features = true
+
+[dependencies]
+num-traits.workspace = true
+thiserror.workspace = true
+once_cell.workspace = true
+threadteam.workspace = true

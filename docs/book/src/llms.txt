@@ -34,6 +34,7 @@
 ## API reference
 
 - [Facade crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf/index.html): Main Rust API and re-exports.
+- [Base crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_base/index.html): Dense containers, checks, base errors, FPU guard, and parallel helpers.
 - [SVE crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_sve/index.html): Singular value expansion of kernels, truncated SVD, and ACA.
 - [Core crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_ir_core/index.html): Statistics, tensors, sampling, fitters, and errors.
 - [DLR crate](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_dlr/index.html): Discrete Lehmann representation.
