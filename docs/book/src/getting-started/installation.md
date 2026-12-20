@@ -8,11 +8,13 @@ sparse-gf = "0.16.1"
 ```
 
 This book is written against `sparse-gf` 0.16. The `sparse-gf` crate re-exports
-everything the book uses; it is built from six crates you can also depend on
-directly: `sparse-gf-base`, `sparse-gf-sve` (the singular value expansion of kernels),
+the IR, DLR and sampling layer the book uses; it is built from crates you can
+also depend on directly: `sparse-gf-base` (dense containers, checks and parallel
+helpers), `sparse-gf-sve` (the singular value expansion of kernels),
 `sparse-gf-ir-core` (statistics, sampling, fitting), `sparse-gf-ir-basis` (the
-physical kernels and the IR basis), `sparse-gf-dlr` (the DLR) and
-`sparse-gf-minipole` (ESPRIT and MiniPole). To follow the development branch
+physical kernels and the IR basis) and `sparse-gf-dlr` (the DLR). ESPRIT and
+MiniPole live in the separate `sparse-gf-minipole` crate (workspace only, not
+published). To follow the development branch
 instead, use the Git dependency, pinned to a tested `rev` for reproducible
 projects:
 

@@ -16,7 +16,6 @@ mod ffi;
 mod funcs;
 mod gemm;
 mod kernel;
-mod minipole;
 mod sampling;
 mod status;
 mod sve;
@@ -30,7 +29,6 @@ pub use dlr::*;
 pub use funcs::*;
 pub use gemm::*;
 pub use kernel::*;
-pub use minipole::*;
 pub use sampling::*;
 pub use sve::*;
 pub use threadpool::*;
@@ -40,8 +38,8 @@ pub use utils::*;
 /// `catch_unwind` of the body of a C API call.
 ///
 /// The default entry points of `sparse-gf` (the SVE, basis construction,
-/// Matsubara evaluations, and the SVDs/eigendecompositions of the fitters and
-/// MiniPole via tenferro 0.13's `CpuEngine::serial()`) all run sequentially on
+/// Matsubara evaluations, and the SVDs/eigendecompositions of the fitters
+/// via tenferro 0.13's `CpuEngine::serial()`) all run sequentially on
 /// the calling thread (`threadteam::Exec::serial()`) without starting any
 /// thread pool, avoiding fork-after-pool deadlocks with Python
 /// `multiprocessing` and oversubscription inside OpenMP regions (#344).

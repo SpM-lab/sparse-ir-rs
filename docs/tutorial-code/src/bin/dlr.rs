@@ -1,7 +1,7 @@
 //! The discrete Lehmann representation: the same Green's function as a sum of
 //! poles.
 //!
-//! Adapted from the Python notebook `DLR_py.ipynb` of the sparse-gf tutorials
+//! Adapted from the Python notebook `DLR_py.ipynb` of the sparse-ir tutorials
 //! (<https://spm-lab.github.io/sparse-ir-tutorial/>).
 //!
 //! The DLR models the spectral function as `ρ(ω) = Σₚ cₚ δ(ω − ωₚ)`. Two

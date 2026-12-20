@@ -27,7 +27,6 @@ no-default-features = true
 [dependencies]
 sparse-gf-ir-core.workspace = true
 sparse-gf-dlr.workspace = true
-sparse-gf-minipole.workspace = true
 sparse-gf-ir-basis.workspace = true
 
 [dev-dependencies]

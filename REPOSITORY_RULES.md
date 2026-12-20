@@ -294,7 +294,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 - Preserve symmetry, parity, statistics, Matsubara-frequency, singular-value
   ordering, and truncation semantics. Optimizations must not silently change
   these mathematical conventions.
-- When parity with SparseIR.jl, Python sparse-gf, or libsparseir is intended,
+- When parity with SparseIR.jl, Python sparse-ir, or libsparseir is intended,
   state which behavior is being matched and test it with reproducible reference
   data. Distinguish compatibility requirements from independent oracle checks.
 
@@ -525,7 +525,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
   ported, derived, or convention-matched from another project.
 - Changing a citation, attribution, or reference to an upstream project, and
   any upstream-facing issue or pull-request work (filing, commenting, or
-  proposing changes against SparseIR.jl, Python sparse-gf, libsparseir, or
+  proposing changes against SparseIR.jl, Python sparse-ir, libsparseir, or
   another upstream project), requires explicit user approval before acting.
 - Reference fixtures must identify their generator and upstream version. Do not
   commit unexplained numerical tables whose provenance cannot be reproduced.

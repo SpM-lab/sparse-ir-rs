@@ -4,8 +4,8 @@
 //! reference (commit 15e4a54), written by `tests/reference/gen_reference.py`.
 
 use num_complex::Complex;
-use sparse_gf::esprit::{ErrType, Esprit, EspritParams};
-use sparse_gf::minipole::{
+use sparse_gf_minipole::esprit::{ErrType, Esprit, EspritParams};
+use sparse_gf_minipole::minipole::{
     MiniPoleDlrParams, MiniPoleParams, MiniPoleResult, N0, Plane, mini_pole, mini_pole_dlr,
 };
 use std::collections::HashMap;
@@ -439,9 +439,8 @@ fn check_mats(name: &str, n_orb: usize, tol_pole: f64, tol_g: f64) {
 /// The DLR path of the port on a DLR of this crate, for both statistics.
 #[test]
 fn mini_pole_dlr_from_sparse_gf_dlr() {
-    use sparse_gf::{
-        Bosonic, DiscreteLehmannRepresentation, Fermionic, MatsubaraSampling, StatisticsType,
-    };
+    use sparse_gf_dlr::DiscreteLehmannRepresentation;
+    use sparse_gf_ir_core::{Bosonic, Fermionic, MatsubaraSampling, StatisticsType};
     fn run<S: StatisticsType + 'static>(beta: f64, n0: usize) {
         let spec = [(-1.42, 0.3), (0.26, 0.5), (1.16, 0.2)];
         let dlr = DiscreteLehmannRepresentation::<S>::new(beta, 2.0, 1e-12).unwrap();
@@ -456,9 +455,12 @@ fn mini_pole_dlr_from_sparse_gf_dlr() {
             .collect();
         let v = TypedTensor::from_vec_col_major(vec![v.len()], v).unwrap();
         let g = s.fit_nd(None, &v, 0).unwrap();
-        let rep =
-            sparse_gf::minipole::mini_pole_dlr_from(&dlr, &g, &MiniPoleDlrParams::new(n0, 1e-8))
-                .unwrap();
+        let rep = sparse_gf_minipole::minipole::mini_pole_dlr_from(
+            &dlr,
+            &g,
+            &MiniPoleDlrParams::new(n0, 1e-8),
+        )
+        .unwrap();
         assert_eq!(rep.pole_location.len(), 3, "{:?}", rep.pole_location);
         let a = rep.pole_weight.host_data().unwrap();
         for (j, &(x, w)) in spec.iter().enumerate() {

@@ -1592,9 +1592,9 @@ fn tau_linear_hat(beta: f64, n: i64) -> Complex64 {
 /// `[TauConst, TauLinear, uhat_0, ..., uhat_{L-1}]`), sampled at the default
 /// Matsubara points of the underlying basis for L + 2 functions, of which the
 /// positive-only sampling keeps n >= 0. The augmentations, column order and
-/// point selection are convention-matched with Python sparse-gf
+/// point selection are convention-matched with Python sparse-ir
 /// (`src/sparse_gf/augment.py`: `TauConst.hat`, `TauLinear.hat`,
-/// `AugmentedBasis.default_matsubara_sampling_points`; SpM-lab/sparse-gf at
+/// `AugmentedBasis.default_matsubara_sampling_points`; SpM-lab/sparse-ir at
 /// 2a42227), which the #270 report used to build this matrix.
 #[test]
 fn test_sampling_cond_num_custom_matrix_is_fit_matrix_cond() {

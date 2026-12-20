@@ -77,7 +77,7 @@ the scope and approval described in `REPOSITORY_RULES.md`.
 
 ## Provenance
 
-- When following or translating SparseIR.jl, Python sparse-gf, libsparseir,
+- When following or translating SparseIR.jl, Python sparse-ir, libsparseir,
   nalgebra, or another implementation, follow the provenance, copyright,
   scientific-credit, and user-approval requirements loaded through
   `AGENTS.md`.

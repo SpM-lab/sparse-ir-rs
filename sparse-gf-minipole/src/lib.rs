@@ -11,9 +11,9 @@
 
 // Modules of the core and the DLR, under the paths the code uses
 #[allow(unused_imports)]
-use sparse_gf_ir_core::{basis_trait, error, fitters, traits};
-#[allow(unused_imports)]
 use sparse_gf_dlr::dlr;
+#[allow(unused_imports)]
+use sparse_gf_ir_core::{basis_trait, error, fitters, traits};
 
 pub use sparse_gf_ir_core::{Engine, threadteam};
 

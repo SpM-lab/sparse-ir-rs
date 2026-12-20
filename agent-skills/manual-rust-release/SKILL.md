@@ -7,7 +7,7 @@ description: Use when releasing sparse-ir-rs through the manual GitHub Actions w
 
 ## Overview
 
-This repository uses a manual GitHub Actions workflow for the Rust release gate. The workflow publishes the library crates `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`, `sparse-gf-minipole`, `sparse-gf-ir-basis` and `sparse-gf` in that order, waits until `sparse-gf` at that version is visible on crates.io, publishes `sparse-gf-capi`, and only then pushes `vX.Y.Z`.
+This repository uses a manual GitHub Actions workflow for the Rust release gate. The workflow publishes the library crates `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`, `sparse-gf-ir-basis` and `sparse-gf` in that order, waits until `sparse-gf` at that version is visible on crates.io, publishes `sparse-gf-capi`, and only then pushes `vX.Y.Z`.
 
 ## Preconditions
 

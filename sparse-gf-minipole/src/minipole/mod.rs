@@ -83,15 +83,6 @@
 //!   [`MiniPoleParams::include_n0`] also includes the first `n0` points in the
 //!   z-plane fit.
 //!
-//! # C API
-//!
-//! `spir_minipole_from_matsubara` takes reduced Matsubara indices `n`
-//! (`1, 3, 5, ...` for fermions, `0, 2, 4, ...` for bosons) and converts them
-//! as `ω = nπ/β`; a negative `n0` selects the automatic choice and `n0_shift`
-//! adds to it. `spir_minipole_from_dlr` follows [`mini_pole_dlr_from`], with
-//! `nmax <= 0` selecting `β`. The getters expose the poles, residues, constant,
-//! the `n0` used and the Matsubara-only `err_max`.
-//!
 //! A worked example with figures is the MiniPole page of the sparse-gf Rust
 //! user guide: <https://spm-lab.github.io/sparse-ir-rs/tutorials/minipole.html>.
 

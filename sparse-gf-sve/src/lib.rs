@@ -124,10 +124,6 @@ pub mod unstable; // Items for the other sparse-gf crates, outside semver
 mod test_kernels;
 
 // From sparse-gf-base, under the paths this crate has always exposed them.
-use sparse_gf_base::{checks, fpu_check, parallel};
-pub use sparse_gf_base::error;
-pub use sparse_gf_base::matrix;
-pub use sparse_gf_base::{ArrayRole, Error, ErrorKind, Result};
 pub use gauss::{Rule, legendre};
 pub use hints::SegmentHints;
 pub use kernel::{
@@ -135,6 +131,10 @@ pub use kernel::{
 };
 pub use numeric::CustomNumeric;
 pub use poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
+pub use sparse_gf_base::error;
+pub use sparse_gf_base::matrix;
+pub use sparse_gf_base::{ArrayRole, Error, ErrorKind, Result};
+use sparse_gf_base::{checks, fpu_check, parallel};
 pub use sve::{
     SVEOptions, SVEResult, TworkType, compute_sve, compute_sve_with, compute_sve_with_exec,
     sve_residual,

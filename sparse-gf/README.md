@@ -16,8 +16,8 @@ All of these are in the current release on crates.io:
 - Intermediate representation (IR) basis for fermionic and bosonic statistics
 - Discrete Lehmann representation (DLR), built independently of an IR basis
   (`DiscreteLehmannRepresentation::new`, `DlrBuilder`) or from one (`from_ir`)
-- ESPRIT and MiniPole pole reconstruction (`sparse_gf::esprit`,
-  `sparse_gf::minipole`)
+  ESPRIT and MiniPole pole reconstruction live in the separate
+  `sparse-gf-minipole` crate
 - Sparse sampling in imaginary time and Matsubara frequencies
 
 ## Documentation
@@ -148,7 +148,7 @@ fn main() -> Result<(), sparse_gf::Error> {
 }
 ```
 
-More examples, including IR ↔ DLR transforms, MiniPole and applied
+More examples, including IR ↔ DLR transforms and applied
 calculations, are in the [user guide](https://spm-lab.github.io/sparse-ir-rs/).
 
 ## Crate layout
@@ -156,6 +156,8 @@ calculations, are in the [user guide](https://spm-lab.github.io/sparse-ir-rs/).
 `sparse-gf` re-exports the crates it is made of, under their usual paths; you
 can also depend on them directly:
 
+- [`sparse-gf-base`](https://crates.io/crates/sparse-gf-base): dense containers,
+  parameter checks, the base error type, FPU guard and parallel helpers;
 - [`sparse-gf-sve`](https://crates.io/crates/sparse-gf-sve): the singular
   value expansion of integral kernels, with the ACA-accelerated truncated SVD;
 - [`sparse-gf-ir-core`](https://crates.io/crates/sparse-gf-ir-core): statistics,
@@ -164,8 +166,9 @@ can also depend on them directly:
   and the IR basis `FiniteTempBasis`;
 - [`sparse-gf-dlr`](https://crates.io/crates/sparse-gf-dlr): the discrete
   Lehmann representation;
-- [`sparse-gf-minipole`](https://crates.io/crates/sparse-gf-minipole): ESPRIT
-  and minimal pole representations.
+
+ESPRIT and MiniPole live in the separate `sparse-gf-minipole` crate, which is
+in the workspace with `publish = false` and is not re-exported by `sparse-gf`.
 
 ## Dependencies
 
@@ -201,8 +204,8 @@ Contributions are welcome! Please see the [development guide](https://github.com
 
 ## References
 
-- **sparse-gf: optimal compression and sparse sampling of many-body propagators**  
+- **sparse-ir: optimal compression and sparse sampling of many-body propagators**
   Markus Wallerberger, Samuel Badr, Shintaro Hoshino, Fumiya Kakizawa, Takashi Koretsune, Yuki Nagai, Kosuke Nogaki, Takuya Nomoto, Hitoshi Mori, Junya Otsuki, Soshun Ozaki, Rihito Sakurai, Constanze Vogel, Niklas Witt, Kazuyoshi Yoshimi, Hiroshi Shinaoka  
   [arXiv:2206.11762](https://arxiv.org/abs/2206.11762) | [SoftwareX 21, 101266 (2023)](https://doi.org/10.1016/j.softx.2022.101266)
-- Python wrapper: [sparse-gf](https://github.com/SpM-lab/sparse-gf)
+- Python wrapper: [sparse-ir](https://github.com/SpM-lab/sparse-ir)
 - Julia wrapper: [SparseIR.jl](https://github.com/SpM-lab/SparseIR.jl)

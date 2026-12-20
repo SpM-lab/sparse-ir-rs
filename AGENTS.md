@@ -42,7 +42,7 @@ public documentation, and generated binding contracts are authoritative.
 
 For any release work — a version bump, crates.io, the release tag,
 `pylibsparseir` on PyPI or conda, Yggdrasil / `libsparseir_jll`, or the
-downstream `SparseIR.jl` and `sparse-gf` wrappers — follow the shared
+downstream `SparseIR.jl` and `sparse-ir` wrappers — follow the shared
 `sparse-ir-release` skill. It gives the cross-repository order, the gates
 between steps, the channels that must be dispatched by hand, and the final
 verification:

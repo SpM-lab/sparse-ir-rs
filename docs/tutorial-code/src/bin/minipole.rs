@@ -10,10 +10,10 @@
 
 // ANCHOR: imports
 use num_complex::Complex64;
-use sparse_gf::minipole::{MiniPoleDlrParams, MiniPoleResult, mini_pole_dlr_from};
 use sparse_gf::{
     Bosonic, DiscreteLehmannRepresentation, Fermionic, MatsubaraSampling, TypedTensor,
 };
+use sparse_gf_minipole::minipole::{MiniPoleDlrParams, MiniPoleResult, mini_pole_dlr_from};
 use std::error::Error;
 use std::f64::consts::PI;
 // ANCHOR_END: imports

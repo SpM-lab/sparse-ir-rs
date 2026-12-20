@@ -1,6 +1,6 @@
 # Fortran wrapper documentation
 
-Fortran bindings for the [sparse-ir C-API](../sparse-gf-capi/).
+Fortran bindings for the [sparse-gf C-API](../sparse-gf-capi/).
 
 ## Directory Structure
 
@@ -205,7 +205,7 @@ Key functions:
 - `dlr2ir` - Convert DLR coefficients to IR coefficients
 - `finalize_ir` - Clean up IR basis object
 
-The DLR and MiniPole are available through the raw bindings in `sparse_ir_c`,
+The DLR is available through the raw bindings in `sparse_ir_c`,
 which mirror the C API one to one (`c_spir_<name>` calls `spir_<name>`; see
 [`sparse-gf-capi/README.md`](../sparse-gf-capi/README.md)):
 
@@ -214,14 +214,11 @@ which mirror the C API one to one (`c_spir_<name>` calls `spir_<name>`; see
   `c_spir_dlr_get_npoles`, `c_spir_dlr_get_poles`, and the transforms
   `c_spir_ir2dlr_*` / `c_spir_dlr2ir_*`. A DLR is a basis object, so the
   sampling bindings work on it.
-- MiniPole: `c_spir_minipole_from_dlr`, `c_spir_minipole_from_matsubara`, and
-  `c_spir_pole_repr_get_npoles` / `_poles` / `_residues` on the result,
-  released with `c_spir_pole_repr_release`.
 
-Worked examples are the tests [`test/test_dlr.f90`](test/test_dlr.f90) (DLR
-construction, custom poles, IR ↔ DLR conversion) and
-[`test/test_minipole.f90`](test/test_minipole.f90) (independent DLR and
-MiniPole from Matsubara data).
+Worked tests are [`test/test_dlr.f90`](test/test_dlr.f90) (DLR construction,
+custom poles, IR ↔ DLR conversion) and
+[`test/test_dlr_independent.f90`](test/test_dlr_independent.f90) (independent
+DLR).
 
 ---
 

@@ -23,6 +23,3 @@ tenferro-tensor.workspace = true
 tenferro-linalg.workspace = true
 tenferro-cpu.workspace = true
 num-complex.workspace = true
-
-[dev-dependencies]
-sparse-gf = { path = "../sparse-gf" }

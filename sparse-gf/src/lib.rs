@@ -7,8 +7,8 @@
 //!   calculations, with runnable examples.
 //! - [`FiniteTempBasis`], [`TauSampling`] and [`MatsubaraSampling`] are the
 //!   entry points for the IR basis; [`DiscreteLehmannRepresentation`] and
-//!   [`DlrBuilder`] for the DLR; [`minipole`] and [`esprit`] for pole
-//!   reconstruction.
+//!   [`DlrBuilder`] for the DLR. ESPRIT and MiniPole live in the separate
+//!   `sparse-gf-minipole` crate.
 
 pub use sparse_gf_ir_core::debug_warn;
 pub use sparse_gf_ir_core::{
@@ -30,8 +30,6 @@ pub use sparse_gf_dlr::{
     DiscreteLehmannRepresentation, DlrBuilder, IrDlrTransform, bosonic_single_pole,
     fermionic_single_pole, giwn_single_pole, gtau_single_pole,
 };
-
-pub use sparse_gf_minipole::{esprit, minipole};
 
 pub use sparse_gf_ir_basis::{
     AbstractKernel, BasisKernel, BosonicBasis, BosonicPiecewiseLegendreFT,

@@ -14,7 +14,7 @@ Most end users should start from the ecosystem documentation / tutorials and use
 
 ## Documentation
 
-Part of the [sparse-gf ecosystem](https://spm-lab.github.io/sparse-ir-doc/), maintained by [SpM-lab](https://spm-lab.github.io/).
+Part of the [sparse-ir ecosystem](https://spm-lab.github.io/sparse-ir-doc/), maintained by [SpM-lab](https://spm-lab.github.io/).
 
 **Start here for Rust:** **[Rust User Guide](https://spm-lab.github.io/sparse-ir-rs/)** — browser-readable tutorials with figures, runnable examples, and conventions.
 
@@ -75,12 +75,12 @@ Rust users typically depend on the crates below. Users of other languages typica
 
 ### Rust crates
 
-- **`sparse-gf`** — Rust implementation of the IR basis, DLR, MiniPole and sampling ([README](sparse-gf/README.md), [docs.rs](https://docs.rs/sparse-gf)). It re-exports the crates it is made of; all of them are published on crates.io and can also be used on their own:
+- **`sparse-gf`** — Rust implementation of the IR basis, DLR and sparse sampling ([README](sparse-gf/README.md), [docs.rs](https://docs.rs/sparse-gf)). It re-exports the crates it is made of; they are published on crates.io and can also be used on their own:
   - [`sparse-gf-base`](sparse-gf-base/README.md) — dense containers, parameter checks, base error type, FPU guard and parallel helpers
   - [`sparse-gf-sve`](sparse-gf-sve/README.md) — the singular value expansion of integral kernels (with the ACA-accelerated truncated SVD), usable on its own for other kernels
   - [`sparse-gf-ir-core`](sparse-gf-ir-core/README.md) — statistics, errors, GEMM, fitters, the `Basis` trait and sparse sampling
   - [`sparse-gf-dlr`](sparse-gf-dlr/README.md) — the discrete Lehmann representation (no IR basis needed)
-  - [`sparse-gf-minipole`](sparse-gf-minipole/README.md) — ESPRIT and minimal pole representations
+  - [`sparse-gf-minipole`](sparse-gf-minipole/README.md) — ESPRIT and minimal pole representations (workspace only, `publish = false`; not re-exported by the facade or exposed in the C API)
   - [`sparse-gf-ir-basis`](sparse-gf-ir-basis/README.md) — the physical kernels and the IR basis
 - **`sparse-gf-capi`** — Rust crate providing a C-compatible API (shared library + C header) ([README](sparse-gf-capi/README.md), [docs.rs](https://docs.rs/sparse-gf-capi))
 
@@ -94,11 +94,11 @@ Rust users typically depend on the crates below. Users of other languages typica
 
 ## Full-featured wrappers (external)
 
-Note: the name **sparse-gf** is used both for the Rust crate (`sparse-gf`) and the full-featured Python project below.
+The Rust crate is now **`sparse-gf`**; the full-featured Python project below keeps the name **`sparse-ir`**.
 
 | Project | Language | Notes |
 |---------|----------|-------|
-| [**sparse-gf (Python)**](https://github.com/SpM-lab/sparse-gf) | Python | Full-featured Python library (recommended for most users) |
+| [**sparse-ir (Python)**](https://github.com/SpM-lab/sparse-ir) | Python | Full-featured Python library (recommended for most users) |
 | [**SparseIR.jl (Julia)**](https://github.com/SpM-lab/SparseIR.jl) | Julia | Full-featured Julia implementation |
 
 ## Examples
@@ -125,7 +125,7 @@ Note: the name **sparse-gf** is used both for the Rust crate (`sparse-gf`) and t
 
 ## References
 
-- **sparse-gf: optimal compression and sparse sampling of many-body propagators**  
+- **sparse-ir: optimal compression and sparse sampling of many-body propagators**
   Markus Wallerberger, Samuel Badr, Shintaro Hoshino, Fumiya Kakizawa, Takashi Koretsune, Yuki Nagai, Kosuke Nogaki, Takuya Nomoto, Hitoshi Mori, Junya Otsuki, Soshun Ozaki, Rihito Sakurai, Constanze Vogel, Niklas Witt, Kazuyoshi Yoshimi, Hiroshi Shinaoka  
   [arXiv:2206.11762](https://arxiv.org/abs/2206.11762) | [SoftwareX 21, 101266 (2023)](https://doi.org/10.1016/j.softx.2022.101266)
 
@@ -289,10 +289,10 @@ The release process is done in **two stages** because Julia bindings depend on t
    
    [workspace.dependencies]
    sparse-gf = { version = "=X.Y.Z", path = "sparse-gf" }
+   sparse-gf-base = { version = "=X.Y.Z", path = "sparse-gf-base" }
    sparse-gf-sve = { version = "=X.Y.Z", path = "sparse-gf-sve" }
    sparse-gf-ir-core = { version = "=X.Y.Z", path = "sparse-gf-ir-core" }
    sparse-gf-dlr = { version = "=X.Y.Z", path = "sparse-gf-dlr" }
-   sparse-gf-minipole = { version = "=X.Y.Z", path = "sparse-gf-minipole" }
    sparse-gf-ir-basis = { version = "=X.Y.Z", path = "sparse-gf-ir-basis" }
    ```
    The crates of the workspace require each other at exactly the same
@@ -323,8 +323,8 @@ The release process is done in **two stages** because Julia bindings depend on t
    cargo publish -p sparse-gf-sve --dry-run
    ```
 
-   The library crates depend on each other (`sparse-gf-sve` <- `sparse-gf-ir-core` <- `sparse-gf-dlr`
-   <- `sparse-gf-minipole`, `sparse-gf-ir-basis` <- `sparse-gf` <- `sparse-gf-capi`), so the registry
+   The library crates depend on each other (`sparse-gf-base` <- `sparse-gf-sve` <- `sparse-gf-ir-core` <- `sparse-gf-dlr`
+   <- `sparse-gf-ir-basis` <- `sparse-gf` <- `sparse-gf-capi`), so the registry
    verification of each one only succeeds after the version it depends on is visible on crates.io;
    only `sparse-gf-sve` can be dry-run first. The manual release workflow publishes them in that
    order and waits for each one.
@@ -353,7 +353,7 @@ The release process is done in **two stages** because Julia bindings depend on t
    gh run watch "$RUN_ID"
    ```
 
-   The workflow publishes `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`, `sparse-gf-minipole`,
+   The workflow publishes `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
    `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in dependency order,
    waiting for registry visibility before proceeding. Only then does it push `vX.Y.Z`.
 
@@ -376,7 +376,7 @@ The release process is done in **two stages** because Julia bindings depend on t
      | jq -r --arg v X.Y.Z '[.files[] | select(.version == $v)] | length'   # > 0
    ```
 
-   For the full cross-repository release (Yggdrasil, `SparseIR.jl`, `sparse-gf`), follow the shared [`sparse-ir-release`](https://github.com/SpM-lab/spm-agent-rules/blob/main/skills/sparse-ir-release/SKILL.md) skill.
+   For the full cross-repository release (Yggdrasil, `SparseIR.jl`, `sparse-ir`), follow the shared [`sparse-ir-release`](https://github.com/SpM-lab/spm-agent-rules/blob/main/skills/sparse-ir-release/SKILL.md) skill.
 
    If the Python publish needs to be retried after the tag already exists, rerun the same workflow from the release tag:
    ```bash

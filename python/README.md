@@ -138,12 +138,9 @@ owning handle instead of a raw ctypes pointer: `KernelHandle`,
   would free them a second time. Handles created directly through `_lib`
   remain the caller's to release, or can be handed over to an owner, e.g.
   `FuncsHandle(_lib.spir_funcs_clone(funcs))`.
-- The DLR and MiniPole entry points have no wrapper in `pylibsparseir.core`;
-  call them through `_lib` (`spir_dlr_new_independent`, `spir_dlr_new`,
-  `spir_minipole_from_dlr`, `spir_minipole_from_matsubara`). A DLR is a
-  `spir_basis` and can be handed to `BasisHandle`. A `spir_pole_repr` has no
-  owning handle class, so release it yourself with
-  `_lib.spir_pole_repr_release`.
+- The DLR entry points have no wrapper in `pylibsparseir.core`; call them
+  through `_lib` (`spir_dlr_new_independent`, `spir_dlr_new`). A DLR is a
+  `spir_basis` and can be handed to `BasisHandle`.
 - C handles never depend on the handles they were created from
   (`spir_basis_new` copies the kernel and the SVE result; funcs and samplings
   own their data), so handles can be released in any order.

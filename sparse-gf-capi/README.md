@@ -1,11 +1,11 @@
-# SparseIR C-API
+# sparse-gf C-API
 
 [![Crates.io](https://img.shields.io/crates/v/sparse-gf-capi.svg)](https://crates.io/crates/sparse-gf-capi)
 [![Documentation](https://docs.rs/sparse-gf-capi/badge.svg)](https://docs.rs/sparse-gf-capi)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](https://opensource.org/licenses/MIT)
 
 This crate provides the C API of [`sparse-gf`](https://crates.io/crates/sparse-gf): the IR
-basis, the DLR, MiniPole and sparse sampling, behind opaque handles and status codes.
+basis, the DLR and sparse sampling, behind opaque handles and status codes.
 
 ### Language Support
 - Fortran (via ISO_C_BINDING)
@@ -24,7 +24,6 @@ The header [include/sparseir/sparseir.h](include/sparseir/sparseir.h) documents 
 - **IR basis**: `spir_basis_new`, `spir_basis_get_size`, `spir_basis_get_u` / `_uhat` / `_v`, `spir_basis_get_default_taus` / `_matsus` / `_ws`, and `spir_funcs_eval` / `spir_funcs_eval_matsu` on the returned functions
 - **Sampling**: `spir_tau_sampling_new`, `spir_matsu_sampling_new`, `spir_sampling_eval_*`, `spir_sampling_fit_*` (see the table below)
 - **DLR**: `spir_dlr_new_independent` (poles chosen without an IR basis; the recommended constructor), `spir_dlr_new` and `spir_dlr_new_with_poles` (from an IR basis), `spir_dlr_get_poles`, and the transforms `spir_ir2dlr_*` / `spir_dlr2ir_*`. A DLR is a `spir_basis`, so the sampling functions work on it.
-- **MiniPole**: `spir_minipole_from_dlr` (from DLR coefficients) and `spir_minipole_from_matsubara` (from Matsubara data), returning a `spir_pole_repr` read with `spir_pole_repr_get_poles` / `_residues` / `_npoles`
 - **GEMM backends**: `spir_gemm_backend_new_from_fblas_lp64` / `_ilp64` to inject BLAS function pointers at runtime
 
 ### Sampling: Supported Type Patterns
@@ -232,7 +231,6 @@ All objects returned by `*_new()` functions **must** be released with their corr
 - `spir_basis_release()` (IR bases and DLRs)
 - `spir_funcs_release()`
 - `spir_sampling_release()`
-- `spir_pole_repr_release()`
 - `spir_gemm_backend_release()`
 
 All objects are immutable and thread-safe.

@@ -1563,7 +1563,6 @@ dependencies = [
  "sparse-gf-dlr",
  "sparse-gf-ir-basis",
  "sparse-gf-ir-core",
- "sparse-gf-minipole",
  "tenferro-cpu",
  "tenferro-einsum",
  "tenferro-linalg",
@@ -1649,7 +1648,6 @@ name = "sparse-gf-minipole"
 version = "0.16.1"
 dependencies = [
  "num-complex",
- "sparse-gf",
  "sparse-gf-dlr",
  "sparse-gf-ir-core",
  "tenferro-cpu",
