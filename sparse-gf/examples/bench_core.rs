@@ -4,7 +4,6 @@
 //! (see issue #259). Reports the median wall time over repeated runs.
 //!
 //! Run with: `cargo run --release --example bench_core [-- --quick]`
-//! Pin BLAS/rayon threads externally (e.g. `RAYON_NUM_THREADS=1`) for stable numbers.
 
 use num_complex::Complex;
 use sparse_gf::DlrFromIr;

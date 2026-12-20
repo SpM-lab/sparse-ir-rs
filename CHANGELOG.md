@@ -5,7 +5,21 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ## [Unreleased]
 
+### Added
+
+- Fitters, sampling, and IR–DLR transforms in `sparse-gf-ir-core` and
+  `sparse-gf-dlr` accept caller-supplied tenferro engines for SVD-based
+  operations. The unpublished `sparse-gf-minipole` crate also accepts
+  caller-supplied engines and `threadteam::Exec` for MiniPole/ESPRIT work.
+  Existing entry points remain serial (#415).
+
 ### Changed
+
+- SVE computation, IR basis construction, and Fourier evaluation in
+  `sparse-gf-sve` and `sparse-gf-ir-basis` default to serial execution.
+  To opt into parallelism, pass a caller-owned `threadteam::Exec` to the
+  new explicit-execution methods instead of enabling the removed `parallel`
+  Cargo feature (#410).
 
 - Crate family renamed to `sparse-gf*`.
 - `Mat`/`Mat3`, `mat!`, the `require_*` checks, the base `Error`/`ErrorKind`,
@@ -59,6 +73,10 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Added in the C API
 
+- `sparse-gf-capi` adds the `spir_threadpool` handle and the
+  `spir_sve_result_new_threadpool` and `spir_basis_new_threadpool` constructors
+  for caller-controlled parallelism. The original constructors remain serial
+  (#414).
 - The `bundled-libm` feature of `sparse-ir-capi`: the library computes the
   elementary functions it and its dependencies call (`exp`, `sin`, `cosh`,
   `expm1`, ...) with the pure-Rust `libm` crate instead of the system libm,

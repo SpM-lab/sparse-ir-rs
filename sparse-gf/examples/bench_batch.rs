@@ -17,7 +17,7 @@
 //! ```
 //!
 //! With no arguments (or `--sweep`) the Fortran "short" pattern set is run for
-//! `lsize = 1, 10, 120`. Pin threads externally (`RAYON_NUM_THREADS=1`).
+//! `lsize = 1, 10, 120`.
 //!
 //! `--blas` injects the system Fortran BLAS (`dgemm_`/`zgemm_`, Accelerate on
 //! macOS) as the GEMM backend, as the Fortran wrapper does via
