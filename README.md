@@ -158,7 +158,7 @@ sparse-ir-rs/
 ├── sparse-gf-sve/       # Singular value expansion (kernel traits, TSVD, ACA; no concrete kernel)
 ├── sparse-gf-dlr/       # Discrete Lehmann representation
 ├── sparse-gf-minipole/  # ESPRIT and minimal pole representations
-├── sparse-gf-ir/     # Physical kernels, IR basis
+├── sparse-gf-ir/        # Physical kernels, IR basis
 ├── sparse-gf-capi/      # C-compatible API (shared library)
 ├── python/              # Python thin wrapper (pylibsparseir)
 │   ├── pylibsparseir/   # ctypes bindings to C-API
