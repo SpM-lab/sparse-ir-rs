@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use sparse_ir_tutorial::{Table, read_table};
+use sparse_gf_tutorial::{Table, read_table};
 
 /// Whether the tests that need the examples to have run should run.
 ///

@@ -1,12 +1,12 @@
 # MiniPole: a few complex poles from Matsubara data
 
-`sparse_ir::minipole` is a Rust port of
+`sparse_gf_minipole::minipole` is a Rust port of
 [Green-Phys/MiniPole](https://github.com/Green-Phys/MiniPole) (MIT License),
 the reference implementation of the minimal pole method: L. Zhang and E. Gull,
 [Phys. Rev. B **110**, 035154 (2024)](https://doi.org/10.1103/PhysRevB.110.035154),
 and, for matrix-valued functions, L. Zhang, Y. Yu and E. Gull,
 [Phys. Rev. B **110**, 235131 (2024)](https://doi.org/10.1103/PhysRevB.110.235131).
-Both rest on the ESPRIT algorithm, available on its own as `sparse_ir::esprit`.
+Both rest on the ESPRIT algorithm, available on its own as `sparse_gf_minipole::esprit`.
 The [Python tutorials](https://spm-lab.github.io/sparse-ir-tutorial/) have
 no MiniPole notebook; this page is written for the Rust library.
 
@@ -91,22 +91,20 @@ bound on the error of \\(G\\): with `err = 1e-8` the Matsubara error is
 | `mini_pole_dlr_from(&dlr, &coeffs, &p)` | DLR coefficients \\(g_l\\) from `MatsubaraSampling::fit_nd` | contour \\(\omega_n = (2n+1)\pi/\beta\\), **also for bosons** | contour index | `nmax` (default \\(\beta\\)) |
 | `mini_pole_dlr(&residues, &locations, beta, &p)` | real poles and their actual residues | same as above | contour index | `nmax` |
 | `mini_pole(&values, &freqs, &p)` | \\(G\\) on a uniform, non-negative grid of physical frequencies \\(\omega_n\\) (real numbers, not indices) | as supplied | position in the array (`N0::Auto` by default) | last element |
-| C API `spir_minipole_from_matsubara` | as `mini_pole` | reduced indices \\(n\\), converted as \\(\omega = n\pi/\beta\\) | position in the array (\\(<0\\): automatic) | last element |
 
 `p` is `MiniPoleDlrParams` for the first two and `MiniPoleParams` for
 `mini_pole`. `mini_pole_dlr_from` forms the residues \\(A_l = g_l w_l\\) with
 `dlr.pole_weights()` itself; bosonic DLR coefficients are not residues, so do
 not pass them to `mini_pole_dlr`. The contour index of the DLR entry points is
 *not* the reduced Matsubara index \\(n\\) used elsewhere in the library
-(\\(\mathrm{i}\nu_n = \mathrm{i}n\pi/\beta\\)). The C function
-`spir_minipole_from_dlr` follows `mini_pole_dlr_from`.
+(\\(\mathrm{i}\nu_n = \mathrm{i}n\pi/\beta\\)).
 
 All of them return a `MiniPoleResult` with `pole_location` (\\(\xi_j\\), sorted
 by real part), `pole_weight` (\\(A_j\\)), `constant` (\\(C\\)), and
 `evaluate(&z)` for arbitrary complex \\(z\\). The full list of parameters
 (symmetry, fixed pole count, `N0::Auto`, constant term, residue plane, C
 arguments) is in the
-[`sparse_ir::minipole` module documentation](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir_minipole/minipole/index.html).
+[`sparse_gf_minipole::minipole` module documentation](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf_minipole/minipole/index.html).
 
 ## Choosing the contour and `err`
 

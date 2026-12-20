@@ -40,7 +40,7 @@ jobs:
           # Convert SSH URLs to HTTPS for GitHub Actions
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --jobs 4
-          # Initialize xprec-rs submodule (required for sparse-ir-capi)
+          # Initialize xprec-rs submodule (required for sparse-gf-capi)
           git submodule update --init --force --recursive xprec-rs || true
 
       - name: Build and test Fortran bindings with GCC
@@ -81,7 +81,7 @@ jobs:
           # Convert SSH URLs to HTTPS for GitHub Actions
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --jobs 4
-          # Initialize xprec-rs submodule (required for sparse-ir-capi)
+          # Initialize xprec-rs submodule (required for sparse-gf-capi)
           git submodule update --init --force --recursive xprec-rs || true
 
       - name: Build and test Fortran bindings with Intel

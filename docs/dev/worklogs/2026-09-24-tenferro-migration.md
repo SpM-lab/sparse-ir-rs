@@ -45,7 +45,7 @@ Full output: see the commit message of the benchmark commit / rerun the example.
 - Data model: `TypedTensor<T>` (column-major) replaces `mdarray` tensors in the Rust API.
 - Construction-time factorizations (SVD for fitters, QR, eig for later ESPRIT): tenferro-linalg.
 - Fit/evaluate hot path: GEMM is called directly on `TypedTensor` host slices through
-  sparse-ir's existing dispatcher (faer or injected BLAS), not through a tenferro session,
+  sparse-gf's existing dispatcher (faer or injected BLAS), not through a tenferro session,
   because of the session-entry overhead above. Revisit when tenferro offers a cheap
   caller-thread session.
 - Df64 SVE path (xprec + in-house TSVD / column-pivoted QR) stays; tenferro has no
@@ -53,7 +53,7 @@ Full output: see the commit message of the benchmark commit / rerun the example.
 
 ## Feedback for tenferro (collected during migration)
 
-Premise: sparse-ir owns its extended-precision linear algebra (Df64 SVD/QR stay
+Premise: sparse-gf owns its extended-precision linear algebra (Df64 SVD/QR stay
 in-house). tenferro only has to provide the tensor type. The main request is
 therefore to fold `HostTensor<T>` into `TypedTensor`, not to add Df64 kernels.
 
@@ -70,7 +70,7 @@ Today (origin/main, after #1800) there are two parallel host containers:
   views, and view ops limited to reshape/transpose/slice.
 
 Generic numerical code over `f64` and `Df64` cannot share one tensor type, so
-sparse-ir keeps an in-house column-major matrix for generic `T`. Wish: one
+sparse-gf keeps an in-house column-major matrix for generic `T`. Wish: one
 `TypedTensor<T, R>` whose host storage accepts any `T: Copy` (for example
 `T: Copy + 'static`). Backend kernels, dtype dispatch and linalg stay gated by
 `TensorScalar`, so the preset path is unchanged. The concrete requirements for
@@ -88,7 +88,7 @@ the unified type:
    hand-written impl.
 5. A compaction primitive, `view.to_col_major()` (or a `duplicate()` that
    compacts). `duplicate()`/`as_slice()` currently reject strided views, so
-   sparse-ir carries its own gather (`fitters::common::gather_col_major`).
+   sparse-gf carries its own gather (`fitters::common::gather_col_major`).
 
 ### B. Small-call overhead (independent of A)
 
@@ -113,30 +113,30 @@ larger (0.3–0.44x of faer's time), so item 9 was dropped from the issue.
 ### C. Minor
 
 10. tenferro-linalg entry points are `DynRank`-only, so `Rank<2>` matrices are
-    converted in and out. Minor, because sparse-ir only uses linalg for f64
+    converted in and out. Minor, because sparse-gf only uses linalg for f64
     SVD/eig.
 11. MSRV 1.96 and a pinned faer 0.24 in tenferro-cpu force the same toolchain
     and faer on downstream crates.
 
 Dropped: a published Df64 scalar crate and Df64 SVD/QR in tenferro. They are
-not needed, because sparse-ir keeps its own.
+not needed, because sparse-gf keeps its own.
 
 ## Status (2026-09-24)
 
-- `sparse-ir`: all public array types are `TypedTensor<T>` (`DynRank`) / `Matrix<T>`
+- `sparse-gf`: all public array types are `TypedTensor<T>` (`DynRank`) / `Matrix<T>`
   (`TypedTensor<T, Rank<2>>`); mdarray, mdarray-linalg and mdarray-linalg-faer removed
-  from the workspace. Fitter transforms return `sparse_ir::Result`. Tests: 252 passed.
-- `sparse-ir-capi`: ported without ABI changes. Row-major C buffers are handled as
+  from the workspace. Fitter transforms return `sparse_gf::Result`. Tests: 252 passed.
+- `sparse-gf-capi`: ported without ABI changes. Row-major C buffers are handled as
   column-major tensors with reversed dims (zero-copy views for the inplace sampling
   entry points; one flat copy for DLR conversion, as before). Library errors map to
   status codes (`Unsupported` → `SPIR_NOT_SUPPORTED`, `ShapeMismatch` →
   `SPIR_INPUT_DIMENSION_MISMATCH`, ...). Condition numbers use
-  `sparse_ir::fitters::singular_values`.
+  `sparse_gf::fitters::singular_values`.
 - Df64 TSVD/QR remain in-house (`tsvd.rs`); tenferro-linalg is not extended.
 - Small matrix-vector products (`pre == 1`, `post <= 4`, `m*n <= 128^2`, default
   backend) bypass faer's GEMM dispatch (375 ns for a 52×52 matvec) in
   `apply_along_axis`.
-- Tests: sparse-ir 252 passed; sparse-ir-capi 53+18+2+3 (59 with `system-blas`);
+- Tests: sparse-gf 252 passed; sparse-gf-capi 53+18+2+3 (59 with `system-blas`);
   C++ `cxx_tests` via `run_with_rust_capi.sh` all passed.
 
 ## Benchmark after migration (same machine, `RAYON_NUM_THREADS=1`)
@@ -164,7 +164,7 @@ The branch was rebuilt on `origin/main` 8ef34ad (0.10.0) instead of 0579962;
 the old head is kept as `archive/tenferro-migration-0579962`. Each commit of
 the old branch is re-applied in order.
 
-- Array migration: `sparse_ir::Error` of main (typed errors, #296/#300)
+- Array migration: `sparse_gf::Error` of main (typed errors, #296/#300)
   replaces the branch's error type; it gains `Gemm` and `Tensor` variants.
   The fitters keep main's contract (whole-shape checks of `out`, nothing
   written on an error, SVD failures naming the matrix, condition numbers).
@@ -172,8 +172,8 @@ the old branch is re-applied in order.
 - Tests: every test of main is kept. The in-file fitter and gemm tests whose
   API is gone are covered by the rewritten tests; the ones not covered were
   carried over (`fitters/contract_tests.rs`), and the doc examples restored.
-- Local results after the migration commit (Linux x86_64): sparse-ir lib 383
-  passed, integration tests 19, doctests 18; sparse-ir-capi 79 + 37 + 11 + 2
+- Local results after the migration commit (Linux x86_64): sparse-gf lib 383
+  passed, integration tests 19, doctests 18; sparse-gf-capi 79 + 37 + 11 + 2
   + 3 + 43 + 1; Rust tutorial `scripts/check.sh --run` passes (examples match
   the committed reference values); C headers unchanged.
 - All 11 commits of the old branch are re-applied, one commit each; the
@@ -195,10 +195,10 @@ the old branch is re-applied in order.
   report 0 points for a DLR.
 - Kept from main over the old branch: DLR pole weights are the kernel
   regularizers (#286), Matsubara samplings keep the given point order
-  (#291), and every error is a `sparse_ir::Error`.
+  (#291), and every error is a `sparse_gf::Error`.
 - Final local results on the last code commit (Linux x86_64, 4 build jobs):
-  sparse-ir lib 407 passed (1 ignored), integration tests 19, doctests 19;
-  sparse-ir-capi lib 81 plus integration tests; system-blas layer green;
+  sparse-gf lib 407 passed (1 ignored), integration tests 19, doctests 19;
+  sparse-gf-capi lib 81 plus integration tests; system-blas layer green;
   C++ 2/2 suites (26 cases in cinterface_core); Fortran 13/13; Python 102
   passed; headers match cbindgen 0.29.2. The Rust tutorial check passes.
 
@@ -226,13 +226,13 @@ the old branch is re-applied in order.
   Matsubara nodes: Λ=1e3 10.7 ms, Λ=1e5 65 ms. Building the IR basis at the
   same ε (Df64 SVE) takes 1065 ms and 5281 ms.
 - Rebuild on 0.10.0: the pole weights of an IR-derived DLR are the kernel
-  regularizers, as on main (#286); construction errors are `sparse_ir::Error`
+  regularizers, as on main (#286); construction errors are `sparse_gf::Error`
   (`DlrError` is gone). `ir_basis_size()` is `None` for an independent DLR, and
   `from_ir_nd` / `to_ir_nd` are `NotSupported` for it.
 
 ## Milestone C: ESPRIT module (2026-09-25)
 
-- `sparse_ir::esprit`: block-Hankel ESPRIT with nodes shared across channels
+- `sparse_gf::esprit`: block-Hankel ESPRIT with nodes shared across channels
   (input `[N, ...]`, trailing axes flattened), `ModelOrder::Fixed(r)` or
   `ModelOrder::Tolerance(rtol)` (σ_i > rtol·σ_0, optional `max_order`), default
   pencil `L ≈ N d/(d+1)`. Diagnostics: all Hankel singular values, order,
@@ -246,7 +246,7 @@ the old branch is re-applied in order.
 
 ## Milestones D/E: MiniPole (2026-09-25)
 
-- `sparse_ir::minipole::{minipole_from_dlr, minipole_from_matsubara}`, following
+- `sparse_gf::minipole::{minipole_from_dlr, minipole_from_matsubara}`, following
   Zhang & Gull (PRB 110, 035154): the Joukowski map sends a segment
   `[iν_a, iν_b]` of the imaginary axis onto the unit circle, the moments
   `h_k = Σ_l Ã_l ξ̃_l^k` are exact residue sums over the DLR poles, and ESPRIT
@@ -328,8 +328,8 @@ the old branch is re-applied in order.
 ## Final audit (2026-09-25, branch `work/tenferro-migration`)
 
 - `cargo fmt --all --check`: clean.
-- `cargo test --workspace --release`: all green (sparse-ir: 276 passed,
-  5 ignored; sparse-ir-capi: 55 lib tests plus the integration tests).
+- `cargo test --workspace --release`: all green (sparse-gf: 276 passed,
+  5 ignored; sparse-gf-capi: 55 lib tests plus the integration tests).
 - Clippy: the remaining warnings all predate this branch, for example
   `doc list item overindented` and `is_multiple_of` in `basis.rs`. The new
   modules (`minipole`, `esprit`, independent DLR, the capi `minipole.rs`)
@@ -350,7 +350,7 @@ the old branch is re-applied in order.
 
 ## Batched fit/evaluate: Rust port of `test_timing` and a tenferro-einsum engine (2026-09-25)
 
-`sparse-ir/examples/bench_batch.rs` is a port of `fortran/test/test_timing.f90`.
+`sparse-gf/examples/bench_batch.rs` is a port of `fortran/test/test_timing.f90`.
 
 - Setup: Λ=1e6, ε=1e-8, β=100, L=96, ntau=96.
 - Each run is `fit_matsubara → evaluate_tau → fit_tau → evaluate_matsubara` over `[lsize, npts]`, with pre=lsize.
@@ -391,21 +391,21 @@ Findings:
 
 ## Crate split (2026-09-30)
 
-The library is split into four crates plus the `sparse-ir` facade, which
-re-exports every module and item under its previous path (`sparse_ir::basis`,
-`sparse_ir::dlr`, `sparse_ir::FiniteTempBasis`, ...), so `sparse-ir-capi`,
+The library is split into four crates plus the `sparse-gf` facade, which
+re-exports every module and item under its previous path (`sparse_gf::basis`,
+`sparse_gf::dlr`, `sparse_gf::FiniteTempBasis`, ...), so `sparse-gf-capi`,
 the examples, the integration tests and the Rust tutorial compile unchanged.
 
 ```text
-sparse-ir-core      error, traits, freq, taufuncs, gemm, matrix, fpu_check,
+sparse-gf-ir-core      error, traits, freq, taufuncs, gemm, matrix, fpu_check,
                     fitters, basis_trait (Basis), sampling, matsubara_sampling
-sparse-ir-dlr       dlr, dlr_id                          -> core
-sparse-ir-minipole  esprit, minipole                     -> dlr, core
-sparse-ir-basis     numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
+sparse-gf-dlr       dlr, dlr_id                          -> core
+sparse-gf-minipole  esprit, minipole                     -> dlr, core
+sparse-gf-ir-basis     numeric, gauss, col_piv_qr, tsvd, interpolation1d, kernel,
                     kernelmatrix, poly, polyfourier, special_functions, sve,
                     basis, ir_dlr                        -> dlr, core
-sparse-ir           re-exports only; examples and integration tests
-sparse-ir-capi      -> sparse-ir (C ABI unchanged)
+sparse-gf           re-exports only; examples and integration tests
+sparse-gf-capi      -> sparse-gf (C ABI unchanged)
 ```
 
 - Stage 1 (single crate, commit "Decouple the DLR from the IR basis"):
@@ -413,30 +413,30 @@ sparse-ir-capi      -> sparse-ir (C ABI unchanged)
   `ir_dlr.rs` holds `IrBasis` (a basis with a kernel), `DlrFromIr`
   (`from_ir`, `from_ir_with_poles`) and `IrBasis::dlr_transform`.
 - Stage 2 moves the files with `git mv`. Each crate imports the modules of
-  the crates it depends on at its root (`use sparse_ir_core::{error, ...}`),
+  the crates it depends on at its root (`use sparse_gf_ir_core::{error, ...}`),
   so the moved code keeps its `crate::error::...` paths. `debug_warn!` and
   the internal `mat!` are `#[macro_export]` in the core.
 - Internals of the core that the other crates need (`RealMatrixFitter`,
   `PinvFactors`, `compute_pinv*`, `require_*`, `freq::is_zero`,
   `sampling::mat_from_matrix`, ...) are `#[doc(hidden)] pub`.
 - The unit tests that need an IR basis (τ/Matsubara sampling, the `Basis`
-  trait, the IR-derived and independent DLR) moved to `sparse-ir-basis`,
+  trait, the IR-derived and independent DLR) moved to `sparse-gf-ir-basis`,
   which tests the samplings and the DLR on an IR basis; the others stay
   with their crate. Counts are unchanged: library unit tests 407
   (basis 306, core 82, minipole 10, dlr 9), doctests 19 (core 15, dlr 4),
   integration tests 19.
-- Doc examples keep their `sparse_ir::` paths: each library crate
+- Doc examples keep their `sparse_gf::` paths: each library crate
   dev-depends on the facade (a dev-dependency cycle, which cargo allows and
   strips on publish).
-- `system-blas` and `build.rs` live in `sparse-ir-core`; `sparse-ir`
+- `system-blas` and `build.rs` live in `sparse-gf-ir-core`; `sparse-gf`
   forwards the feature. The unused `special` and `statrs` dependencies are
   gone; `proptest` was unused and is no longer a dev-dependency.
 - Release: `manual-release.yml` publishes core, dlr, minipole, basis,
-  sparse-ir and capi in that order, waiting for each on crates.io. CI, the
+  sparse-gf and capi in that order, waiting for each on crates.io. CI, the
   docs workflow, the local test gate, README and REPOSITORY_RULES use the new
   crate names.
-- Dependency weight (`cargo tree -e normal`): sparse-ir-core 96 crates,
-  sparse-ir-dlr 97, sparse-ir-minipole 98, sparse-ir-basis 109. A user of the
+- Dependency weight (`cargo tree -e normal`): sparse-gf-ir-core 96 crates,
+  sparse-gf-dlr 97, sparse-gf-minipole 98, sparse-gf-ir-basis 109. A user of the
   DLR or MiniPole alone no longer pulls xprec, simba or nalgebra; tenferro
   (and faer) stay in the core by design.
 
@@ -449,10 +449,10 @@ sparse-ir-capi      -> sparse-ir (C ABI unchanged)
   control loop), the pole filter (`|Im ξ| >= ν_a/2`), the missing z-plane
   refit and the missing gapless map. Its default `ν_a` grows as `tol`
   tightens and then resolves low-energy poles worse.
-- New module `sparse_ir::mpm`: a port of `esprit.py`, `con_map.py`
+- New module `sparse_gf::mpm`: a port of `esprit.py`, `con_map.py`
   (`ConMapGeneric`, `ConMapGapless`), `mini_pole_dlr.py` and `mini_pole.py`
   at commit 15e4a54 (MIT, Copyright (c) 2024 lzphy). The notice is in
-  `sparse-ir-minipole/LICENSE-THIRD-PARTY` and in the module headers.
+  `sparse-gf-minipole/LICENSE-THIRD-PARTY` and in the module headers.
   - Not ported: the knee detection (`kneed`, BSD-3) that picks the ESPRIT
     order when neither `err` nor `M` is given, so one of them is required;
     the real-frequency variants (`mini_pole_rf*.py`).
@@ -461,7 +461,7 @@ sparse-ir-capi      -> sparse-ir (C ABI unchanged)
     `0.01 err_max`) instead of QUADPACK QAWO.
   - `mini_pole_dlr_from` takes a `DiscreteLehmannRepresentation` and its
     coefficients (`A_l = g_l w_l`).
-- Parity tests (`sparse-ir-minipole/tests/reference_parity.rs`) read
+- Parity tests (`sparse-gf-minipole/tests/reference_parity.rs`) read
   fixtures written by `tests/reference/gen_reference.py` from the reference:
   - ESPRIT (abs, rel, fixed M, 2 channels with noise, real input):
     singular values and nodes agree to 1e-15, M identical.
@@ -482,8 +482,8 @@ sparse-ir-capi      -> sparse-ir (C ABI unchanged)
   the reference's `ConMapGapless` asserts `w_min > 0`.
 - Decision (2026-09-30): follow the reference first. The earlier
   implementation is removed, and the port takes its place:
-  - Rust: `sparse_ir::esprit` (`Esprit`, `EspritParams`, `ErrType`) and
-    `sparse_ir::minipole` (`mini_pole`, `mini_pole_dlr`,
+  - Rust: `sparse_gf::esprit` (`Esprit`, `EspritParams`, `ErrType`) and
+    `sparse_gf::minipole` (`mini_pole`, `mini_pole_dlr`,
     `mini_pole_dlr_from`, `MiniPoleResult`, the maps). The `mpm` module name
     is gone.
   - Lost with the earlier implementation: Matsubara input on an irregular

@@ -30,10 +30,10 @@ use std::error::Error as StdError;
 use std::f64::consts::{PI, TAU};
 
 use num_complex::Complex64;
-use sparse_ir::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
-use sparse_ir_tutorial::elliptic::{ellipe, ellipk};
-use sparse_ir_tutorial::linalg::Hermitian2;
-use sparse_ir_tutorial::{
+use sparse_gf::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf_tutorial::elliptic::{ellipe, ellipk};
+use sparse_gf_tutorial::linalg::Hermitian2;
+use sparse_gf_tutorial::{
     IrMesh, MomentumGrid, Table, evaluate_rows, output_path, provenance, write_table,
 };
 

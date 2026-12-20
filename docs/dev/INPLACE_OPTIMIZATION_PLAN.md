@@ -2,7 +2,7 @@
 
 ## 概要
 
-C-API (`sparse-ir-capi`) の `eval` / `fit` 系関数のパフォーマンス最適化計画。
+C-API (`sparse-gf-capi`) の `eval` / `fit` 系関数のパフォーマンス最適化計画。
 主な目標は、内部でのメモリ確保とコピーを削減し、FFI境界でのオーバーヘッドを最小化すること。
 
 ## 背景
@@ -68,7 +68,7 @@ C-API (`sparse-ir-capi`) の `eval` / `fit` 系関数のパフォーマンス最
 |--------------|---------|
 | `gemm.rs` | `matmul_par_to_viewmut()` - DViewMutへの直接書き込み |
 | `fitter.rs` | `evaluate_2d_to_viewmut()` - DViewMutを受け取る2D評価 |
-| `sparse-ir-capi/utils.rs` | `create_viewmut_2d_row_major()` - 生ポインタからDViewMut作成 |
+| `sparse-gf-capi/utils.rs` | `create_viewmut_2d_row_major()` - 生ポインタからDViewMut作成 |
 
 **残りの作業（後回し）:**
 - C-APIのeval/fit関数を完全に統合
@@ -112,9 +112,9 @@ sampling.evaluate_nd_to(&coeffs_view, dim, &mut out_view);
 ## テスト結果
 
 ```
-sparse-ir::fitter::tests - 20件のテスト全通過
-sparse-ir::sampling::tests - 4件の新規テスト全通過
-sparse-ir::matsubara_sampling::tests - 4件の新規テスト全通過
+sparse-gf::fitter::tests - 20件のテスト全通過
+sparse-gf::sampling::tests - 4件の新規テスト全通過
+sparse-gf::matsubara_sampling::tests - 4件の新規テスト全通過
 全体: 249件中249件通過（5件ignored）
 ```
 

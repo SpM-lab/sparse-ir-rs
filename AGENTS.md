@@ -15,7 +15,7 @@ Load only the rule files relevant to the task. For this repository, that
 typically resolves to:
 
 - `common.md` — for any implementation work.
-- `ffi-boundary.md` — whenever a change touches `sparse-ir-capi`, an
+- `ffi-boundary.md` — whenever a change touches `sparse-gf-capi`, an
   `extern "C"` function, a raw pointer, a dtype conversion, memory order, or a
   status code.
 - `numerical-conventions.md` — whenever a change touches basis construction,
@@ -35,7 +35,7 @@ rules when they are more specific. Existing code that predates a rule is not
 precedent; remediation outside the current task requires the scope and approval
 defined in `REPOSITORY_RULES.md`.
 
-[`sparse-ir/CODING_RULES.md`](sparse-ir/CODING_RULES.md) contains supplemental
+[`sparse-gf/CODING_RULES.md`](sparse-gf/CODING_RULES.md) contains supplemental
 crate implementation notes. Read it only after the root rules, and do not treat
 it as an independent policy source. `REPOSITORY_RULES.md`, current source,
 public documentation, and generated binding contracts are authoritative.

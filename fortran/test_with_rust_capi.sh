@@ -111,7 +111,7 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
     export DYLD_LIBRARY_PATH="${RUST_CAPI_INSTALL_DIR}/lib:${BUILD_DIR}:${DYLD_LIBRARY_PATH:-}"
     # Update install_name for Fortran library to find Rust C API library
     if [ -f "${BUILD_DIR}/libsparseir_fortran.dylib" ]; then
-        LIB_NAME="libsparse_ir_capi.dylib"
+        LIB_NAME="libsparse_gf_capi.dylib"
         install_name_tool -change "@rpath/${LIB_NAME}" "${RUST_CAPI_INSTALL_DIR}/lib/${LIB_NAME}" \
             "${BUILD_DIR}/libsparseir_fortran.dylib" 2>/dev/null || true
         install_name_tool -id "${BUILD_DIR}/libsparseir_fortran.dylib" \

@@ -39,7 +39,7 @@ fi
 echo -e "${YELLOW}Step 1: Building sparseir-capi...${NC}"
 
 # Build release version with shared library (using system BLAS for better performance)
-cargo build --release -p sparse-ir-capi --features system-blas
+cargo build --release -p sparse-gf-capi --features system-blas
 
 # Determine library extension based on OS
 if [[ "$OSTYPE" == "darwin"* ]]; then
@@ -51,7 +51,7 @@ else
     exit 1
 fi
 
-LIB_NAME="libsparse_ir_capi.${LIB_EXT}"
+LIB_NAME="libsparse_gf_capi.${LIB_EXT}"
 LIB_SOURCE="${WORKSPACE_ROOT}/target/release/${LIB_NAME}"
 
 if [[ ! -f "${LIB_SOURCE}" ]]; then
@@ -67,7 +67,7 @@ mkdir -p "${INSTALL_DIR}/lib" "${INSTALL_DIR}/include/sparseir"
 cp "${LIB_SOURCE}" "${INSTALL_DIR}/lib/"
 # Copy sparseir directory structure
 mkdir -p "${INSTALL_DIR}/include/sparseir"
-cp "${WORKSPACE_ROOT}/sparse-ir-capi/include/sparseir/sparseir.h" "${INSTALL_DIR}/include/sparseir/"
+cp "${WORKSPACE_ROOT}/sparse-gf-capi/include/sparseir/sparseir.h" "${INSTALL_DIR}/include/sparseir/"
 
 echo -e "${GREEN}Installed:${NC}"
 echo -e "  Library: ${INSTALL_DIR}/lib/${LIB_NAME}"

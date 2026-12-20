@@ -41,9 +41,6 @@ class _spir_sve_result(Structure):
 class _spir_gemm_backend(Structure):
     _fields_ = []
 
-class _spir_pole_repr(Structure):
-    _fields_ = []
-
 class _spir_threadpool(Structure):
     _fields_ = []
 
@@ -54,7 +51,6 @@ spir_basis = POINTER(_spir_basis)
 spir_sampling = POINTER(_spir_sampling)
 spir_sve_result = POINTER(_spir_sve_result)
 spir_gemm_backend = POINTER(_spir_gemm_backend)
-spir_pole_repr = POINTER(_spir_pole_repr)
 spir_threadpool = POINTER(_spir_threadpool)
 
 # Additional ctypes definitions

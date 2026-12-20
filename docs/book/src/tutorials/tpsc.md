@@ -194,7 +194,7 @@ Python notebook; they also assert that the \\(n = 0.85\\) peak lies on
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |

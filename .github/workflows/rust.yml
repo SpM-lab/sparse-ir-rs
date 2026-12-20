@@ -56,20 +56,20 @@ jobs:
         run: cargo test --all-targets --release --locked
 
       # `--all-targets` does not include doctests, so run them separately.
-      - name: Run doctests for sparse-ir (default features)
-        run: cargo test --workspace --exclude sparse-ir-capi --doc --release --locked
+      - name: Run doctests for sparse-gf (default features)
+        run: cargo test --workspace --exclude sparse-gf-capi --doc --release --locked
 
       # spir_cpu_has_fma reads CPUID itself. In a build without FMA, std's
       # runtime detection asks the CPU too, and the test compares the two.
       - name: Test the FMA detection in a build without FMA
         env:
           RUSTFLAGS: -C target-feature=-fma
-        run: cargo test -p sparse-ir-capi --lib --locked --target-dir target/no-fma 'cpu::'
+        run: cargo test -p sparse-gf-capi --lib --locked --target-dir target/no-fma 'cpu::'
 
   # The other jobs run on x86-64 only. Floating-point results differ in the
   # last bits between architectures, and tests with tight tolerances have
   # passed there while failing on aarch64 (the reference parity of
-  # sparse-ir-minipole), which the wheels for Apple silicon are built for.
+  # sparse-gf-minipole), which the wheels for Apple silicon are built for.
   rust-aarch64:
     runs-on: ubuntu-24.04-arm
     name: Rust (aarch64)
@@ -104,14 +104,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libopenblas-dev pkg-config
 
-      - name: Build sparse-ir with system-blas feature
-        run: cargo build -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --all-targets --release --locked
+      - name: Build sparse-gf with system-blas feature
+        run: cargo build -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
 
-      - name: Run tests for sparse-ir with system-blas feature
-        run: cargo test -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --all-targets --release --locked
+      - name: Run tests for sparse-gf with system-blas feature
+        run: cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
 
-      - name: Run doctests for sparse-ir with system-blas feature
-        run: cargo test -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --doc --release --locked
+      - name: Run doctests for sparse-gf with system-blas feature
+        run: cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --doc --release --locked
 
   rust-rollup:
     runs-on: ubuntu-latest
@@ -131,7 +131,7 @@ jobs:
 
   header-sync:
     runs-on: ubuntu-latest
-    name: Check C header sync (assets/sparse_ir_capi.h)
+    name: Check C header sync (assets/sparse_gf_capi.h)
 
     steps:
       - uses: actions/checkout@v7
@@ -146,11 +146,11 @@ jobs:
         run: cargo install cbindgen --version 0.29.2 --locked
 
       - name: Regenerate and diff headers
-        working-directory: sparse-ir-capi
+        working-directory: sparse-gf-capi
         run: |
           cbindgen --config cbindgen.toml --cpp-compat --output /tmp/sparseir.h .
           diff include/sparseir/sparseir.h /tmp/sparseir.h
-          diff include/sparseir/sparseir.h assets/sparse_ir_capi.h
+          diff include/sparseir/sparseir.h assets/sparse_gf_capi.h
 
       # The Fortran and Python declarations are generated from the header
       # too; a C API change must regenerate them in the same change (#294).
@@ -168,7 +168,7 @@ jobs:
       - name: Regenerate and diff the Fortran C bindings
         working-directory: fortran
         run: |
-          uv run script/generate_c_binding.py ../sparse-ir-capi/include/sparseir/sparseir.h
+          uv run script/generate_c_binding.py ../sparse-gf-capi/include/sparseir/sparseir.h
           git diff --exit-code -- src/_cbinding.inc src/_cbinding_public.inc
 
       - name: Regenerate and diff the Python ctypes bindings

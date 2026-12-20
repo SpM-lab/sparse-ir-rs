@@ -19,14 +19,14 @@
 // ANCHOR: imports
 use std::error::Error;
 
-use sparse_ir::DlrFromIr;
-use sparse_ir::{
+use sparse_gf::DlrFromIr;
+use sparse_gf::{
     Basis, Bosonic, DiscreteLehmannRepresentation, Fermionic, FiniteTempBasis, LogisticKernel,
     MatsubaraSampling, TauSampling,
 };
-use sparse_ir::{Matrix, TypedTensor};
+use sparse_gf::{Matrix, TypedTensor};
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{
+use sparse_gf_tutorial::{
     Table, integrate_segments, output_path, provenance, three_gaussians as rho, write_table,
 };
 

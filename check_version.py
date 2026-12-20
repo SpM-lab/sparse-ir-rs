@@ -5,7 +5,7 @@ Check version consistency across the workspace.
 This script:
 1. Reads the canonical version from [workspace.package] in Cargo.toml
 2. Fails if the Python (pyproject.toml) version doesn't match
-3. Fails if a sparse-ir / sparse-ir-capi dependency snippet in a README
+3. Fails if a sparse-gf / sparse-gf-capi dependency snippet in a README
    (README.md, */README.md, or the user guide's installation page) pins a
    different version
 4. Warns if the Julia (build_tarballs.jl) version doesn't match
@@ -16,11 +16,11 @@ import sys
 from pathlib import Path
 
 # Crates whose install snippets must advertise the workspace version.
-README_CRATES = ("sparse-ir", "sparse-ir-capi")
+README_CRATES = ("sparse-gf", "sparse-gf-capi")
 
 # A Cargo dependency declaration of one of README_CRATES, in either form:
-#   sparse-ir = "0.9.0"
-#   sparse-ir = { version = "0.9.0", features = ["system-blas"] }
+#   sparse-gf = "0.9.0"
+#   sparse-gf = { version = "0.9.0", features = ["system-blas"] }
 README_DEPENDENCY_PATTERN = re.compile(
     r"^[ \t]*(?P<crate>" + "|".join(map(re.escape, README_CRATES)) + r")"
     r'[ \t]*=[ \t]*(?:"(?P<plain>[^"]*)"|\{(?P<table>[^}]*)\})',
@@ -124,7 +124,7 @@ def extract_python_version(pyproject_path: Path) -> str | None:
 def extract_readme_dependency_versions(
     readme_path: Path,
 ) -> list[tuple[int, str, str]]:
-    """Extract (line, crate, version) of sparse-ir dependency snippets in a README"""
+    """Extract (line, crate, version) of sparse-gf dependency snippets in a README"""
     try:
         content = readme_path.read_text(encoding="utf-8")
     except Exception as e:

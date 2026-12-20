@@ -1,6 +1,6 @@
-# Python bindings for sparse-ir-capi
+# Python bindings for sparse-gf-capi
 
-This is a low-level binding for the [sparse-ir-capi](https://github.com/SpM-lab/sparse-ir-rs) Rust library.
+This is a low-level binding for the [sparse-gf-capi](https://github.com/SpM-lab/sparse-ir-rs) Rust library.
 
 ## Requirements
 
@@ -25,7 +25,7 @@ uv build
 ```
 
 This will:
-- Automatically build the Rust sparse-ir-capi library with Cargo (through the hatchling build hook in `hatch_build.py`)
+- Automatically build the Rust sparse-gf-capi library with Cargo (through the hatchling build hook in `hatch_build.py`)
 - Copy the built library and header file to the Python package
 - Create both source distribution (sdist) and wheel packages
 
@@ -71,11 +71,11 @@ The build process works as follows:
 1. **Build hook**: `pyproject.toml` uses the hatchling backend, which runs the
    custom build hook in `hatch_build.py`.
 
-2. **Rust Library Build**: the hook runs `cargo build --release -p sparse-ir-capi`
+2. **Rust Library Build**: the hook runs `cargo build --release -p sparse-gf-capi`
    from the repository root:
    - Compiles the Rust library to a shared library (`.so`, `.dylib`, or `.dll`)
    - Removes old shared libraries from `pylibsparseir/`, then copies the new
-     library and the header `sparse-ir-capi/include/sparseir/sparseir.h` there
+     library and the header `sparse-gf-capi/include/sparseir/sparseir.h` there
 
 3. **Python Package Building**: `uv build` or `uv sync --locked`:
    - Packages everything into distributable wheels and source distributions
@@ -138,12 +138,9 @@ owning handle instead of a raw ctypes pointer: `KernelHandle`,
   would free them a second time. Handles created directly through `_lib`
   remain the caller's to release, or can be handed over to an owner, e.g.
   `FuncsHandle(_lib.spir_funcs_clone(funcs))`.
-- The DLR and MiniPole entry points have no wrapper in `pylibsparseir.core`;
-  call them through `_lib` (`spir_dlr_new_independent`, `spir_dlr_new`,
-  `spir_minipole_from_dlr`, `spir_minipole_from_matsubara`). A DLR is a
-  `spir_basis` and can be handed to `BasisHandle`. A `spir_pole_repr` has no
-  owning handle class, so release it yourself with
-  `_lib.spir_pole_repr_release`.
+- The DLR entry points have no wrapper in `pylibsparseir.core`; call them
+  through `_lib` (`spir_dlr_new_independent`, `spir_dlr_new`). A DLR is a
+  `spir_basis` and can be handed to `BasisHandle`.
 - C handles never depend on the handles they were created from
   (`spir_basis_new` copies the kernel and the SVE result; funcs and samplings
   own their data), so handles can be released in any order.
@@ -199,7 +196,7 @@ uv build
 ```bash
 # Remove all build artifacts
 make clean
-cd ../sparse-ir-capi
+cd ../sparse-gf-capi
 cargo clean
 cd ../python
 uv build

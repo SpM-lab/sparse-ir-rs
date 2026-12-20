@@ -12,7 +12,7 @@ Pick the next version from evidence, not intuition. Use the workspace version, c
 ## Checklist
 
 1. Read the current workspace version from `Cargo.toml`.
-2. Check crates.io for published versions of `sparse-ir` and `sparse-ir-capi`.
+2. Check crates.io for published versions of `sparse-gf` and `sparse-gf-capi`.
 3. Find the latest `vX.Y.Z` git tag and diff from that tag to `HEAD`.
 4. Classify the change set:
    - Patch: bug fixes, internal refactors, thread-safety fixes, tests, docs, CI-only changes.
@@ -32,9 +32,9 @@ Pick the next version from evidence, not intuition. Use the workspace version, c
 ## Commands
 
 ```bash
-curl -s https://crates.io/api/v1/crates/sparse-ir | jq '.crate.max_version'
-curl -s https://crates.io/api/v1/crates/sparse-ir-capi | jq '.crate.max_version'
+curl -s https://crates.io/api/v1/crates/sparse-gf | jq '.crate.max_version'
+curl -s https://crates.io/api/v1/crates/sparse-gf-capi | jq '.crate.max_version'
 git tag --sort=-creatordate | head
 git diff --stat <latest-tag>..HEAD
-git diff <latest-tag>..HEAD -- sparse-ir/src sparse-ir-capi/src
+git diff <latest-tag>..HEAD -- sparse-gf/src sparse-gf-capi/src
 ```

@@ -20,9 +20,9 @@ use std::f64::consts::PI;
 
 // ANCHOR: imports
 use num_complex::Complex64;
-use sparse_ir::{Fermionic, FiniteTempBasis, LogisticKernel, MatsubaraSampling, TauSampling};
+use sparse_gf::{Fermionic, FiniteTempBasis, LogisticKernel, MatsubaraSampling, TauSampling};
 // ANCHOR_END: imports
-use sparse_ir_tutorial::{Table, output_path, provenance, semicircle_overlaps, write_table};
+use sparse_gf_tutorial::{Table, output_path, provenance, semicircle_overlaps, write_table};
 
 const EXAMPLE: &str = "sparse_sampling_demo";
 

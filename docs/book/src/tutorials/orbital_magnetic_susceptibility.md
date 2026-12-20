@@ -97,7 +97,7 @@ At \\(T = 0\\) the same quantity is known in closed form,
 \qquad m = 1 - \frac{\mu^2}{16},
 \\]
 
-zero outside the band. `sparse_ir_tutorial::elliptic` computes \\(K\\) and
+zero outside the band. `sparse_gf_tutorial::elliptic` computes \\(K\\) and
 \\(E\\) from the arithmetic-geometric mean, which is a dozen lines and needs
 no dependency. The two curves lie on top of each other to better than
 \\(10^{-3}\\) for \\(1 \le |\mu| \le 3\\), and part company only where they
@@ -117,7 +117,7 @@ product of 2×2 matrices whose columns are scaled by \\(G\\):
 {{#include ../../../tutorial-code/src/bin/orbital_magnetic_susceptibility.rs:graphene_summand}}
 ```
 
-`Hermitian2` in `sparse_ir_tutorial::linalg` solves the 2×2 eigenproblem in
+`Hermitian2` in `sparse_gf_tutorial::linalg` solves the 2×2 eigenproblem in
 closed form rather than calling a general routine, because a general routine
 is free to return the eigenvectors with any phase and the tutorial's numbers
 have to be reproducible. The susceptibility does not care about the phase:
@@ -158,14 +158,14 @@ susceptibilities of the two agree to about
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
 | a Matsubara sum | fit (`MatsubaraSampling::fit_nd`), then evaluate at `τ = 0` |
 | the row \\(u_l(0)\\) | `Basis::evaluate_tau(&[0.0])` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |

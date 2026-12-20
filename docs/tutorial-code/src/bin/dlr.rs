@@ -24,13 +24,13 @@ use std::error::Error;
 use std::f64::consts::PI;
 
 use num_complex::Complex64;
-use sparse_ir::DlrFromIr;
-use sparse_ir::TypedTensor;
-use sparse_ir::{
+use sparse_gf::DlrFromIr;
+use sparse_gf::TypedTensor;
+use sparse_gf::{
     DiscreteLehmannRepresentation, Fermionic, FermionicFreq, FiniteTempBasis, LogisticKernel,
     MatsubaraSampling,
 };
-use sparse_ir_tutorial::{Table, output_path, provenance, semicircle_coefficients, write_table};
+use sparse_gf_tutorial::{Table, output_path, provenance, semicircle_coefficients, write_table};
 
 const EXAMPLE: &str = "dlr";
 
@@ -214,7 +214,7 @@ fn verified_eps10() -> Result<(), Box<dyn Error>> {
 fn independent() -> Result<(), Box<dyn Error>> {
     // ANCHOR: independent_build
     use num_complex::Complex64;
-    use sparse_ir::{
+    use sparse_gf::{
         Basis, DiscreteLehmannRepresentation, Fermionic, FermionicFreq, MatsubaraSampling,
         TauSampling,
     };

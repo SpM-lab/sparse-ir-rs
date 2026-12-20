@@ -216,7 +216,7 @@ renormalisation-pass and power-method step counts, the sign of
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |

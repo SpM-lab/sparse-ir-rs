@@ -1,5 +1,5 @@
 [book]
-title = "sparse-ir for Rust"
+title = "sparse-gf for Rust"
 description = "A tutorial for the Rust implementation of the sparse intermediate representation"
 authors = ["SparseIR Team"]
 language = "en"
@@ -7,7 +7,7 @@ src = "src"
 
 [rust]
 # Without this, `mdbook test` compiles the code blocks as edition 2015, where a
-# plain `use sparse_ir::…` does not resolve without an `extern crate`.
+# plain `use sparse_gf::…` does not resolve without an `extern crate`.
 edition = "2024"
 
 [output.html]
@@ -18,6 +18,6 @@ mathjax-support = true
 additional-js = ["ecosystem-banner.js"]
 
 [output.html.playground]
-# The examples depend on `sparse-ir`, which the playground cannot fetch, so a
+# The examples depend on `sparse-gf`, which the playground cannot fetch, so a
 # "Run" button on them would only ever show an error.
 runnable = false

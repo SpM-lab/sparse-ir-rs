@@ -16,9 +16,9 @@ use std::error::Error as StdError;
 
 use num_complex::Complex64;
 
-use sparse_ir_tutorial::eliashberg::{Settings, Solver, coupling};
-use sparse_ir_tutorial::lattice::{Bases, sve_for};
-use sparse_ir_tutorial::{Table, input_path, output_path, provenance, read_table, write_table};
+use sparse_gf_tutorial::eliashberg::{Settings, Solver, coupling};
+use sparse_gf_tutorial::lattice::{Bases, sve_for};
+use sparse_gf_tutorial::{Table, input_path, output_path, provenance, read_table, write_table};
 
 /// The example whose committed input this one shares.
 const INPUT_EXAMPLE: &str = "eliashberg_holstein";

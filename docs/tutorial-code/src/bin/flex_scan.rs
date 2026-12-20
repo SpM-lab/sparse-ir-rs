@@ -14,9 +14,9 @@
 
 use std::error::Error as StdError;
 
-use sparse_ir_tutorial::flex::{GapSolver, Settings, Solver};
-use sparse_ir_tutorial::lattice::{Lattice, high_symmetry_path, sve_for};
-use sparse_ir_tutorial::{Table, output_path, provenance, write_table};
+use sparse_gf_tutorial::flex::{GapSolver, Settings, Solver};
+use sparse_gf_tutorial::lattice::{Lattice, high_symmetry_path, sve_for};
+use sparse_gf_tutorial::{Table, output_path, provenance, write_table};
 
 const EXAMPLE: &str = "flex_scan";
 

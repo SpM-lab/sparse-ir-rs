@@ -25,8 +25,8 @@ use std::error::Error as StdError;
 use std::f64::consts::PI;
 
 use num_complex::Complex64;
-use sparse_ir::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
-use sparse_ir_tutorial::{
+use sparse_gf::{Basis, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf_tutorial::{
     IrMesh, MomentumGrid, Table, evaluate_rows, output_path, provenance, write_table,
 };
 

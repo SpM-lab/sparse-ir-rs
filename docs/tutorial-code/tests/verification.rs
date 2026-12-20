@@ -1497,7 +1497,7 @@ fn flex_matches_the_python_reference() {
     }
     // measured ≤ 2.4e-14. `delta_seed` belongs here rather than among the
     // exact columns: it is a form factor built from cosines, and the last bit
-    // of a cosine is a property of the platform's libm, not of sparse-ir.
+    // of a cosine is a property of the platform's libm, not of sparse-gf.
     for column in [
         "ek",
         "g_re",

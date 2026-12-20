@@ -1,6 +1,6 @@
 # Fortran wrapper documentation
 
-Fortran bindings for the [sparse-ir C-API](../sparse-ir-capi/).
+Fortran bindings for the [sparse-gf C-API](../sparse-gf-capi/).
 
 ## Directory Structure
 
@@ -104,7 +104,7 @@ cmake --install .
 This will install:
 - Fortran library: `${CMAKE_INSTALL_PREFIX}/lib/libsparseir_fortran.*`
 - Fortran modules: `${CMAKE_INSTALL_PREFIX}/include/sparseir/*.mod`
-- Rust C-API library: `${CMAKE_INSTALL_PREFIX}/lib/libsparse_ir_capi.*`
+- Rust C-API library: `${CMAKE_INSTALL_PREFIX}/lib/libsparse_gf_capi.*`
 - Rust C-API header: `${CMAKE_INSTALL_PREFIX}/include/sparseir/sparseir.h`
 
 ### Option 2: Manual Build (Advanced)
@@ -115,7 +115,7 @@ If you prefer to build the Rust C-API manually:
 
 ```sh
 cd ..   # repository root
-cargo build --release -p sparse-ir-capi
+cargo build --release -p sparse-gf-capi
 ```
 
 #### Step 2: Install C-API
@@ -123,8 +123,8 @@ cargo build --release -p sparse-ir-capi
 ```sh
 cd fortran
 mkdir -p _install/lib _install/include/sparseir
-cp ../target/release/libsparse_ir_capi.* _install/lib/
-cp ../sparse-ir-capi/include/sparseir/sparseir.h _install/include/sparseir/
+cp ../target/release/libsparse_gf_capi.* _install/lib/
+cp ../sparse-gf-capi/include/sparseir/sparseir.h _install/include/sparseir/
 ```
 
 #### Step 3: Build Fortran Bindings
@@ -205,23 +205,20 @@ Key functions:
 - `dlr2ir` - Convert DLR coefficients to IR coefficients
 - `finalize_ir` - Clean up IR basis object
 
-The DLR and MiniPole are available through the raw bindings in `sparse_ir_c`,
+The DLR is available through the raw bindings in `sparse_ir_c`,
 which mirror the C API one to one (`c_spir_<name>` calls `spir_<name>`; see
-[`sparse-ir-capi/README.md`](../sparse-ir-capi/README.md)):
+[`sparse-gf-capi/README.md`](../sparse-gf-capi/README.md)):
 
 - DLR: `c_spir_dlr_new_independent` (poles chosen without an IR basis),
   `c_spir_dlr_new` and `c_spir_dlr_new_with_poles` (from an IR basis),
   `c_spir_dlr_get_npoles`, `c_spir_dlr_get_poles`, and the transforms
   `c_spir_ir2dlr_*` / `c_spir_dlr2ir_*`. A DLR is a basis object, so the
   sampling bindings work on it.
-- MiniPole: `c_spir_minipole_from_dlr`, `c_spir_minipole_from_matsubara`, and
-  `c_spir_pole_repr_get_npoles` / `_poles` / `_residues` on the result,
-  released with `c_spir_pole_repr_release`.
 
-Worked examples are the tests [`test/test_dlr.f90`](test/test_dlr.f90) (DLR
-construction, custom poles, IR ↔ DLR conversion) and
-[`test/test_minipole.f90`](test/test_minipole.f90) (independent DLR and
-MiniPole from Matsubara data).
+Worked tests are [`test/test_dlr.f90`](test/test_dlr.f90) (DLR construction,
+custom poles, IR ↔ DLR conversion) and
+[`test/test_dlr_independent.f90`](test/test_dlr_independent.f90) (independent
+DLR).
 
 ---
 
@@ -291,7 +288,7 @@ cd fortran
 export DYLD_LIBRARY_PATH=/opt/homebrew/opt/llvm/lib:$DYLD_LIBRARY_PATH  # macOS only
 
 # Generate bindings using uv (automatically uses the virtual environment)
-uv run script/generate_c_binding.py ../sparse-ir-capi/include/sparseir/sparseir.h
+uv run script/generate_c_binding.py ../sparse-gf-capi/include/sparseir/sparseir.h
 ```
 
 **Note:** If you're using `uv`, the `uv run` command automatically activates the virtual environment and uses the dependencies defined in `pyproject.toml`. If you're using `pip`, make sure to activate your virtual environment first.

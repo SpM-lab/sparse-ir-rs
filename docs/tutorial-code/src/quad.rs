@@ -8,7 +8,7 @@
 //! factor smooth is the caller's job — see the substitution the sparse
 //! sampling example uses to get rid of the semicircle's square-root edge.
 
-use sparse_ir::legendre;
+use sparse_gf::legendre;
 
 /// Integrates `f` over `[edges[0], edges[last]]` with an `order`-point
 /// Gauss-Legendre rule on each segment between consecutive edges.

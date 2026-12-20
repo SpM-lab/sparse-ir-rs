@@ -24,8 +24,8 @@
 use std::error::Error as StdError;
 
 use num_complex::Complex64;
-use sparse_ir_tutorial::dmft::Dmft;
-use sparse_ir_tutorial::{Table, output_path, provenance, write_table};
+use sparse_gf_tutorial::dmft::Dmft;
+use sparse_gf_tutorial::{Table, output_path, provenance, write_table};
 
 const EXAMPLE: &str = "dmft_ipt_scan";
 

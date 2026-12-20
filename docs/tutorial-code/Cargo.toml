@@ -2,18 +2,19 @@
 # able to pin its own dependencies (plotting helpers, FFT, ...) without moving
 # a single byte of the library's own Cargo.lock.
 [package]
-name = "sparse-ir-tutorial"
+name = "sparse-gf-tutorial"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 publish = false
-description = "Runnable examples for the sparse-ir Rust tutorial"
+description = "Runnable examples for the sparse-gf Rust tutorial"
 
 [workspace]
 
 [dependencies]
-sparse-ir = { path = "../../sparse-ir" }
+sparse-gf = { path = "../../sparse-gf" }
+sparse-gf-minipole = { path = "../../sparse-gf-minipole" }
 faer = "0.23"
 num-complex = "0.4"
 rustfft = "6"

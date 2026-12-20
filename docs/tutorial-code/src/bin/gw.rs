@@ -23,8 +23,8 @@
 use std::error::Error as StdError;
 
 use num_complex::Complex64;
-use sparse_ir::{Basis, Bosonic, Fermionic, FiniteTempBasis, LogisticKernel};
-use sparse_ir_tutorial::{
+use sparse_gf::{Basis, Bosonic, Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf_tutorial::{
     IrMesh, Table, evaluate_rows, output_path, provenance, semicircle_coefficients, write_table,
 };
 

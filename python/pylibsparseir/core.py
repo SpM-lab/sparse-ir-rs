@@ -41,11 +41,11 @@ __all__ = [
 def _find_library():
     """Find the SparseIR shared library."""
     if sys.platform == "darwin":
-        libname = "libsparse_ir_capi.dylib"
+        libname = "libsparse_gf_capi.dylib"
     elif sys.platform == "win32":
-        libname = "sparse_ir_capi.dll"
+        libname = "sparse_gf_capi.dll"
     else:
-        libname = "libsparse_ir_capi.so"
+        libname = "libsparse_gf_capi.so"
 
     # Try to find the library in common locations
     script_dir = os.path.dirname(os.path.abspath(__file__))
@@ -61,7 +61,7 @@ def _find_library():
     for _ in range(10):  # Limit search depth
         target_release = os.path.join(current, "target", "release")
         target_debug = os.path.join(current, "target", "debug")
-        if os.path.exists(os.path.join(current, "sparse-ir-capi")) or os.path.exists(os.path.join(current, "Cargo.toml")):
+        if os.path.exists(os.path.join(current, "sparse-gf-capi")) or os.path.exists(os.path.join(current, "Cargo.toml")):
             # Found workspace root
             search_paths.append(target_release)
             search_paths.append(target_debug)
@@ -415,7 +415,6 @@ def _normalize_type_string(type_str):
     normalized = normalized.replace('struct spir_sampling', 'spir_sampling')
     normalized = normalized.replace('struct spir_sve_result', 'spir_sve_result')
     normalized = normalized.replace('struct spir_gemm_backend', 'spir_gemm_backend')
-    normalized = normalized.replace('struct spir_pole_repr', 'spir_pole_repr')
     normalized = normalized.replace('struct spir_threadpool', 'spir_threadpool')
     normalized = normalized.replace('struct Complex64', 'c_double_complex')
     return normalized
@@ -431,7 +430,7 @@ def _setup_prototypes():
     from ctypes import c_int, c_double, c_int64, c_size_t, c_bool, POINTER, c_char_p
     from .ctypes_wrapper import (
         spir_kernel, spir_funcs, spir_basis, spir_sampling, spir_sve_result,
-        spir_gemm_backend, spir_pole_repr, spir_threadpool,
+        spir_gemm_backend, spir_threadpool,
     )
     # Use the c_double_complex from this module (core.py), not from ctypes_autogen
     # This ensures type consistency
@@ -445,7 +444,6 @@ def _setup_prototypes():
         'spir_basis': spir_basis, 'spir_sampling': spir_sampling,
         'spir_sve_result': spir_sve_result,
         'spir_gemm_backend': spir_gemm_backend,
-        'spir_pole_repr': spir_pole_repr,
         'spir_threadpool': spir_threadpool,
         'c_double_complex': c_double_complex,  # Use the one defined in this module
     }

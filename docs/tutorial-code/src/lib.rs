@@ -1,4 +1,4 @@
-//! Helpers shared by the runnable examples of the sparse-ir Rust tutorial.
+//! Helpers shared by the runnable examples of the sparse-gf Rust tutorial.
 //!
 //! Every example is a binary under `src/bin/`. A binary computes, writes its
 //! numbers to CSV under [`data_dir`], and prints nothing that a test needs to
@@ -82,20 +82,20 @@ pub fn provenance(example: &str) -> String {
     let mut line = String::new();
     write!(
         line,
-        "# example={example} sparse-ir={}",
-        sparse_ir_version()
+        "# example={example} sparse-gf={}",
+        sparse_gf_version()
     )
     .expect("writing to a String cannot fail");
     line
 }
 
-/// Version of the `sparse-ir` crate the examples were built against.
+/// Version of the `sparse-gf` crate the examples were built against.
 ///
 /// Read from the path dependency's manifest at build time, so a CSV always
 /// says which library produced it.
-pub fn sparse_ir_version() -> &'static str {
-    // `sparse-ir` does not export its version, and Cargo only sets
+pub fn sparse_gf_version() -> &'static str {
+    // `sparse-gf` does not export its version, and Cargo only sets
     // CARGO_PKG_VERSION for this crate, so read it from the dependency's
     // metadata that Cargo does expose.
-    env!("SPARSE_IR_VERSION")
+    env!("SPARSE_GF_VERSION")
 }

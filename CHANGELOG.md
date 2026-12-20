@@ -7,6 +7,17 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Changed
 
+- Crate family renamed to `sparse-gf*`.
+- `Mat`/`Mat3`, `mat!`, the `require_*` checks, the base `Error`/`ErrorKind`,
+  `fpu_check` and `parallel` moved from `sparse-gf-sve` to the new
+  `sparse-gf-base` crate; `sparse-gf-sve::Error` re-exports the base error.
+
+### Removed
+
+- `sparse-gf-minipole` stays in the workspace with `publish = false`: it is
+  no longer re-exported by `sparse-gf` and its C API symbols
+  (`spir_minipole_*`, `spir_pole_repr_*`) are removed.
+
 - Release builds no longer carry debug information: the workspace
   `[profile.release]` sets `debug = false` and `strip = "debuginfo"`. The Linux
   `libsparse_ir_capi.so` distributed by libsparseir_jll was 478.8 MB for that
@@ -22,13 +33,13 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `FiniteTempBasis::new` / `FiniteTempBasis::from_sve_result` return
   `Error::InvalidParameter` when given a different `beta` instead of silently
   rescaling the frequency window.
-- MiniPole's oscillatory contour quadrature (`sparse-ir-minipole`) now returns
+- MiniPole's oscillatory contour quadrature (`sparse-gf-minipole`) now returns
   `Error::DecompositionFailed` if doubling panels up to `MAX_PANELS` does not
   meet the target tolerance, instead of silently returning its last estimate.
 
 ### Fixed
 
-- Least-squares fitters (`sparse-ir-core`) now drop exact-zero singular values
+- Least-squares fitters (`sparse-gf-ir-core`) now drop exact-zero singular values
   and strip identically zero columns before the SVD, so fitting with a zero
   column or an all-zero matrix returns the finite minimum-norm solution
   (exact zero for zero columns) instead of `Inf`, `NaN`, or rounding-amplified
@@ -75,7 +86,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   Breaking for C callers that apply `sizeof` to these structs, hold a handle
   by value, or read a field of one; C code that only passes handles by
   pointer compiles unchanged. Breaking for Rust callers of the
-  `sparse-ir-capi` rlib: every `spir_*` function must now be called inside
+  `sparse-gf-capi` rlib: every `spir_*` function must now be called inside
   `unsafe` (from C nothing changes for calls). All function signatures,
   exported symbols, header path, and the function ABI are otherwise
   unchanged.

@@ -1,12 +1,13 @@
 [workspace]
 members = [
-    "sparse-ir-sve",
-    "sparse-ir",
-    "sparse-ir-core",
-    "sparse-ir-dlr",
-    "sparse-ir-minipole",
-    "sparse-ir-basis",
-    "sparse-ir-capi",
+    "sparse-gf-base",
+    "sparse-gf-sve",
+    "sparse-gf",
+    "sparse-gf-ir-core",
+    "sparse-gf-dlr",
+    "sparse-gf-minipole",
+    "sparse-gf-ir-basis",
+    "sparse-gf-capi",
 ]
 # The tutorial crate pins its own dependencies and must never move this
 # workspace's Cargo.lock, so it is a workspace of its own.
@@ -16,12 +17,13 @@ exclude = [
 resolver = "2"
 
 [workspace.dependencies]
-sparse-ir = { version = "=0.16.1", path = "sparse-ir" }
-sparse-ir-sve = { version = "=0.16.1", path = "sparse-ir-sve" }
-sparse-ir-core = { version = "=0.16.1", path = "sparse-ir-core" }
-sparse-ir-dlr = { version = "=0.16.1", path = "sparse-ir-dlr" }
-sparse-ir-minipole = { version = "=0.16.1", path = "sparse-ir-minipole" }
-sparse-ir-basis = { version = "=0.16.1", path = "sparse-ir-basis" }
+sparse-gf-base = { version = "=0.16.1", path = "sparse-gf-base" }
+sparse-gf = { version = "=0.16.1", path = "sparse-gf" }
+sparse-gf-sve = { version = "=0.16.1", path = "sparse-gf-sve" }
+sparse-gf-ir-core = { version = "=0.16.1", path = "sparse-gf-ir-core" }
+sparse-gf-dlr = { version = "=0.16.1", path = "sparse-gf-dlr" }
+sparse-gf-minipole = { version = "=0.16.1", path = "sparse-gf-minipole" }
+sparse-gf-ir-basis = { version = "=0.16.1", path = "sparse-gf-ir-basis" }
 faer = "0.24"
 faer-traits = "0.24"
 tenferro-tensor = "0.13"
@@ -52,8 +54,8 @@ rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/SpM-lab/sparse-ir-rs"
 authors = ["SparseIR Team"]
-description = "Rust implementation of SparseIR functionality"
-keywords = ["sparse-ir", "physics", "scientific-computing", "numerics"]
+description = "Sparse Green's-function representations: IR basis, DLR, and sparse sampling"
+keywords = ["sparse-gf", "physics", "scientific-computing", "numerics"]
 categories = ["science", "mathematics"]
 
 [workspace.lints.rust]
@@ -71,7 +73,7 @@ lto = true
 # Single codegen unit for better optimization
 codegen-units = 1
 # A release library carries no DWARF: it is never read at runtime, and it is what
-# made the Linux `libsparse_ir_capi.so` in libsparseir_jll 479 MB instead of 75 MB
+# made the Linux `libsparse_gf_capi.so` in libsparseir_jll 479 MB instead of 75 MB
 # (SpM-lab/sparse-ir-rs#422).  `strip` is a separate setting from `debug`, so a
 # downstream build that sets `CARGO_PROFILE_RELEASE_DEBUG` (the Yggdrasil recipe
 # did, to `line-tables-only`) cannot bring debug information back: this removes

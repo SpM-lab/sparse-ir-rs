@@ -24,7 +24,7 @@ def get_lib_extension():
 def get_lib_name():
     """Get the library name for the current platform."""
     ext = get_lib_extension()
-    return f"libsparse_ir_capi.{ext}"
+    return f"libsparse_gf_capi.{ext}"
 
 
 def clean_old_libraries(pylibsparseir_dir: Path, verbose: bool = True):
@@ -42,7 +42,7 @@ def clean_old_libraries(pylibsparseir_dir: Path, verbose: bool = True):
 def build_rust_library(workspace_root: Path, verbose: bool = True):
     """Build the Rust library using cargo."""
     if verbose:
-        print("Building sparse-ir-capi with cargo...", file=sys.stderr)
+        print("Building sparse-gf-capi with cargo...", file=sys.stderr)
 
     # Prepare environment with cargo in PATH
     env = os.environ.copy()
@@ -61,7 +61,7 @@ def build_rust_library(workspace_root: Path, verbose: bool = True):
 
     # Run cargo build --release
     result = subprocess.run(
-        ["cargo", "build", "--release", "-p", "sparse-ir-capi"],
+        ["cargo", "build", "--release", "-p", "sparse-gf-capi"],
         cwd=workspace_root,
         env=env,
         capture_output=not verbose,
@@ -98,7 +98,7 @@ def copy_library(workspace_root: Path, dest_dir: Path, verbose: bool = True):
 
 def copy_header(workspace_root: Path, dest_dir: Path, verbose: bool = True):
     """Copy the header file to the destination directory."""
-    src_path = workspace_root / "sparse-ir-capi" / "include" / "sparseir" / "sparseir.h"
+    src_path = workspace_root / "sparse-gf-capi" / "include" / "sparseir" / "sparseir.h"
     dest_path = dest_dir / "sparseir.h"
 
     if src_path.exists():

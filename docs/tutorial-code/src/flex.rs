@@ -13,7 +13,7 @@
 //! cutoff.
 
 use num_complex::Complex64;
-use sparse_ir::Error;
+use sparse_gf::Error;
 
 use crate::lattice::Lattice;
 use crate::mesh::evaluate_rows;

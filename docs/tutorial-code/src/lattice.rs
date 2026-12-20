@@ -5,7 +5,7 @@
 //! builds one [`Lattice`] and reuses it, and a scan over temperature can at
 //! least reuse the singular value expansion.
 
-use sparse_ir::{
+use sparse_gf::{
     Basis, Bosonic, Error, Fermionic, FiniteTempBasis, LogisticKernel, SVEResult, TworkType,
     compute_sve,
 };
@@ -39,8 +39,8 @@ pub struct Bases {
     mesh_b: IrMesh<Bosonic>,
     /// `u^F_l(0⁺)` and `u^B_l(0)`, the rows that turn a Matsubara sum into an
     /// evaluation. `+0.0` is read as `τ = 0⁺`; only `−0.0` would mean `0⁻`.
-    uf_at_zero: sparse_ir::Matrix<f64>,
-    ub_at_zero: sparse_ir::Matrix<f64>,
+    uf_at_zero: sparse_gf::Matrix<f64>,
+    ub_at_zero: sparse_gf::Matrix<f64>,
     /// The fermionic frequencies `ν_n = nπ/β` (reduced index `n`, odd) as
     /// plain numbers.
     nu: Vec<f64>,
@@ -126,12 +126,12 @@ impl Bases {
 
     /// `u^F_l(0⁺)`, the row that turns a fermionic Matsubara sum into one
     /// evaluation (the `τ → 0⁺` side of the jump at `τ = 0`).
-    pub fn uf_at_zero(&self) -> &sparse_ir::Matrix<f64> {
+    pub fn uf_at_zero(&self) -> &sparse_gf::Matrix<f64> {
         &self.uf_at_zero
     }
 
     /// `u^B_l(0)`, the same for a bosonic sum.
-    pub fn ub_at_zero(&self) -> &sparse_ir::Matrix<f64> {
+    pub fn ub_at_zero(&self) -> &sparse_gf::Matrix<f64> {
         &self.ub_at_zero
     }
 
@@ -217,11 +217,11 @@ impl Lattice {
         &self.bases
     }
 
-    pub fn uf_at_zero(&self) -> &sparse_ir::Matrix<f64> {
+    pub fn uf_at_zero(&self) -> &sparse_gf::Matrix<f64> {
         self.bases.uf_at_zero()
     }
 
-    pub fn ub_at_zero(&self) -> &sparse_ir::Matrix<f64> {
+    pub fn ub_at_zero(&self) -> &sparse_gf::Matrix<f64> {
         self.bases.ub_at_zero()
     }
 

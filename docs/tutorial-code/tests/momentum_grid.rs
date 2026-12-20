@@ -10,7 +10,7 @@
 use std::f64::consts::TAU;
 
 use num_complex::Complex64;
-use sparse_ir_tutorial::mesh::MomentumGrid;
+use sparse_gf_tutorial::mesh::MomentumGrid;
 
 const NK1: usize = 4;
 const NK2: usize = 6;

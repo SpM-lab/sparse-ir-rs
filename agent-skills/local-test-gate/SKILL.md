@@ -9,7 +9,7 @@ description: Use when running the local test layers of sparse-ir-rs — cargo, t
 
 sparse-ir-rs has five test layers. While iterating, run only the layer that can
 see your change; run the whole gate before pushing a branch that touches
-`sparse-ir-capi` or the C header.
+`sparse-gf-capi` or the C header.
 
 All commands are run from the workspace root.
 
@@ -18,9 +18,9 @@ All commands are run from the workspace root.
 | Layer | Command | Sees |
 |---|---|---|
 | Rust | `cargo test --all-targets --release --locked` | core + capi unit and integration tests |
-| Rust docs | `cargo test --workspace --exclude sparse-ir-capi --doc --release --locked` | doctests of the library crates |
-| system BLAS | `cargo test -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --all-targets --release --locked` | the alternative BLAS backend |
-| header sync | see below | `include/sparseir/sparseir.h` vs cbindgen and vs `assets/sparse_ir_capi.h` |
+| Rust docs | `cargo test --workspace --exclude sparse-gf-capi --doc --release --locked` | doctests of the library crates |
+| system BLAS | `cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked` | the alternative BLAS backend |
+| header sync | see below | `include/sparseir/sparseir.h` vs cbindgen and vs `assets/sparse_gf_capi.h` |
 | C++ | `cxx_tests/run_with_rust_capi.sh` | the C API through Catch2 |
 | Fortran | `fortran/test_with_rust_capi.sh --compiler=gfortran` | the C API through the Fortran bindings |
 | Python | `cd python && uv sync --locked -q && uv run pytest tests/ -q` | the C API through `pylibsparseir` (ctypes) |
@@ -28,10 +28,10 @@ All commands are run from the workspace root.
 Header sync (cbindgen 0.29.2, the version CI pins):
 
 ```bash
-cd sparse-ir-capi
+cd sparse-gf-capi
 cbindgen --config cbindgen.toml --cpp-compat --output /tmp/sparseir.h .
 diff include/sparseir/sparseir.h /tmp/sparseir.h
-diff include/sparseir/sparseir.h assets/sparse_ir_capi.h
+diff include/sparseir/sparseir.h assets/sparse_gf_capi.h
 ```
 
 A status-code or doc change must leave a comment-only diff here. Regenerate and
@@ -41,7 +41,7 @@ The same CI job regenerates the Fortran and Python declarations from the header
 and fails on a diff (#294):
 
 ```bash
-(cd fortran && uv run script/generate_c_binding.py ../sparse-ir-capi/include/sparseir/sparseir.h)
+(cd fortran && uv run script/generate_c_binding.py ../sparse-gf-capi/include/sparseir/sparseir.h)
 uv run --no-project --with libclang python python/tools/gen_ctypes.py
 git diff --exit-code -- fortran/src/_cbinding.inc fortran/src/_cbinding_public.inc python/pylibsparseir/ctypes_autogen.py
 ```

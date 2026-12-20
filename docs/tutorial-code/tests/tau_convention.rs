@@ -20,8 +20,8 @@
 //! basis functions at `β − τ`, which needs no convention at all as long as
 //! `β − τ` stays inside `[0, β]`.
 
-use sparse_ir::{Bosonic, Fermionic, FiniteTempBasis, LogisticKernel, StatisticsType, TauSampling};
-use sparse_ir_tutorial::mesh::{reverse_tau_rows, tau_reversal};
+use sparse_gf::{Bosonic, Fermionic, FiniteTempBasis, LogisticKernel, StatisticsType, TauSampling};
+use sparse_gf_tutorial::mesh::{reverse_tau_rows, tau_reversal};
 
 const BETA: f64 = 10.0;
 const WMAX: f64 = 1.0;

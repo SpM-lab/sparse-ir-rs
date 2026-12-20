@@ -22,7 +22,7 @@ comparing numbers with another library.
 
 ## Three representations, one accuracy parameter
 
-`sparse-ir` provides three compact representations of a Green's function. Each
+`sparse-gf` provides three compact representations of a Green's function. Each
 is built from \\(\beta\\), \\(\omega_\mathrm{max}\\) and an accuracy
 \\(\varepsilon\\), but \\(\varepsilon\\) means something different for each:
 
@@ -44,7 +44,7 @@ Green's functions are functions of \\(\tau \in [0, \beta)\\), and that is the
 domain the basis functions \\(u_l(\tau)\\) are defined on.
 
 The *sampling* times, however, are reported on the symmetric interval
-\\([-\beta/2, \beta/2]\\). `sparse-ir` picks them as the roots of the first
+\\([-\beta/2, \beta/2]\\). `sparse-gf` picks them as the roots of the first
 discarded basis function \\(u_L\\) and then folds each one that landed beyond
 \\(\beta/2\\) down by \\(\beta\\), which for a fermionic function means flipping
 its sign as well:
@@ -66,7 +66,7 @@ A basis is fermionic or bosonic, and which one it is shows up in the type, not
 in a runtime flag:
 
 ```rust
-use sparse_ir::{Fermionic, FiniteTempBasis, LogisticKernel};
+use sparse_gf::{Fermionic, FiniteTempBasis, LogisticKernel};
 
 let (beta, wmax, eps) = (10.0, 1.0, 1e-10);
 let kernel = LogisticKernel::new(beta * wmax).unwrap();
@@ -93,7 +93,7 @@ is therefore `FermionicFreq::new(1)`, and a fermionic `n = 0` or a bosonic
 `n = 1` is rejected:
 
 ```rust
-use sparse_ir::{BosonicFreq, FermionicFreq};
+use sparse_gf::{BosonicFreq, FermionicFreq};
 use std::f64::consts::PI;
 
 let beta = 10.0;
@@ -122,7 +122,7 @@ fermionic and a bosonic basis for the same \\(\Lambda\\), compute the expansion
 once and build both bases from it with `FiniteTempBasis::from_sve_result`:
 
 ```rust
-use sparse_ir::{compute_sve, Bosonic, Fermionic, FiniteTempBasis, LogisticKernel, TworkType};
+use sparse_gf::{compute_sve, Bosonic, Fermionic, FiniteTempBasis, LogisticKernel, TworkType};
 
 let (beta, wmax, eps) = (10.0, 1.0, 1e-10);
 let kernel = LogisticKernel::new(beta * wmax).unwrap();

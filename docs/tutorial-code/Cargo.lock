@@ -1457,30 +1457,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9395f0f0eee849a9b707b2f06bb92a6a422090e2123bb2ef8e87a0e61892a8e"
 
 [[package]]
-name = "sparse-ir"
+name = "sparse-gf"
 version = "0.16.1"
 dependencies = [
- "sparse-ir-basis",
- "sparse-ir-core",
- "sparse-ir-dlr",
- "sparse-ir-minipole",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-basis",
+ "sparse-gf-ir-core",
 ]
 
 [[package]]
-name = "sparse-ir-basis"
+name = "sparse-gf-base"
+version = "0.16.1"
+dependencies = [
+ "num-traits",
+ "once_cell",
+ "thiserror 1.0.69",
+ "threadteam",
+]
+
+[[package]]
+name = "sparse-gf-dlr"
+version = "0.16.1"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "sparse-gf-ir-core",
+ "tenferro-tensor",
+]
+
+[[package]]
+name = "sparse-gf-ir-basis"
 version = "0.16.1"
 dependencies = [
  "nalgebra",
  "num-complex",
  "num-traits",
- "sparse-ir-core",
- "sparse-ir-dlr",
- "sparse-ir-sve",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-core",
+ "sparse-gf-sve",
  "tenferro-tensor",
 ]
 
 [[package]]
-name = "sparse-ir-core"
+name = "sparse-gf-ir-core"
 version = "0.16.1"
 dependencies = [
  "bytemuck",
@@ -1491,7 +1510,8 @@ dependencies = [
  "num-traits",
  "once_cell",
  "pkg-config",
- "sparse-ir-sve",
+ "sparse-gf-base",
+ "sparse-gf-sve",
  "tenferro-cpu",
  "tenferro-linalg",
  "tenferro-tensor",
@@ -1499,29 +1519,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "sparse-ir-dlr"
+name = "sparse-gf-minipole"
 version = "0.16.1"
 dependencies = [
  "num-complex",
- "num-traits",
- "sparse-ir-core",
- "tenferro-tensor",
-]
-
-[[package]]
-name = "sparse-ir-minipole"
-version = "0.16.1"
-dependencies = [
- "num-complex",
- "sparse-ir-core",
- "sparse-ir-dlr",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-core",
  "tenferro-cpu",
  "tenferro-linalg",
  "tenferro-tensor",
 ]
 
 [[package]]
-name = "sparse-ir-sve"
+name = "sparse-gf-sve"
 version = "0.16.1"
 dependencies = [
  "libm",
@@ -1530,19 +1540,21 @@ dependencies = [
  "num-traits",
  "once_cell",
  "simba",
+ "sparse-gf-base",
  "thiserror 1.0.69",
  "threadteam",
  "xprec",
 ]
 
 [[package]]
-name = "sparse-ir-tutorial"
+name = "sparse-gf-tutorial"
 version = "0.0.0"
 dependencies = [
  "faer 0.23.2",
  "num-complex",
  "rustfft",
- "sparse-ir",
+ "sparse-gf",
+ "sparse-gf-minipole",
 ]
 
 [[package]]

@@ -40,16 +40,16 @@ export CARGO_BUILD_JOBS=2
 if [[ "${target}" == *mingw* ]]; then
     export RUSTFLAGS="-C target-feature=+fma -C link-arg=-L${libdir} -C link-arg=-lblastrampoline-5"
     cargo build --release --features system-blas,bundled-libm
-    install -D -m 755 "target/${rust_target}/release/sparse_ir_capi.${dlext}" \
-        "${libdir}/libsparse_ir_capi.${dlext}"
+    install -D -m 755 "target/${rust_target}/release/sparse_gf_capi.${dlext}" \
+        "${libdir}/libsparse_gf_capi.${dlext}"
 else
     export RUSTFLAGS="-C target-feature=+fma -C link-arg=-lblastrampoline"
     cargo build --release --features system-blas,bundled-libm
-    install -D -m 755 "target/${rust_target}/release/libsparse_ir_capi.${dlext}" \
-        "${libdir}/libsparse_ir_capi.${dlext}"
+    install -D -m 755 "target/${rust_target}/release/libsparse_gf_capi.${dlext}" \
+        "${libdir}/libsparse_gf_capi.${dlext}"
 fi
 
-cp sparse-ir-capi/include/sparseir/sparseir.h ${includedir}
+cp sparse-gf-capi/include/sparseir/sparseir.h ${includedir}
 """
 
 # Install a newer SDK containing the libc++ atomic symbols required by spindle.
@@ -72,7 +72,7 @@ filter!(p -> !(arch(p) == "i686"), platforms)
 filter!(p -> !(arch(p) == "riscv64"), platforms)
 
 products = [
-    LibraryProduct("libsparse_ir_capi", :libsparseir),
+    LibraryProduct("libsparse_gf_capi", :libsparseir),
 ]
 
 dependencies = [

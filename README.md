@@ -1,12 +1,14 @@
-SparseIR Rust Workspace
-=======================
+sparse-gf: sparse Green's-function (GF) representations in Rust
+==================================================================
 
-[![sparse-ir](https://img.shields.io/crates/v/sparse-ir.svg?label=sparse-ir)](https://crates.io/crates/sparse-ir)
-[![sparse-ir-capi](https://img.shields.io/crates/v/sparse-ir-capi.svg?label=sparse-ir-capi)](https://crates.io/crates/sparse-ir-capi)
-[![docs.rs sparse-ir](https://docs.rs/sparse-ir/badge.svg)](https://docs.rs/sparse-ir)
-[![docs.rs sparse-ir-capi](https://docs.rs/sparse-ir-capi/badge.svg)](https://docs.rs/sparse-ir-capi)
+> The `sparse-ir*` crates are succeeded by `sparse-gf*`.
 
-Rust implementation of the intermediate representation (IR), the discrete Lehmann representation (DLR, built with or without an IR basis), ESPRIT/MiniPole, and sparse sampling for imaginary-time Green's functions. All of these are in the current release on crates.io.
+[![sparse-gf](https://img.shields.io/crates/v/sparse-gf.svg?label=sparse-gf)](https://crates.io/crates/sparse-gf)
+[![sparse-gf-capi](https://img.shields.io/crates/v/sparse-gf-capi.svg?label=sparse-gf-capi)](https://crates.io/crates/sparse-gf-capi)
+[![docs.rs sparse-gf](https://docs.rs/sparse-gf/badge.svg)](https://docs.rs/sparse-gf)
+[![docs.rs sparse-gf-capi](https://docs.rs/sparse-gf-capi/badge.svg)](https://docs.rs/sparse-gf-capi)
+
+Rust implementation of the intermediate representation (IR), the discrete Lehmann representation (DLR, built with or without an IR basis), and sparse sampling for imaginary-time Green's functions. The separate `sparse-gf-minipole` crate provides ESPRIT and MiniPole in the workspace only and is not published.
 
 Most end users should start from the ecosystem documentation / tutorials and use the full-featured Python/Julia libraries; this workspace focuses on Rust crates and low-level bindings.
 
@@ -20,12 +22,12 @@ Part of the [sparse-ir ecosystem](https://spm-lab.github.io/sparse-ir-doc/), mai
 |----------|-------------|
 | **[Rust Tutorials](https://spm-lab.github.io/sparse-ir-rs/)** | Sparse sampling, IR/DLR transformations, MiniPole, and applied examples |
 | **[MiniPole](https://spm-lab.github.io/sparse-ir-rs/tutorials/minipole.html)** | A few complex poles from Matsubara data (ESPRIT); entry points and contour choice |
-| **[Current Rust API](https://spm-lab.github.io/sparse-ir-rs/api/sparse_ir/index.html)** | API documentation built from `main` |
+| **[Current Rust API](https://spm-lab.github.io/sparse-ir-rs/api/sparse_gf/index.html)** | API documentation built from `main` |
 | **[Ecosystem Documentation](https://spm-lab.github.io/sparse-ir-doc/)** | Theory and usage across languages |
 | **[IR, DLR and MiniPole: history and comparison](https://spm-lab.github.io/sparse-ir-doc/src/history_comparison.html)** | How the three representations are related and when to use which |
 | **[Python/Julia Tutorials](https://spm-lab.github.io/sparse-ir-tutorial/)** | Interactive tutorials with Jupyter notebooks |
-| **[Rust API: sparse-ir (docs.rs)](https://docs.rs/sparse-ir)** | Core Rust crate API documentation |
-| **[Rust API: sparse-ir-capi (docs.rs)](https://docs.rs/sparse-ir-capi)** | C-API Rust crate API documentation |
+| **[Rust API: sparse-gf (docs.rs)](https://docs.rs/sparse-gf)** | Core Rust crate API documentation |
+| **[Rust API: sparse-gf-capi (docs.rs)](https://docs.rs/sparse-gf-capi)** | C-API Rust crate API documentation |
 | **[llms.txt](https://spm-lab.github.io/sparse-ir-rs/llms.txt)** | Compact index for coding agents and LLM-based tools: conventions and where to read next |
 
 The Rust guide is written against the current release on crates.io (its
@@ -57,10 +59,10 @@ uv run --project docs/plotting python docs/plotting/minipole_plot.py
 
   ```toml
   [dependencies]
-  sparse-ir = "0.16.1"
+  sparse-gf = "0.16.1"
   ```
 
-  The [installation guide](https://spm-lab.github.io/sparse-ir-rs/getting-started/installation.html) covers the optional `system-blas` feature and the Git dependency on `main`; the [`sparse-ir` README](sparse-ir/README.md) has fit/evaluate and DLR examples.
+  The [installation guide](https://spm-lab.github.io/sparse-ir-rs/getting-started/installation.html) covers the optional `system-blas` feature and the Git dependency on `main`; the [`sparse-gf` README](sparse-gf/README.md) has fit/evaluate and DLR examples.
 - From a checkout, run the round-trip example (DLR/IR/sampling):
 
 ```bash
@@ -73,25 +75,26 @@ Rust users typically depend on the crates below. Users of other languages typica
 
 ### Rust crates
 
-- **`sparse-ir`** — Rust implementation of the IR basis, DLR, MiniPole and sampling ([README](sparse-ir/README.md), [docs.rs](https://docs.rs/sparse-ir)). It re-exports the crates it is made of; all of them are published on crates.io and can also be used on their own:
-  - [`sparse-ir-sve`](sparse-ir-sve/README.md) — the singular value expansion of integral kernels (with the ACA-accelerated truncated SVD), usable on its own for other kernels
-  - [`sparse-ir-core`](sparse-ir-core/README.md) — statistics, errors, GEMM, fitters, the `Basis` trait and sparse sampling
-  - [`sparse-ir-dlr`](sparse-ir-dlr/README.md) — the discrete Lehmann representation (no IR basis needed)
-  - [`sparse-ir-minipole`](sparse-ir-minipole/README.md) — ESPRIT and minimal pole representations
-  - [`sparse-ir-basis`](sparse-ir-basis/README.md) — the physical kernels and the IR basis
-- **`sparse-ir-capi`** — Rust crate providing a C-compatible API (shared library + C header) ([README](sparse-ir-capi/README.md), [docs.rs](https://docs.rs/sparse-ir-capi))
+- **`sparse-gf`** — Rust implementation of the IR basis, DLR and sparse sampling ([README](sparse-gf/README.md), [docs.rs](https://docs.rs/sparse-gf)). It re-exports the crates it is made of; they are published on crates.io and can also be used on their own:
+  - [`sparse-gf-base`](sparse-gf-base/README.md) — dense containers, parameter checks, base error type, FPU guard and parallel helpers
+  - [`sparse-gf-sve`](sparse-gf-sve/README.md) — the singular value expansion of integral kernels (with the ACA-accelerated truncated SVD), usable on its own for other kernels
+  - [`sparse-gf-ir-core`](sparse-gf-ir-core/README.md) — statistics, errors, GEMM, fitters, the `Basis` trait and sparse sampling
+  - [`sparse-gf-dlr`](sparse-gf-dlr/README.md) — the discrete Lehmann representation (no IR basis needed)
+  - [`sparse-gf-ir-basis`](sparse-gf-ir-basis/README.md) — the physical kernels and the IR basis
+- [`sparse-gf-minipole`](sparse-gf-minipole/README.md) — ESPRIT and minimal pole representations (workspace only, `publish = false`; not re-exported by the facade or exposed in the C API)
+- **`sparse-gf-capi`** — Rust crate providing a C-compatible API (shared library + C header) ([README](sparse-gf-capi/README.md), [docs.rs](https://docs.rs/sparse-gf-capi))
 
 ### Bindings (other languages)
 
 | Language | Component | Notes |
 |----------|----------|-------|
-| **C/C++** | `sparse-ir-capi` | C-compatible shared library ([README](sparse-ir-capi/README.md), [docs.rs](https://docs.rs/sparse-ir-capi)) |
+| **C/C++** | `sparse-gf-capi` | C-compatible shared library ([README](sparse-gf-capi/README.md), [docs.rs](https://docs.rs/sparse-gf-capi)) |
 | **Fortran** | `fortran/` | Bindings via C-API ([README](fortran/README.md)) |
 | **Python** | `pylibsparseir` | Thin wrapper for the C-API (not user-facing) ([README](python/README.md)) |
 
 ## Full-featured wrappers (external)
 
-Note: the name **sparse-ir** is used both for the Rust crate (`sparse-ir`) and the full-featured Python project below.
+The Rust crate is now **`sparse-gf`**; the full-featured Python project below keeps the name **`sparse-ir`**.
 
 | Project | Language | Notes |
 |---------|----------|-------|
@@ -104,8 +107,8 @@ Note: the name **sparse-ir** is used both for the Rust crate (`sparse-ir`) and t
 
 | Example | Description |
 |---------|-------------|
-| [`sparse-ir/examples/roundtrip.rs`](sparse-ir/examples/roundtrip.rs) | Complete DLR/IR/sampling cycle with round-trip tests |
-| [`sparse-ir/README.md`](sparse-ir/README.md) | IR fit/evaluate and DLR quick starts, compiled as doctests |
+| [`sparse-gf/examples/roundtrip.rs`](sparse-gf/examples/roundtrip.rs) | Complete DLR/IR/sampling cycle with round-trip tests |
+| [`sparse-gf/README.md`](sparse-gf/README.md) | IR fit/evaluate and DLR quick starts, compiled as doctests |
 
 ### Fortran examples
 
@@ -122,7 +125,7 @@ Note: the name **sparse-ir** is used both for the Rust crate (`sparse-ir`) and t
 
 ## References
 
-- **sparse-ir: optimal compression and sparse sampling of many-body propagators**  
+- **sparse-ir: optimal compression and sparse sampling of many-body propagators**
   Markus Wallerberger, Samuel Badr, Shintaro Hoshino, Fumiya Kakizawa, Takashi Koretsune, Yuki Nagai, Kosuke Nogaki, Takuya Nomoto, Hitoshi Mori, Junya Otsuki, Soshun Ozaki, Rihito Sakurai, Constanze Vogel, Niklas Witt, Kazuyoshi Yoshimi, Hiroshi Shinaoka  
   [arXiv:2206.11762](https://arxiv.org/abs/2206.11762) | [SoftwareX 21, 101266 (2023)](https://doi.org/10.1016/j.softx.2022.101266)
 
@@ -136,8 +139,8 @@ This workspace is dual-licensed under the terms of the MIT license and the Apach
 
 Some components incorporate third-party code:
 
-- the `col_piv_qr` module in the `sparse-ir-sve` crate is based on nalgebra (Apache-2.0); see [`sparse-ir-sve/LICENSE-THIRD-PARTY`](sparse-ir-sve/LICENSE-THIRD-PARTY);
-- the ESPRIT and MiniPole code in the `sparse-ir-minipole` crate is a port of [MiniPole](https://github.com/Green-Phys/MiniPole) (MIT); see [`sparse-ir-minipole/LICENSE-THIRD-PARTY`](sparse-ir-minipole/LICENSE-THIRD-PARTY).
+- the `col_piv_qr` module in the `sparse-gf-sve` crate is based on nalgebra (Apache-2.0); see [`sparse-gf-sve/LICENSE-THIRD-PARTY`](sparse-gf-sve/LICENSE-THIRD-PARTY);
+- the ESPRIT and MiniPole code in the `sparse-gf-minipole` crate is a port of [MiniPole](https://github.com/Green-Phys/MiniPole) (MIT); see [`sparse-gf-minipole/LICENSE-THIRD-PARTY`](sparse-gf-minipole/LICENSE-THIRD-PARTY).
 
 ---
 
@@ -147,15 +150,16 @@ Some components incorporate third-party code:
 
 ```
 sparse-ir-rs/
-├── sparse-ir/           # Rust library facade (crates.io: sparse-ir): re-exports
+├── sparse-gf/           # Rust library facade (crates.io: sparse-gf): re-exports
 │   ├── examples/        # Rust examples
 │   └── tests/           # Integration tests
-├── sparse-ir-core/      # Statistics, errors, GEMM, fitters, Basis trait, sampling
-├── sparse-ir-sve/       # Singular value expansion (kernel traits, TSVD, ACA; no concrete kernel)
-├── sparse-ir-dlr/       # Discrete Lehmann representation
-├── sparse-ir-minipole/  # ESPRIT and minimal pole representations
-├── sparse-ir-basis/     # Physical kernels, IR basis
-├── sparse-ir-capi/      # C-compatible API (shared library)
+├── sparse-gf-base/      # Dense containers, checks, base errors, FPU guard, parallel helpers
+├── sparse-gf-ir-core/      # Statistics, errors, GEMM, fitters, Basis trait, sampling
+├── sparse-gf-sve/       # Singular value expansion (kernel traits, TSVD, ACA; no concrete kernel)
+├── sparse-gf-dlr/       # Discrete Lehmann representation
+├── sparse-gf-minipole/  # ESPRIT and minimal pole representations
+├── sparse-gf-ir-basis/     # Physical kernels, IR basis
+├── sparse-gf-capi/      # C-compatible API (shared library)
 ├── python/              # Python thin wrapper (pylibsparseir)
 │   ├── pylibsparseir/   # ctypes bindings to C-API
 │   └── tests/           # Python tests
@@ -207,10 +211,10 @@ RUSTFLAGS="-C target-cpu=native" cargo build --release
 The default build uses the pure-Rust `faer` backend for matrix–matrix products.  
 Faer is reasonably fast, but usually considerably slower than an optimized BLAS implementation.
 
-To enable system BLAS (LP64) for the Rust `sparse-ir` crate at compile time, use:
+To enable system BLAS (LP64) for the Rust `sparse-gf` crate at compile time, use:
 
 ```bash
-cargo build -p sparse-ir --features system-blas   # forwards to sparse-ir-core/system-blas
+cargo build -p sparse-gf --features system-blas   # forwards to sparse-gf-ir-core/system-blas
 ```
 
 With `system-blas`, the default GEMM backend becomes BLAS at compile time. Regardless of the feature, arbitrary BLAS function pointers (LP64/ILP64) can be injected at runtime via the C API or the internal GEMM dispatcher.
@@ -221,7 +225,7 @@ With `system-blas`, the default GEMM backend becomes BLAS at compile time. Regar
 
 ```bash
 cargo test --all-targets --release   # recommended for speed
-cargo test --workspace --exclude sparse-ir-capi --doc --release   # doctests (not included in --all-targets)
+cargo test --workspace --exclude sparse-gf-capi --doc --release   # doctests (not included in --all-targets)
 ```
 
 #### C++ integration tests
@@ -269,7 +273,7 @@ python3 check_version.py
 This script reads the canonical version from `[workspace.package]` in `Cargo.toml` and
 
 - fails if the Python bindings version (`python/pyproject.toml`) doesn't match;
-- fails if a `sparse-ir` / `sparse-ir-capi` dependency snippet in a README (`README.md` or `*/README.md`, e.g. the install snippets in [`sparse-ir/README.md`](sparse-ir/README.md)) pins a different version (placeholders such as `X.Y.Z` are ignored);
+- fails if a `sparse-gf` / `sparse-gf-capi` dependency snippet in a README (`README.md` or `*/README.md`, e.g. the install snippets in [`sparse-gf/README.md`](sparse-gf/README.md)) pins a different version (placeholders such as `X.Y.Z` are ignored);
 - warns if the Julia version (`julia/build_tarballs.jl`) doesn't match, because it is updated only after the crates are published.
 
 #### Releasing a new version
@@ -284,16 +288,16 @@ The release process is done in **two stages** because Julia bindings depend on t
    version = "X.Y.Z"  # Update this
    
    [workspace.dependencies]
-   sparse-ir = { version = "=X.Y.Z", path = "sparse-ir" }
-   sparse-ir-sve = { version = "=X.Y.Z", path = "sparse-ir-sve" }
-   sparse-ir-core = { version = "=X.Y.Z", path = "sparse-ir-core" }
-   sparse-ir-dlr = { version = "=X.Y.Z", path = "sparse-ir-dlr" }
-   sparse-ir-minipole = { version = "=X.Y.Z", path = "sparse-ir-minipole" }
-   sparse-ir-basis = { version = "=X.Y.Z", path = "sparse-ir-basis" }
+   sparse-gf = { version = "=X.Y.Z", path = "sparse-gf" }
+   sparse-gf-base = { version = "=X.Y.Z", path = "sparse-gf-base" }
+   sparse-gf-sve = { version = "=X.Y.Z", path = "sparse-gf-sve" }
+   sparse-gf-ir-core = { version = "=X.Y.Z", path = "sparse-gf-ir-core" }
+   sparse-gf-dlr = { version = "=X.Y.Z", path = "sparse-gf-dlr" }
+   sparse-gf-ir-basis = { version = "=X.Y.Z", path = "sparse-gf-ir-basis" }
    ```
    The crates of the workspace require each other at exactly the same
    version (`=`): they are released together, and the items they share
-   through `sparse_ir_sve::unstable` are outside semver.
+   through `sparse_gf_sve::unstable` are outside semver.
 
 2. Update the Python bindings version in `python/pyproject.toml`:
    ```toml
@@ -301,34 +305,34 @@ The release process is done in **two stages** because Julia bindings depend on t
    version = "X.Y.Z"  # Update this
    ```
 
-3. Update the install snippets in `sparse-ir/README.md` (`sparse-ir = "X.Y.Z"` and
-   `sparse-ir = { version = "X.Y.Z", features = ["system-blas"] }`) and the quick start of the
+3. Update the install snippets in `sparse-gf/README.md` (`sparse-gf = "X.Y.Z"` and
+   `sparse-gf = { version = "X.Y.Z", features = ["system-blas"] }`) and the quick start of the
    root `README.md`, and the snippets in `docs/book/src/getting-started/installation.md`. The
    crate README is packaged with the crate and rendered on crates.io, so `check_version.py` fails
    until they all match. Also update the prose that names the release the docs are written
-   against ("the 0.N release") in `README.md`, `sparse-ir/README.md`, the sub-crate READMEs
+   against ("the 0.N release") in `README.md`, `sparse-gf/README.md`, the sub-crate READMEs
    and `installation.md`; `check_version.py` does not check it.
 
    Regenerate the lock files: `cargo update -w`, `(cd python && uv lock)`, and
-   `(cd docs/tutorial-code && cargo update -p sparse-ir)` (check that only the workspace crates
+   `(cd docs/tutorial-code && cargo update -p sparse-gf)` (check that only the workspace crates
    moved).
 
 4. Verify version consistency and test publishing (dry run):
    ```bash
    python3 check_version.py
-   cargo publish -p sparse-ir-sve --dry-run
+   cargo publish -p sparse-gf-sve --dry-run
    ```
 
-   The library crates depend on each other (`sparse-ir-sve` <- `sparse-ir-core` <- `sparse-ir-dlr`
-   <- `sparse-ir-minipole`, `sparse-ir-basis` <- `sparse-ir` <- `sparse-ir-capi`), so the registry
+   The library crates depend on each other (`sparse-gf-base` <- `sparse-gf-sve` <- `sparse-gf-ir-core` <- `sparse-gf-dlr`
+   <- `sparse-gf-ir-basis` <- `sparse-gf` <- `sparse-gf-capi`), so the registry
    verification of each one only succeeds after the version it depends on is visible on crates.io;
-   only `sparse-ir-sve` can be dry-run first. The manual release workflow publishes them in that
+   only `sparse-gf-sve` can be dry-run first. The manual release workflow publishes them in that
    order and waits for each one.
 
 5. Create a PR for the version bump:
    ```bash
    git checkout -b release/vX.Y.Z
-   git add Cargo.toml Cargo.lock python/pyproject.toml python/uv.lock README.md sparse-ir*/README.md \
+   git add Cargo.toml Cargo.lock python/pyproject.toml python/uv.lock README.md sparse-gf*/README.md \
      docs/book/src/getting-started/installation.md docs/tutorial-code/Cargo.lock
    git commit -m "chore: bump version to X.Y.Z"
    git push origin release/vX.Y.Z
@@ -349,8 +353,8 @@ The release process is done in **two stages** because Julia bindings depend on t
    gh run watch "$RUN_ID"
    ```
 
-   The workflow publishes `sparse-ir-sve`, `sparse-ir-core`, `sparse-ir-dlr`, `sparse-ir-minipole`,
-   `sparse-ir-basis`, `sparse-ir`, and `sparse-ir-capi` in dependency order,
+   The workflow publishes `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
+   `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in dependency order,
    waiting for registry visibility before proceeding. Only then does it push `vX.Y.Z`.
 
 8. The manual Rust release workflow updates the `libsparseir` Yggdrasil branch from the new release tag. After that workflow succeeds, dispatch the standalone PyPI workflow from the release tag. The upload job is defined directly in this workflow because PyPI Trusted Publishing does not support reusable workflow jobs:

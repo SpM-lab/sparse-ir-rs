@@ -5,8 +5,8 @@
 //! picture, so it is worth pinning before any example depends on it.
 
 use num_complex::Complex64;
-use sparse_ir::{Fermionic, FiniteTempBasis, LogisticKernel, MatsubaraSampling, TauSampling};
-use sparse_ir_tutorial::mesh::IrMesh;
+use sparse_gf::{Fermionic, FiniteTempBasis, LogisticKernel, MatsubaraSampling, TauSampling};
+use sparse_gf_tutorial::mesh::IrMesh;
 
 const BETA: f64 = 20.0;
 const WMAX: f64 = 2.0;

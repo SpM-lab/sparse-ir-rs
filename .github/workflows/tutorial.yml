@@ -98,19 +98,19 @@ jobs:
         working-directory: docs/tutorial-code
         run: |
           # A cache that restores but does not actually save a rebuild is worse
-          # than no cache: it hides the cost. Fail loudly if sparse-ir is not
+          # than no cache: it hides the cost. Fail loudly if sparse-gf is not
           # among the artifacts after a build.
           #
           # A path dependency with a single version gets no metadata hash, so
-          # the file is plain libsparse_ir.rlib; a hashed name is still valid.
-          # libsparse_ir_tutorial-*.rlib must not count, which is why the two
-          # patterns are spelled out rather than globbed as libsparse_ir*.
+          # the file is plain libsparse_gf.rlib; a hashed name is still valid.
+          # libsparse_gf_tutorial-*.rlib must not count, which is why the two
+          # patterns are spelled out rather than globbed as libsparse_gf*.
           #
           # The rlib is searched for under target/ci rather than in
           # target/ci/deps: since Rust 1.100 the build directory keeps it in
-          # target/ci/build/sparse-ir/<hash>/out, and there is no deps.
-          if [ -z "$(find target/ci \( -name libsparse_ir.rlib -o -name 'libsparse_ir-*.rlib' \) -print -quit 2>/dev/null)" ]; then
-            echo "::error::the tutorial build produced no sparse-ir rlib"
+          # target/ci/build/sparse-gf/<hash>/out, and there is no deps.
+          if [ -z "$(find target/ci \( -name libsparse_gf.rlib -o -name 'libsparse_gf-*.rlib' \) -print -quit 2>/dev/null)" ]; then
+            echo "::error::the tutorial build produced no sparse-gf rlib"
             exit 1
           fi
 
@@ -200,7 +200,7 @@ jobs:
           $RUN_URL
 
           The examples are checked against committed reference values, so a
-          failure here is either a change in the numerics of sparse-ir or a
+          failure here is either a change in the numerics of sparse-gf or a
           change in the examples themselves.
           EOF
           )

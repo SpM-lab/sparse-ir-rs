@@ -29,9 +29,9 @@
 
 **Step 3: Publish crates in order**
 
-- Publish `sparse-ir` first.
+- Publish `sparse-gf` first.
 - Poll crates.io until the just-published version becomes visible.
-- Publish `sparse-ir-capi` second.
+- Publish `sparse-gf-capi` second.
 
 **Step 4: Tag only after publish succeeds**
 

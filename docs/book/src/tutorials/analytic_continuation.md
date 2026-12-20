@@ -205,7 +205,7 @@ numbers; the header of `noise.csv` says where the draws came from.
 
 ## Key API pieces
 
-From `sparse-ir`:
+From `sparse-gf`:
 
 | What you want | What to call |
 | --- | --- |
@@ -215,7 +215,7 @@ From `sparse-ir`:
 | one \\(v_l\\) as a polynomial | `basis.v()[l].evaluate(omega)` |
 | the degree to integrate exactly | `basis.v().polyorder()` |
 
-From the tutorial crate (`sparse_ir_tutorial`, not part of the library):
+From the tutorial crate (`sparse_gf_tutorial`, not part of the library):
 
 | What you want | What to call |
 | --- | --- |

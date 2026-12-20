@@ -1554,16 +1554,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
-name = "sparse-ir"
+name = "sparse-gf"
 version = "0.16.1"
 dependencies = [
  "cargo-husky",
  "num-complex",
  "num-traits",
- "sparse-ir-basis",
- "sparse-ir-core",
- "sparse-ir-dlr",
- "sparse-ir-minipole",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-basis",
+ "sparse-gf-ir-core",
  "tenferro-cpu",
  "tenferro-einsum",
  "tenferro-linalg",
@@ -1571,24 +1570,17 @@ dependencies = [
 ]
 
 [[package]]
-name = "sparse-ir-basis"
+name = "sparse-gf-base"
 version = "0.16.1"
 dependencies = [
- "approx",
- "dashu-base",
- "dashu-float",
- "nalgebra",
- "num-complex",
  "num-traits",
- "sparse-ir",
- "sparse-ir-core",
- "sparse-ir-dlr",
- "sparse-ir-sve",
- "tenferro-tensor",
+ "once_cell",
+ "thiserror 1.0.69",
+ "threadteam",
 ]
 
 [[package]]
-name = "sparse-ir-capi"
+name = "sparse-gf-capi"
 version = "0.16.1"
 dependencies = [
  "blas-sys",
@@ -1597,11 +1589,40 @@ dependencies = [
  "num-complex",
  "paste",
  "rstest",
- "sparse-ir",
+ "sparse-gf",
 ]
 
 [[package]]
-name = "sparse-ir-core"
+name = "sparse-gf-dlr"
+version = "0.16.1"
+dependencies = [
+ "num-complex",
+ "num-traits",
+ "sparse-gf",
+ "sparse-gf-ir-core",
+ "tenferro-cpu",
+ "tenferro-tensor",
+]
+
+[[package]]
+name = "sparse-gf-ir-basis"
+version = "0.16.1"
+dependencies = [
+ "approx",
+ "dashu-base",
+ "dashu-float",
+ "nalgebra",
+ "num-complex",
+ "num-traits",
+ "sparse-gf",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-core",
+ "sparse-gf-sve",
+ "tenferro-tensor",
+]
+
+[[package]]
+name = "sparse-gf-ir-core"
 version = "0.16.1"
 dependencies = [
  "blas-sys",
@@ -1613,8 +1634,9 @@ dependencies = [
  "num-traits",
  "once_cell",
  "pkg-config",
- "sparse-ir",
- "sparse-ir-sve",
+ "sparse-gf",
+ "sparse-gf-base",
+ "sparse-gf-sve",
  "tenferro-cpu",
  "tenferro-linalg",
  "tenferro-tensor",
@@ -1622,32 +1644,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "sparse-ir-dlr"
+name = "sparse-gf-minipole"
 version = "0.16.1"
 dependencies = [
  "num-complex",
- "num-traits",
- "sparse-ir",
- "sparse-ir-core",
- "tenferro-cpu",
- "tenferro-tensor",
-]
-
-[[package]]
-name = "sparse-ir-minipole"
-version = "0.16.1"
-dependencies = [
- "num-complex",
- "sparse-ir",
- "sparse-ir-core",
- "sparse-ir-dlr",
+ "sparse-gf-dlr",
+ "sparse-gf-ir-core",
  "tenferro-cpu",
  "tenferro-linalg",
  "tenferro-tensor",
 ]
 
 [[package]]
-name = "sparse-ir-sve"
+name = "sparse-gf-sve"
 version = "0.16.1"
 dependencies = [
  "dashu-base",
@@ -1658,6 +1667,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "simba",
+ "sparse-gf-base",
  "thiserror 1.0.69",
  "threadteam",
  "xprec",

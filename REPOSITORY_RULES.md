@@ -4,7 +4,7 @@ These are sparse-ir-rs-specific rules. Apply them in addition to the shared
 [SpM-lab agent rules](https://github.com/SpM-lab/spm-agent-rules).
 
 The workspace publishes seven Rust crates: five implementation crates,
-the `sparse-ir` facade, and the `sparse-ir-capi` C ABI crate. It also maintains
+the `sparse-gf` facade, and the `sparse-gf-capi` C ABI crate. It also maintains
 thin Python and Fortran bindings to that C ABI. Rules below protect the
 numerical contracts and the boundaries between those layers.
 
@@ -16,46 +16,50 @@ issue or explicit maintainer approval that defines its scope and verification.
 
 ## Workspace Layout
 
-This is a Cargo workspace (`resolver = "2"`) with seven published members,
-defined in the top-level `Cargo.toml`. The Rust library is split into five
-crates by dependency, with `sparse-ir` re-exporting them under the usual
-paths (`sparse_ir::basis`, `sparse_ir::dlr`, ...):
+This is a Cargo workspace (`resolver = "2"`) with eight members, seven of
+which are published, as defined in the Cargo manifests. The `sparse-gf`
+facade re-exports the library API under the usual paths
+(`sparse_gf::basis`, `sparse_gf::dlr`, ...):
 
-- **`sparse-ir-sve/`** — the singular value expansion of kernels K(x, y),
-  usable without the rest of the workspace: the kernel traits
+- **`sparse-gf-base/`** — shared dense containers, parameter checks, the base
+  error type, FPU state handling, and parallel execution helpers. Depends on
+  no other workspace crate.
+
+- **`sparse-gf-sve/`** — the singular value expansion of kernels K(x, y),
+  with `sparse-gf-base` as its only workspace dependency: the kernel traits
   (`kernel.rs`), kernel matrices (`kernelmatrix.rs`), the SVE (`sve/`), the truncated SVD and its
   ACA front-end (`tsvd.rs`, `aca.rs`, `col_piv_qr.rs`, `ddgemm.rs`),
   extended precision (`numeric.rs`), Gauss quadrature (`gauss.rs`),
   piecewise Legendre polynomials (`poly.rs`), Legendre collocation
-  (`interpolation1d.rs`), column-major containers (`matrix.rs`), its error
-  type (`error.rs`), FPU state handling (`fpu_check.rs`) and the parallel
-  execution on a caller-supplied `threadteam::Exec` (`parallel.rs`).
+  (`interpolation1d.rs`). It uses the base crate's column-major containers,
+  error type, FPU guard, and parallel execution on a caller-supplied
+  `threadteam::Exec`.
   Mathematics only: it defines
   no concrete kernel and knows nothing of statistics or Matsubara
   frequencies; its tests use kernels of their own (`test_kernels.rs`).
-  Depends on no other crate of the workspace. What the other crates build
+  What the other crates build
   on but a user of the SVE does not need (the SVE strategies, kernel
   matrices, truncated SVD, FPU guard, thread pool, parameter checks) is
-  public only under `sparse_ir_sve::unstable` (`unstable.rs`), outside its
-  semver guarantees; `sparse-ir-basis` and `sparse-ir-core` re-export it
+  public only under `sparse_gf_sve::unstable` (`unstable.rs`), outside its
+  semver guarantees; `sparse-gf-ir-basis` and `sparse-gf-ir-core` re-export it
   under the previous paths.
-- **`sparse-ir-core/`** — statistics and Matsubara frequencies (`traits.rs`,
+- **`sparse-gf-ir-core/`** — statistics and Matsubara frequencies (`traits.rs`,
   `freq.rs`, `taufuncs.rs`), the error type (`error.rs`, which converts the
-  errors of `sparse-ir-sve`), the GEMM dispatch layer (`gemm.rs`), the
+  errors of `sparse-gf-sve`), the GEMM dispatch layer (`gemm.rs`), the
   tenferro conversions of the column-major containers (`matrix.rs`), the
   least-squares fitters (`fitters/`), the `Basis` trait (`basis_trait.rs`)
   and sparse sampling (`sampling.rs`, `matsubara_sampling.rs`); re-exports
-  `fpu_check` and `parallel` from `sparse-ir-sve`. No IR basis. Owns the
+  `fpu_check` and `parallel` from `sparse-gf-sve`. No IR basis. Owns the
   `system-blas` feature and the `build.rs` that links BLAS.
-- **`sparse-ir-dlr/`** — the discrete Lehmann representation (`dlr.rs`) and
+- **`sparse-gf-dlr/`** — the discrete Lehmann representation (`dlr.rs`) and
   its interpolative-decomposition construction (`dlr_id.rs`). Depends on
-  `sparse-ir-core` only.
-- **`sparse-ir-minipole/`** — ESPRIT (`esprit.rs`) and minimal pole
+  `sparse-gf-ir-core` only.
+- **`sparse-gf-minipole/`** — ESPRIT (`esprit.rs`) and minimal pole
   representations (`minipole/`), ported from Green-Phys/MiniPole (MIT; notice
   in `LICENSE-THIRD-PARTY`). `tests/reference_parity.rs` compares them with
   outputs of the reference written by `tests/reference/gen_reference.py`.
-  Depends on the core and the DLR.
-- **`sparse-ir-basis/`** — the IR basis: the kernels (logistic, windowed
+  Depends on the core and the DLR. This crate is not published (`publish = false`).
+- **`sparse-gf-ir-basis/`** — the IR basis: the kernels (logistic, windowed
   logistic, regularized Bose), their SVE hints and physical properties
   (`kernel.rs`: `KernelProperties`, `CentrosymmKernel`, `BasisKernel`), the
   Fourier transforms of the piecewise Legendre polynomials
@@ -63,28 +67,28 @@ paths (`sparse_ir::basis`, `sparse_ir::dlr`, ...):
   (`pair_select.rs`), special functions,
   `FiniteTempBasis` (`basis.rs`) and the DLR built from an IR basis
   (`ir_dlr.rs`: `IrBasis`, `DlrFromIr`, `dlr_transform`). Re-exports the
-  modules of `sparse-ir-sve` under its own paths (`sparse_ir_basis::sve`,
-  `gauss`, `poly`, ...). Depends on `sparse-ir-sve`, the core and the DLR;
+  modules of `sparse-gf-sve` under its own paths (`sparse_gf_ir_basis::sve`,
+  `gauss`, `poly`, ...). Depends on `sparse-gf-sve`, the core and the DLR;
   its unit tests also cover the SVE of its kernels (`sve_tests.rs`), the
   samplings and the DLR on an IR basis.
-- **`sparse-ir/`** — the facade crate (`sparse_ir`, lib crate types
+- **`sparse-gf/`** — the facade crate (`sparse_gf`, lib crate types
   `cdylib` + `rlib`): re-exports only. Holds the examples, the integration
-  tests (`sparse-ir/tests/`) and the crates.io README. The other library
-  crates dev-depend on it so their doc examples can use `sparse_ir::` paths.
+  tests (`sparse-gf/tests/`) and the crates.io README. The other library
+  crates dev-depend on it so their doc examples can use `sparse_gf::` paths.
 
 Test modules live next to their implementation as `*_tests.rs` files
 included via `#[cfg(test)]` (e.g. `basis.rs` includes `basis_tests.rs`).
 Supplemental, non-authoritative implementation notes are in
-[`sparse-ir/CODING_RULES.md`](sparse-ir/CODING_RULES.md).
-- **`sparse-ir-capi/`** — the C ABI crate (`sparse_ir_capi`, lib crate types
-  `cdylib` + `staticlib` + `rlib`). Depends on `sparse-ir` and translates it
+[`sparse-gf/CODING_RULES.md`](sparse-gf/CODING_RULES.md).
+- **`sparse-gf-capi/`** — the C ABI crate (`sparse_gf_capi`, lib crate types
+  `cdylib` + `staticlib` + `rlib`). Depends on `sparse-gf` and translates it
   to a stable C interface: opaque handles and status codes (`types.rs`,
   `macros.rs`, `utils.rs`), and per-domain exported functions in
   `basis.rs`, `dlr.rs`, `funcs.rs`, `gemm.rs`, `kernel.rs`, `sampling.rs`,
-  `sve.rs`. Integration and regression tests live in `sparse-ir-capi/tests/`
+  `sve.rs`. Integration and regression tests live in `sparse-gf-capi/tests/`
   (`integration_test.rs`, `test_capi_custom_sampling.rs`,
   `test_funcs_deriv.rs`); ad hoc debug scripts used while developing the ABI
-  are under `sparse-ir-capi/examples/` (mostly `.jl` scripts, plus
+  are under `sparse-gf-capi/examples/` (mostly `.jl` scripts, plus
   `test_julia.jl`).
 
 Other top-level directories are thin bindings or consumers of the C API, not
@@ -99,7 +103,7 @@ part of the Cargo workspace:
 - `fortran/` — Fortran bindings to the C API (`fortran/src/`, generated via
   scripts in `fortran/script/`).
 - `cxx_tests/` — a standalone CMake project that links the built
-  `sparse-ir-capi` library and header and exercises them from C++
+  `sparse-gf-capi` library and header and exercises them from C++
   (`cinterface_core.cxx`, `cinterface_integration.cxx`).
 - `capi_benchmark/` — benchmarking harness against the C API.
 - `notebook/`, `docs/` — supporting notebooks and documentation.
@@ -112,27 +116,27 @@ Accelerate framework as the default BLAS backend) and mirror what CI runs in
 
 ```bash
 # Build/test the library crates (default backend: faer, pure Rust)
-cargo build -p sparse-ir --release
-cargo test -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --release
+cargo build -p sparse-gf --release
+cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --release
 
 # Build/test the whole workspace
 cargo build --all-targets --release --locked
 cargo test --all-targets --release --locked
 
 # Build/test the library crates with the system-BLAS (LP64) GEMM backend instead of faer
-cargo build -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --all-targets --release --locked
-cargo test -p sparse-ir-sve -p sparse-ir-core -p sparse-ir-dlr -p sparse-ir-minipole -p sparse-ir-basis -p sparse-ir --features sparse-ir-core/system-blas --all-targets --release --locked
+cargo build -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
+cargo test -p sparse-gf-sve -p sparse-gf-ir-core -p sparse-gf-dlr -p sparse-gf-minipole -p sparse-gf-ir-basis -p sparse-gf --features sparse-gf-ir-core/system-blas --all-targets --release --locked
 
 # Build/test the C API crate
-cargo build -p sparse-ir-capi --release
-cargo test -p sparse-ir-capi --release
+cargo build -p sparse-gf-capi --release
+cargo test -p sparse-gf-capi --release
 
 # Run the DLR/IR/sampling round-trip example
 cargo run --example roundtrip --release
 ```
 
-Feature flags defined in `sparse-ir-core/Cargo.toml` (`system-blas`, which
-`sparse-ir` forwards) and `sparse-ir/Cargo.toml` (`shared-lib`):
+Feature flags defined in `sparse-gf-ir-core/Cargo.toml` (`system-blas`, which
+`sparse-gf` forwards) and `sparse-gf/Cargo.toml` (`shared-lib`):
 
 - `system-blas` — switches the GEMM backend from the default pure-Rust
   `faer` implementation to system BLAS via `blas-sys` (LP64). Requires
@@ -141,10 +145,10 @@ Feature flags defined in `sparse-ir-core/Cargo.toml` (`system-blas`, which
   compilation).
 - `shared-lib` — enables shared-library-oriented build settings.
 
-`sparse-ir-capi/Cargo.toml` mirrors `system-blas`, forwarding it to
-`sparse-ir/system-blas`, plus its own `capi` feature.
+`sparse-gf-capi/Cargo.toml` mirrors `system-blas`, forwarding it to
+`sparse-gf/system-blas`, plus its own `capi` feature.
 
-Git hooks (via `cargo-husky`, `dev-dependencies` in `sparse-ir/Cargo.toml`)
+Git hooks (via `cargo-husky`, `dev-dependencies` in `sparse-gf/Cargo.toml`)
 run `cargo fmt --all -- --check` on commit
 (`.cargo-husky/hooks/pre-commit`); if formatting fails, run
 `cargo fmt --all` before committing.
@@ -165,18 +169,18 @@ release-order rules themselves.
 
 ## C API Surface
 
-- `sparse-ir-capi/src/` is the Rust source of the C ABI: exported `spir_*`
+- `sparse-gf-capi/src/` is the Rust source of the C ABI: exported `spir_*`
   functions, opaque handle types, and status codes.
-- `sparse-ir-capi/include/sparseir/sparseir.h` is the canonical C header,
+- `sparse-gf-capi/include/sparseir/sparseir.h` is the canonical C header,
   generated from the Rust exports via `cbindgen` (config:
-  `sparse-ir-capi/cbindgen.toml`; excludes internal types such as
+  `sparse-gf-capi/cbindgen.toml`; excludes internal types such as
   `BasisType`, `FuncsType`, `KernelType`, `SamplingType`, `SVEResultType`,
   `Arc_SVEResult`, and the `inner` field). CI's `header-sync` job in
   `.github/workflows/rust.yml` regenerates it with
   `cbindgen --config cbindgen.toml --cpp-compat --output /tmp/sparseir.h .`
   and fails the build on any diff; see "Generated Bindings And Cross-Language
   Synchronization" below for the do-not-hand-edit rule.
-- `sparse-ir-capi/assets/sparse_ir_capi.h` is the `cargo-c` distribution copy
+- `sparse-gf-capi/assets/sparse_gf_capi.h` is the `cargo-c` distribution copy
   of the same header (`[package.metadata.capi.header] generation = false`
   tells `cargo-c` to use this checked-in file rather than regenerate it).
   The same `header-sync` CI job diffs this file against the generated header
@@ -185,7 +189,7 @@ release-order rules themselves.
   `python/tools/gen_ctypes.py` — regenerate it rather than hand-editing when
   the C API changes.
 - `cxx_tests/` exercises the built C API from C++ against the same header;
-  `cxx_tests/run_with_rust_capi.sh` builds `sparse-ir-capi` in release mode,
+  `cxx_tests/run_with_rust_capi.sh` builds `sparse-gf-capi` in release mode,
   installs it locally, and builds/runs the CMake test suite against it.
 
 ## CI Entry Points
@@ -194,15 +198,15 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 
 - `rust.yml` — `rust-default` (faer backend) and `rust-system-blas` jobs run
   `cargo build`/`cargo test --all-targets --release --locked` for the
-  workspace and for the library crates with `sparse-ir-core/system-blas` respectively, plus
-  `cargo test --workspace --exclude sparse-ir-capi --doc --release --locked`
+  workspace and for the library crates with `sparse-gf-ir-core/system-blas` respectively, plus
+  `cargo test --workspace --exclude sparse-gf-capi --doc --release --locked`
   (the system-BLAS job runs the doctests of the library crates with the same
   feature)
   because `--all-targets` does not run doctests; a
   `header-sync` job checks the two C headers described above stay in sync
   with cbindgen output.
-- `rust_capi.yml` — builds and tests `sparse-ir-capi` in release mode
-  (`cargo build -p sparse-ir-capi --release`, `cargo test -p sparse-ir-capi
+- `rust_capi.yml` — builds and tests `sparse-gf-capi` in release mode
+  (`cargo build -p sparse-gf-capi --release`, `cargo test -p sparse-gf-capi
   --release`).
 - `cxx_tests.yml` — runs the C++ integration tests in `cxx_tests/` against
   the built C API, once with the default (faer) backend and once with
@@ -222,21 +226,21 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 ## Before Editing
 
 - Prefer `cargo build`/`cargo test` scoped to the crate you touched
-  (`-p sparse-ir` or `-p sparse-ir-capi`) for fast local iteration; run the
+  (`-p sparse-gf` or `-p sparse-gf-capi`) for fast local iteration; run the
   full workspace and `system-blas` variants before a PR that touches shared
   code (GEMM dispatch, numeric types, or the C API).
 - A change to any exported `spir_*` function, struct, enum, or constant in
-  `sparse-ir-capi/src/` requires regenerating and re-diffing both C headers
+  `sparse-gf-capi/src/` requires regenerating and re-diffing both C headers
   (see "C API Surface" above and the rule in "Generated Bindings And
   Cross-Language Synchronization" below) in the same change, or the
   `header-sync` CI job will fail.
-- `sparse-ir/*_tests.rs` files are included into their sibling `src/*.rs`
+- `sparse-gf/*_tests.rs` files are included into their sibling `src/*.rs`
   module; when adding tests for a module that doesn't yet have one, follow
   the existing `mod foo; ... #[cfg(test)] mod foo_tests;`-style pattern
   rather than inlining a large test module.
-- Numerical algorithm changes belong in `sparse-ir`; ABI translation,
+- Numerical algorithm changes belong in `sparse-gf`; ABI translation,
   pointer/handle validation, and status-code mapping belong in
-  `sparse-ir-capi`. See the shared
+  `sparse-gf-capi`. See the shared
   [`ffi-boundary.md`](https://github.com/SpM-lab/spm-agent-rules/blob/main/rules/ffi-boundary.md)
   and [`numerical-conventions.md`](https://github.com/SpM-lab/spm-agent-rules/blob/main/rules/numerical-conventions.md)
   rules for what each layer must validate and document.
@@ -245,7 +249,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 
 - The core Rust implementation owns numerical algorithms, basis and sampling
   semantics, working-precision policy, and backend-neutral validation.
-- `sparse-ir-capi` owns ABI translation: opaque handles, raw-pointer checks,
+- `sparse-gf-capi` owns ABI translation: opaque handles, raw-pointer checks,
   memory-order conversion, status-code mapping, and panic containment. Do not
   move core numerical logic into the C API instead of adding an appropriate
   Rust abstraction.
@@ -442,9 +446,9 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 
 ## Generated Bindings And Cross-Language Synchronization
 
-- `sparse-ir-capi/include/sparseir/sparseir.h` is the cbindgen-generated C API
+- `sparse-gf-capi/include/sparseir/sparseir.h` is the cbindgen-generated C API
   header. Regenerate it from the Rust exports; do not hand-edit it as the source
-  of truth. `sparse-ir-capi/assets/sparse_ir_capi.h` is the checked-in
+  of truth. `sparse-gf-capi/assets/sparse_gf_capi.h` is the checked-in
   `cargo-c` distribution copy and must match the generated header. A header
   synchronization check should fail when the two drift.
 - `python/pylibsparseir/ctypes_autogen.py` is generated by
@@ -464,15 +468,16 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 ## Release And Version Integrity
 
 - Keep `[workspace.package].version` and
-  `[workspace.dependencies].sparse-ir.version` in `Cargo.toml` synchronized.
+  `[workspace.dependencies].sparse-gf.version` in `Cargo.toml` synchronized.
 - Before a Rust release or release pull request, align
-  `python/pyproject.toml` `[project].version` and the `sparse-ir/README.md`
+  `python/pyproject.toml` `[project].version` and the `sparse-gf/README.md`
   install snippets with the workspace version and run
   `python3 check_version.py`, which fails on either mismatch.
-- Publish `sparse-ir-sve`, `sparse-ir-core`, `sparse-ir-dlr`,
-  `sparse-ir-minipole`, `sparse-ir-basis`, `sparse-ir`, and `sparse-ir-capi` in
-  dependency order. The manual release workflow enforces this order and pushes
-  `vX.Y.Z` only after all seven are published to crates.io.
+- Publish `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
+  `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in dependency order.
+  Skip `sparse-gf-minipole` (`publish = false`). The manual release workflow
+  enforces this order and pushes `vX.Y.Z` only after all seven are published to
+  crates.io.
 - Update downstream Julia version metadata only after the corresponding crates
   are available from crates.io. Follow the shared `sparse-ir-release` skill
   for that separate stage.
@@ -500,7 +505,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 ## Tests And Documentation
 
 - Tests follow implementation ownership: core numerical behavior belongs in
-  `sparse-ir`, ABI behavior in `sparse-ir-capi`, and wrapper marshaling in the
+  `sparse-gf`, ABI behavior in `sparse-gf-capi`, and wrapper marshaling in the
   corresponding language binding.
 - Public `Result` APIs should document concrete error conditions. Exported C
   functions should document nullability, ownership, input/output dimensions,
@@ -517,7 +522,7 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
 ## Provenance And Scientific Credit
 
 - When implementing or translating code while reading SparseIR.jl, Python
-  sparse-ir, libsparseir, nalgebra, or another project, record the project,
+  sparse-gf, libsparseir, nalgebra, or another project, record the project,
   source file or symbol, revision when practical, and whether the code was
   ported, derived, convention-matched, or only validated against it.
 - Preserve copyright notices and give scientific credit to the original

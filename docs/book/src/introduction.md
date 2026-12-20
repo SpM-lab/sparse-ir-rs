@@ -1,6 +1,6 @@
 # Introduction
 
-`sparse-ir` compresses the imaginary-time Green's functions of finite-temperature
+`sparse-gf` compresses the imaginary-time Green's functions of finite-temperature
 many-body theory. A Green's function on a dense grid in imaginary time or
 Matsubara frequency carries far fewer independent numbers than grid points, and
 the library provides three ways to exploit that:

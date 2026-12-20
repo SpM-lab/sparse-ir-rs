@@ -11,13 +11,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = "https://spm-lab.github.io/sparse-ir-rs/"
 CRATES = (
-    "sparse-ir-sve",
-    "sparse-ir-core",
-    "sparse-ir-dlr",
-    "sparse-ir-minipole",
-    "sparse-ir-basis",
-    "sparse-ir",
-    "sparse-ir-capi",
+    "sparse-gf-base",
+    "sparse-gf-sve",
+    "sparse-gf-ir-core",
+    "sparse-gf-dlr",
+    "sparse-gf-minipole",
+    "sparse-gf-ir-basis",
+    "sparse-gf",
+    "sparse-gf-capi",
 )
 
 
@@ -72,25 +73,26 @@ references = skill.parent / "references"
 if not skill.is_file() or not any(references.glob("*.md")):
     fail("missing Rust usage skill or references")
 skill_url = "https://github.com/SpM-lab/sparse-ir-rs/blob/main/agent-skills/sparse-ir-rust-usage/SKILL.md"
-if skill_url not in llms_urls or skill_url not in (ROOT / "sparse-ir/README.md").read_text():
-    fail("link the Rust usage skill from llms.txt and sparse-ir/README.md")
-if '#![doc = include_str!("../README.md")]' not in (ROOT / "sparse-ir/src/lib.rs").read_text():
-    fail("compile README Rust examples through the sparse-ir crate docs")
+if skill_url not in llms_urls or skill_url not in (ROOT / "sparse-gf/README.md").read_text():
+    fail("link the Rust usage skill from llms.txt and sparse-gf/README.md")
+if '#![doc = include_str!("../README.md")]' not in (ROOT / "sparse-gf/src/lib.rs").read_text():
+    fail("compile README Rust examples through the sparse-gf crate docs")
 
 api_urls = {
     BASE + f"api/{crate.replace('-', '_')}/index.html"
     for crate in (
-        "sparse-ir",
-        "sparse-ir-sve",
-        "sparse-ir-core",
-        "sparse-ir-dlr",
-        "sparse-ir-minipole",
-        "sparse-ir-basis",
+        "sparse-gf",
+        "sparse-gf-base",
+        "sparse-gf-sve",
+        "sparse-gf-ir-core",
+        "sparse-gf-dlr",
+        "sparse-gf-minipole",
+        "sparse-gf-ir-basis",
     )
 }
 if api_urls - llms_urls:
     fail("llms.txt omits generated API entry points: " + ", ".join(sorted(api_urls - llms_urls)))
-expected_external = {skill_url, "https://docs.rs/sparse-ir-capi/"}
+expected_external = {skill_url, "https://docs.rs/sparse-gf-capi/"}
 unexpected = llms_urls - page_urls - api_urls - expected_external
 if unexpected or expected_external - llms_urls:
     fail("llms.txt has unexpected or missing links: " + ", ".join(sorted(unexpected | (expected_external - llms_urls))))

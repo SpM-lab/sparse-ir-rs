@@ -39,7 +39,7 @@ INPUT_DIR = Path(__file__).resolve().parents[1] / "input"
 
 
 def three_gaussians(omega: np.ndarray) -> np.ndarray:
-    """Matches `sparse_ir_tutorial::three_gaussians`."""
+    """Matches `sparse_gf_tutorial::three_gaussians`."""
 
     def gaussian(mu: float, sigma: float) -> np.ndarray:
         return np.exp(-(((omega - mu) / sigma) ** 2)) / (np.sqrt(np.pi) * sigma)
