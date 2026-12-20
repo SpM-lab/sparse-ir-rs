@@ -16,24 +16,28 @@ issue or explicit maintainer approval that defines its scope and verification.
 
 ## Workspace Layout
 
-This is a Cargo workspace (`resolver = "2"`) with seven published members,
-defined in the top-level `Cargo.toml`. The Rust library is split into five
-crates by dependency, with `sparse-gf` re-exporting them under the usual
-paths (`sparse_gf::basis`, `sparse_gf::dlr`, ...):
+This is a Cargo workspace (`resolver = "2"`) with eight members, seven of
+which are published, as defined in the Cargo manifests. The `sparse-gf`
+facade re-exports the library API under the usual paths
+(`sparse_gf::basis`, `sparse_gf::dlr`, ...):
+
+- **`sparse-gf-base/`** — shared dense containers, parameter checks, the base
+  error type, FPU state handling, and parallel execution helpers. Depends on
+  no other workspace crate.
 
 - **`sparse-gf-sve/`** — the singular value expansion of kernels K(x, y),
-  usable without the rest of the workspace: the kernel traits
+  with `sparse-gf-base` as its only workspace dependency: the kernel traits
   (`kernel.rs`), kernel matrices (`kernelmatrix.rs`), the SVE (`sve/`), the truncated SVD and its
   ACA front-end (`tsvd.rs`, `aca.rs`, `col_piv_qr.rs`, `ddgemm.rs`),
   extended precision (`numeric.rs`), Gauss quadrature (`gauss.rs`),
   piecewise Legendre polynomials (`poly.rs`), Legendre collocation
-  (`interpolation1d.rs`), column-major containers (`matrix.rs`), its error
-  type (`error.rs`), FPU state handling (`fpu_check.rs`) and the parallel
-  execution on a caller-supplied `threadteam::Exec` (`parallel.rs`).
+  (`interpolation1d.rs`). It uses the base crate's column-major containers,
+  error type, FPU guard, and parallel execution on a caller-supplied
+  `threadteam::Exec`.
   Mathematics only: it defines
   no concrete kernel and knows nothing of statistics or Matsubara
   frequencies; its tests use kernels of their own (`test_kernels.rs`).
-  Depends on no other crate of the workspace. What the other crates build
+  What the other crates build
   on but a user of the SVE does not need (the SVE strategies, kernel
   matrices, truncated SVD, FPU guard, thread pool, parameter checks) is
   public only under `sparse_gf_sve::unstable` (`unstable.rs`), outside its
@@ -54,7 +58,7 @@ paths (`sparse_gf::basis`, `sparse_gf::dlr`, ...):
   representations (`minipole/`), ported from Green-Phys/MiniPole (MIT; notice
   in `LICENSE-THIRD-PARTY`). `tests/reference_parity.rs` compares them with
   outputs of the reference written by `tests/reference/gen_reference.py`.
-  Depends on the core and the DLR.
+  Depends on the core and the DLR. This crate is not published (`publish = false`).
 - **`sparse-gf-ir-basis/`** — the IR basis: the kernels (logistic, windowed
   logistic, regularized Bose), their SVE hints and physical properties
   (`kernel.rs`: `KernelProperties`, `CentrosymmKernel`, `BasisKernel`), the
@@ -469,10 +473,11 @@ Workflows in `.github/workflows/` (all triggered on push/PR to `main`):
   `python/pyproject.toml` `[project].version` and the `sparse-gf/README.md`
   install snippets with the workspace version and run
   `python3 check_version.py`, which fails on either mismatch.
-- Publish `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
-  `sparse-gf-minipole`, `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in
-  dependency order. The manual release workflow enforces this order and pushes
-  `vX.Y.Z` only after all seven are published to crates.io.
+- Publish `sparse-gf-base`, `sparse-gf-sve`, `sparse-gf-ir-core`, `sparse-gf-dlr`,
+  `sparse-gf-ir-basis`, `sparse-gf`, and `sparse-gf-capi` in dependency order.
+  Skip `sparse-gf-minipole` (`publish = false`). The manual release workflow
+  enforces this order and pushes `vX.Y.Z` only after all seven are published to
+  crates.io.
 - Update downstream Julia version metadata only after the corresponding crates
   are available from crates.io. Follow the shared `sparse-ir-release` skill
   for that separate stage.
