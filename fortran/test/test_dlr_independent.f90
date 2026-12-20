@@ -8,7 +8,7 @@ program test_dlr_independent
    print *, "Testing independent DLR"
    print *, "======================================"
 
-   call test_dlr_independent()
+   call run_test()
 
    print *, "======================================"
    print *, "All independent DLR tests passed!"
@@ -16,7 +16,7 @@ program test_dlr_independent
 
 contains
 
-   subroutine test_dlr_independent()
+   subroutine run_test()
       type(c_ptr) :: dlr
       integer(c_int), target :: status, npoles, ntaus, nmatsus
 
@@ -35,6 +35,6 @@ contains
       end if
       call c_spir_basis_release(dlr)
       print *, "  Independent DLR default points: PASSED"
-   end subroutine test_dlr_independent
+   end subroutine run_test
 
 end program test_dlr_independent
