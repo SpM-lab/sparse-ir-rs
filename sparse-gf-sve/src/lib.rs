@@ -132,7 +132,9 @@ pub use kernel::{
 pub use numeric::CustomNumeric;
 pub use poly::{PiecewiseLegendrePoly, PiecewiseLegendrePolyVector};
 pub use sparse_gf_base::error;
+pub use sparse_gf_base::mat;
 pub use sparse_gf_base::matrix;
+pub use sparse_gf_base::matrix::{Mat, Mat3};
 pub use sparse_gf_base::{ArrayRole, Error, ErrorKind, Result};
 use sparse_gf_base::{checks, fpu_check, parallel};
 pub use sve::{

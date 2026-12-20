@@ -7,7 +7,7 @@ dependencies = [
     # The published Python implementation is the oracle. It is pinned: a
     # reference file says which version produced it, and a reference that
     # silently moved with an upgrade would defeat the whole point.
-    "sparse-gf==2.1.4",
+    "sparse-ir==2.1.4",
     "pylibsparseir==0.9.1",
     "numpy>=1.26",
     "scipy>=1.11",

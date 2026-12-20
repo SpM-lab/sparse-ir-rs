@@ -6,7 +6,9 @@ description: Use when choosing crates, learning APIs, or writing Rust code with 
 # Using sparse-gf from Rust
 
 Use the `sparse-gf` facade for ordinary Rust applications. It re-exports the
-core, DLR, MiniPole, and IR-basis crates under the familiar `sparse_gf` paths.
+core, DLR, and IR-basis crates under the familiar `sparse_gf` paths.
+ESPRIT and MiniPole are in the separate, unpublished workspace crate
+`sparse-gf-minipole`.
 Depend on `sparse-gf-capi` only when implementing or consuming the C ABI; it is
 not the Rust facade.
 

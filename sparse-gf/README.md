@@ -6,7 +6,7 @@
 [![Documentation](https://docs.rs/sparse-gf/badge.svg)](https://docs.rs/sparse-gf)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](https://opensource.org/licenses/MIT)
 
-IR basis, DLR, ESPRIT/MiniPole and sparse sampling for imaginary-time Green's
+IR basis, DLR and sparse sampling for imaginary-time Green's
 functions, in pure Rust.
 
 ## Features
@@ -16,8 +16,6 @@ All of these are in the current release on crates.io:
 - Intermediate representation (IR) basis for fermionic and bosonic statistics
 - Discrete Lehmann representation (DLR), built independently of an IR basis
   (`DiscreteLehmannRepresentation::new`, `DlrBuilder`) or from one (`from_ir`)
-  ESPRIT and MiniPole pole reconstruction live in the separate
-  `sparse-gf-minipole` crate
 - Sparse sampling in imaginary time and Matsubara frequencies
 
 ## Documentation

@@ -8,7 +8,7 @@ sparse-gf: sparse Green's-function (GF) representations in Rust
 [![docs.rs sparse-gf](https://docs.rs/sparse-gf/badge.svg)](https://docs.rs/sparse-gf)
 [![docs.rs sparse-gf-capi](https://docs.rs/sparse-gf-capi/badge.svg)](https://docs.rs/sparse-gf-capi)
 
-Rust implementation of the intermediate representation (IR), the discrete Lehmann representation (DLR, built with or without an IR basis), ESPRIT/MiniPole, and sparse sampling for imaginary-time Green's functions. All of these are in the current release on crates.io.
+Rust implementation of the intermediate representation (IR), the discrete Lehmann representation (DLR, built with or without an IR basis), and sparse sampling for imaginary-time Green's functions. The separate `sparse-gf-minipole` crate provides ESPRIT and MiniPole in the workspace only and is not published.
 
 Most end users should start from the ecosystem documentation / tutorials and use the full-featured Python/Julia libraries; this workspace focuses on Rust crates and low-level bindings.
 
@@ -80,8 +80,8 @@ Rust users typically depend on the crates below. Users of other languages typica
   - [`sparse-gf-sve`](sparse-gf-sve/README.md) — the singular value expansion of integral kernels (with the ACA-accelerated truncated SVD), usable on its own for other kernels
   - [`sparse-gf-ir-core`](sparse-gf-ir-core/README.md) — statistics, errors, GEMM, fitters, the `Basis` trait and sparse sampling
   - [`sparse-gf-dlr`](sparse-gf-dlr/README.md) — the discrete Lehmann representation (no IR basis needed)
-  - [`sparse-gf-minipole`](sparse-gf-minipole/README.md) — ESPRIT and minimal pole representations (workspace only, `publish = false`; not re-exported by the facade or exposed in the C API)
   - [`sparse-gf-ir-basis`](sparse-gf-ir-basis/README.md) — the physical kernels and the IR basis
+- [`sparse-gf-minipole`](sparse-gf-minipole/README.md) — ESPRIT and minimal pole representations (workspace only, `publish = false`; not re-exported by the facade or exposed in the C API)
 - **`sparse-gf-capi`** — Rust crate providing a C-compatible API (shared library + C header) ([README](sparse-gf-capi/README.md), [docs.rs](https://docs.rs/sparse-gf-capi))
 
 ### Bindings (other languages)

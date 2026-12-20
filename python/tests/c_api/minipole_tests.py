@@ -1,5 +1,5 @@
 """
-Tests for the C API independent DLR constructor and MiniPole entry points.
+Tests for the independent DLR constructor in the C API.
 """
 
 import numpy as np

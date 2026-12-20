@@ -13,8 +13,10 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `sparse-ir-basis` -> `sparse-gf-ir-basis`, `sparse-ir-core` ->
   `sparse-gf-ir-core`, `sparse-ir-sve` -> `sparse-gf-sve`, `sparse-ir-dlr` ->
   `sparse-gf-dlr`, `sparse-ir-capi` -> `sparse-gf-capi`, and
-  `sparse-ir-minipole` -> `sparse-gf-minipole`. The C ABI artifacts and
-  symbols are unchanged (`libsparseir`, `spir_*`, `include/sparseir/sparseir.h`).
+  `sparse-ir-minipole` -> `sparse-gf-minipole`. The header path
+  (`include/sparseir/sparseir.h`), retained `spir_*` symbols, and JLL product
+  name (`libsparseir`) are unchanged. The shared-library file name changes
+  from `libsparse_ir_capi` to `libsparse_gf_capi` (platform suffix omitted).
 - `Mat`/`Mat3`, `mat!`, the `require_*` checks, the base `Error`/`ErrorKind`,
   `fpu_check` and `parallel` moved from `sparse-gf-sve` to the new
   `sparse-gf-base` crate; `sparse-gf-sve::Error` re-exports the base error.
@@ -23,7 +25,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 - `sparse-gf-minipole` stays in the workspace with `publish = false`: it is
   no longer re-exported by `sparse-gf` and its C API symbols
-  (`spir_minipole_*`, `spir_pole_repr_*`) are removed in 0.16.0.
+  (`spir_minipole_*`, `spir_pole_repr_*`) are removed.
 
 - Release builds no longer carry debug information: the workspace
   `[profile.release]` sets `debug = false` and `strip = "debuginfo"`. The Linux

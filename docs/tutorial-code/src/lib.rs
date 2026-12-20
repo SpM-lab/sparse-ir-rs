@@ -97,5 +97,5 @@ pub fn sparse_gf_version() -> &'static str {
     // `sparse-gf` does not export its version, and Cargo only sets
     // CARGO_PKG_VERSION for this crate, so read it from the dependency's
     // metadata that Cargo does expose.
-    env!("SPARSE_IR_VERSION")
+    env!("SPARSE_GF_VERSION")
 }

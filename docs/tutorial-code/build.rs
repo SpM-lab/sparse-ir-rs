@@ -14,7 +14,7 @@ fn main() {
             workspace_manifest.display()
         )
     });
-    println!("cargo:rustc-env=SPARSE_IR_VERSION={version}");
+    println!("cargo:rustc-env=SPARSE_GF_VERSION={version}");
 }
 
 /// The `version` of the `[workspace.package]` table, which is what
