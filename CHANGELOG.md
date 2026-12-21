@@ -7,6 +7,12 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 ### Changed
 
+- Crate rename: `sparse-gf-ir-core` -> `sparse-gf-core` and
+  `sparse-gf-ir-basis` -> `sparse-gf-ir`. The version stays `0.16.1`, the
+  C ABI and header (`libsparseir`, `spir_*`, `sparseir.h`) are unchanged, and
+  existing direct dependencies only had their dependency names replaced
+  (#430).
+
 - Crate family renamed to `sparse-gf*`.
 - `Mat`/`Mat3`, `mat!`, the `require_*` checks, the base `Error`/`ErrorKind`,
   `fpu_check` and `parallel` moved from `sparse-gf-sve` to the new
@@ -114,12 +120,6 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   Existing entry points remain serial (#415).
 
 ### Changed
-
-- Crate rename: `sparse-gf-ir-core` -> `sparse-gf-core` and
-  `sparse-gf-ir-basis` -> `sparse-gf-ir`. The version stays `0.16.1`, the
-  C ABI and header (`libsparseir`, `spir_*`, `sparseir.h`) are unchanged, and
-  existing direct dependencies only had their dependency names replaced
-  (#430).
 
 - SVE computation, IR basis construction, and Fourier evaluation in
   `sparse-gf-sve` and `sparse-gf-ir` default to serial execution.
