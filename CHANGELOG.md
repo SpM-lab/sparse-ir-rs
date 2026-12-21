@@ -40,7 +40,7 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
 
 - Release builds no longer carry debug information: the workspace
   `[profile.release]` sets `debug = false` and `strip = "debuginfo"`. The Linux
-  `libsparse_ir_capi.so` distributed by libsparseir_jll was 478.8 MB for that
+  `libsparse_gf_capi.so` distributed by libsparseir_jll was 478.8 MB for that
   reason; the strip is done by Cargo itself, so it also holds for a build that
   sets `CARGO_PROFILE_RELEASE_DEBUG` (the Yggdrasil recipe did). Exported
   `spir_*` symbols are kept (#422).
@@ -83,11 +83,11 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   `spir_sve_result_new_threadpool` and `spir_basis_new_threadpool` constructors
   for caller-controlled parallelism. The original constructors remain serial
   (#414).
-- The `bundled-libm` feature of `sparse-ir-capi`: the library computes the
+- The `bundled-libm` feature of `sparse-gf-capi`: the library computes the
   elementary functions it and its dependencies call (`exp`, `sin`, `cosh`,
   `expm1`, ...) with the pure-Rust `libm` crate instead of the system libm,
   and binds them with `-Bsymbolic` on ELF targets, so that the results of a
-  build of `libsparse_ir_capi` no longer depend on the system libm. Without
+  build of `libsparse_gf_capi` no longer depend on the system libm. Without
   it the Matsubara transforms of the same library differ in the last bit
   between glibc 2.35 and 2.39. Off by default: in the static library the
   definitions would replace the math functions of the whole program.
