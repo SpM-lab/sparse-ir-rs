@@ -134,6 +134,8 @@ User-visible changes of sparse-ir-rs (the Rust crates and the C API
   for caller-controlled parallelism. The original constructors remain serial
   (#414).
 
+Note: the git tag `v0.16.1` (13ddd273) marks a version bump that was never published; the published 0.16.1 is `sparse-gf-v0.16.1` (b91a1b3e). From 0.17.0 on, release tags are `sparse-gf-vX.Y.Z`.
+
 ## [0.16.0] - 2026-11-16
 
 ### Added
