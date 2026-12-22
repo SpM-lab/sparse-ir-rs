@@ -40,7 +40,7 @@ Option (c)).
 | --- | --- | --- | --- |
 | Primary role | Release gate & post-publish dispatch | Self-hosted binary distribution | Standard Julia ecosystem binary distribution |
 | Time to binary availability | Immediate gate once crates are live | Minutes–hours (GHA build time + `SparseIR.jl` AutoMerge) | Hours–days median (human Yggdrasil PR review; tail of 1–2+ weeks) |
-| Credential exposure | None in CI if publish runs via lead `crate_publish` (high risk if `CRATES_IO_TOKEN` lives in GHA) | GitHub Release write token; cross-repo bot token if opening `SparseIR.jl` bump PRs | App token scoped to `SpM-lab/Yggdrasil` fork only |
+| Credential exposure | None in CI if publish runs via lead `crate_publish` (high risk if `CRATES_IO_TOKEN` lives in GHA) | GitHub Release write token; cross-repo bot token if opening `SparseIR.jl` bump PRs | App token scoped to `SpM-lab/sparse-ir-rs` and `SpM-lab/Yggdrasil` |
 | Maintenance burden | Low (single workflow + preflight scripts) | High (GHA sandbox, 7-platform matrix, `Artifacts.toml` generator, `SparseIR.jl` loader/fallback) | Low (single `build_tarballs.jl` recipe; Yggdrasil owns runners & JLL registration) |
 | Ecosystem integration | N/A (upstream Rust gate) | Custom `Artifacts.toml` in `SparseIR.jl`; manual `libblastrampoline` handling | Native JLLWrappers, Pkg server caching, automatic `libblastrampoline_jll` compat |
 
@@ -92,12 +92,13 @@ advances to tagging (`sparse-gf-vX.Y.Z`) and downstream binary distribution
 ### Option (b): BinaryBuilder.jl Artifact Tarballs Only on GitHub Releases (No JLL)
 
 Run Yggdrasil's BinaryBuilder.jl pipeline inside GitHub Actions (pinned to a
-Yggdrasil checkout so `platforms/macos_sdks.jl` and `.ci/generate_platforms.jl`
-are available), build the 7 target platforms in parallel, run
-`BinaryBuilder.rebuild_jll_package` to produce `Artifacts.toml` (skipping
-`push_jll_package` and `register_jll`), and upload only the platform tarballs,
-checksums, and `Artifacts.toml` to an immutable GitHub Release (tagged e.g.
-`libsparseir-vX.Y.Z+N`). `SparseIR.jl` then consumes `Artifacts.toml` directly.
+Yggdrasil checkout so `platforms/macos_sdks.jl` and
+`.ci/bb1_project/generate_platforms.jl` are available), build the 7 target
+platforms in parallel, run `BinaryBuilder.rebuild_jll_package` to produce
+`Artifacts.toml` (skipping `push_jll_package` and `register_jll`), and upload
+only the platform tarballs, checksums, and `Artifacts.toml` to an immutable
+GitHub Release (tagged e.g. `libsparseir-vX.Y.Z+N`). `SparseIR.jl` then
+consumes `Artifacts.toml` directly.
 
 - **Pros**:
   - Eliminates waiting for human Yggdrasil maintainer review on bug-fix
@@ -179,8 +180,8 @@ What the current upstream Yggdrasil recipe
   `aarch64-freebsd`, `armv6l`, `armv7l`, `i686`, and `riscv64`, producing 7
   target platforms (`x86_64`/`aarch64`/`powerpc64le`-linux-gnu,
   `x86_64`/`aarch64`-apple-darwin, `x86_64-unknown-freebsd`,
-  `x86_64-w64-mingw32`) and exporting `LibraryProduct("libsparse_ir_capi",
-  :libsparseir)` plus `sparseir.h`.
+  `x86_64-w64-mingw32`), exporting only `LibraryProduct("libsparse_ir_capi",
+  :libsparseir)` in `products` (while copying `sparseir.h` to `includedir`).
 
 - **Pros**:
   - Matches Julia user and maintainer expectations: standard JLL distribution,
