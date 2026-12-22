@@ -22,9 +22,11 @@ in `SpM-lab/SparseIR.jl#122`) and records a single recommended direction.
   `.github/workflows/publish-libsparseir-reusable.yml` and
   `julia/update_build_tarballs.jl` still match `v*` tags; and upstream
   `JuliaPackaging/Yggdrasil/L/libsparseir/build_tarballs.jl` still references
-  the pre-rename `v0.16.1` commit (`13ddd273`) and `libsparse_ir_capi`, while
-  in-repo `julia/build_tarballs.jl` already names `libsparse_gf_capi`. These
-  gaps are noted here as follow-up work and are not modified by this document.
+  the pre-rename `v0.16.1` commit (`13ddd273`, `tag = "v$(version)"`) and
+  `libsparse_ir_capi`, while in-repo `julia/build_tarballs.jl` already names
+  `libsparse_gf_capi` and includes `require_macos_sdk("11.0")` (but still
+  carries `tag = "v$(version)"` and commit `13ddd273`). These gaps are noted
+  here as follow-up work and are not modified by this document.
 
 ---
 
@@ -74,8 +76,8 @@ advances to tagging (`sparse-gf-vX.Y.Z`) and downstream binary distribution
     crates.io visibility of all seven `sparse-gf-*` crates before tagging
     `sparse-gf-vX.Y.Z` and dispatching downstream jobs.
   - Update tag pattern handling from `vX.Y.Z` to `sparse-gf-vX.Y.Z` in
-    `manual-release.yml`, `publish-libsparseir-reusable.yml`, and
-    `julia/update_build_tarballs.jl`.
+    `manual-release.yml`, `publish-libsparseir-reusable.yml`,
+    `julia/update_build_tarballs.jl`, and `julia/build_tarballs.jl`.
 - **Failure impact**:
   - **Preflight failure**: Stops cleanly with zero external side effects (no
     published crates, no tags, no binary releases).
@@ -193,9 +195,9 @@ What the current upstream Yggdrasil recipe
     the Yggdrasil fork branch from the release tag.
 - **Cons**:
   - Human Yggdrasil maintainer review adds variable latency: the histogram
-    measured in `SparseIR.jl#122` (`n = 963` non-new-package PRs) shows most
-    updates merge within hours to 2 days, but roughly 15% take 3–7 days and ~8%
-    exceed 1 week.
+    measured in `SparseIR.jl#122` (`n = 963` non-new-package PRs) shows ~81%
+    of updates merge within 2 days, ~11% take 2–7 days (75 PRs, ~8%, in
+    3–7 days), and ~8% (73 PRs) exceed 1 week (~15% take 3 days or longer).
   - Copying an out-of-sync in-repo `julia/build_tarballs.jl` over upstream
     Yggdrasil can accidentally regress recipe fixes (for example, dropping
     `x86_64-apple-darwin` if `require_macos_sdk("11.0")` is missing).
