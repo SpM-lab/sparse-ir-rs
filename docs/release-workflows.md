@@ -24,9 +24,12 @@ in `SpM-lab/SparseIR.jl#122`) and records a single recommended direction.
   `JuliaPackaging/Yggdrasil/L/libsparseir/build_tarballs.jl` still references
   the pre-rename `v0.16.1` commit (`13ddd273`, `tag = "v$(version)"`) and
   `libsparse_ir_capi`, while in-repo `julia/build_tarballs.jl` already names
-  `libsparse_gf_capi` and includes `require_macos_sdk("11.0")` (but still
-  carries `tag = "v$(version)"` and commit `13ddd273`). These gaps are noted
-  here as follow-up work and are not modified by this document.
+  `sparse-gf-capi` / `libsparse_gf_capi` and includes
+  `require_macos_sdk("11.0")` but still pins `tag = "v$(version)"` and commit
+  `13ddd273` (whose tree carries `sparse-ir-capi` / `libsparse_ir_capi`), so
+  the in-repo recipe cannot build as written until the pinned source is bumped
+  to a post-rename commit/tag. These gaps are noted here as follow-up work and
+  are not modified by this document.
 
 ---
 
