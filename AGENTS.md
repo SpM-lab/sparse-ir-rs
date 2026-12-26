@@ -1,5 +1,26 @@
 # Agent Instructions
 
+## Authoritative Rules
+
+The authoritative rule set for this project is
+[`tensor4all-agent-rules`](https://github.com/tensor4all/tensor4all-agent-rules),
+read with:
+
+```sh
+gh api repos/tensor4all/tensor4all-agent-rules/contents/rules/index.md -H 'Accept: application/vnd.github.raw'
+```
+
+This repository's governing language rule file is `rust.md` (`rules/rust.md` in
+`spm-agent-rules`, alongside `rules/rust/index.md` in
+`tensor4all-agent-rules`).
+
+If the command fails (for example, no `gh` or no network), read the sibling
+checkouts instead: `../tensor4all-agent-rules/rules/index.md` for the shared
+rules and `../spm-agent-rules/rules/index.md` for the SpM-lab rules, including
+the language file. Say that you used a local copy, which may be stale. If a
+rule file you need is not available from either source, stop and say so; do not
+guess a rule.
+
 Before acting, read the latest shared SpM-lab agent rules from the
 [`spm-agent-rules`](https://github.com/SpM-lab/spm-agent-rules)
 repository. Start from:
@@ -31,9 +52,11 @@ counterpart exists yet.
 
 Then read [`REPOSITORY_RULES.md`](REPOSITORY_RULES.md), which contains the
 durable sparse-ir-rs-specific contracts. Repository-local rules override shared
-rules when they are more specific. Existing code that predates a rule is not
-precedent; remediation outside the current task requires the scope and approval
-defined in `REPOSITORY_RULES.md`.
+rules when they are more specific. When `tensor4all-agent-rules` and
+`spm-agent-rules` disagree for this repository, the SpM-lab file wins — the
+repository's own canon wins over the shared rule set. Existing code that
+predates a rule is not precedent; remediation outside the current task requires
+the scope and approval defined in `REPOSITORY_RULES.md`.
 
 [`sparse-gf/CODING_RULES.md`](sparse-gf/CODING_RULES.md) contains supplemental
 crate implementation notes. Read it only after the root rules, and do not treat
